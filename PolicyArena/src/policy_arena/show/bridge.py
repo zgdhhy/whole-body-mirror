@@ -331,9 +331,11 @@ def run_x2u(args, link: Link) -> None:
     robot = load_robot()
     percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg)
     overlay = Overlay(percep)
-    contact = args.contact if hasattr(percep, "last_obs") else "off"  # M2 needs the camera-frame joints (PEAR)
+    # M2 and M6 need the camera-frame joints (PEAR)
+    contact = args.contact if hasattr(percep, "last_obs") else "off"
+    zone = args.zone if hasattr(percep, "last_obs") else "off"
     pipe = LivePipeline(robot, percep, heading=args.heading, smoothing=args.smoothing,
-                        root_translation=args.root_translation, level=args.level, contact=contact)
+                        root_translation=args.root_translation, level=args.level, contact=contact, zone=zone)
     src = parse_source(args.source, realtime=True)
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
@@ -427,6 +429,7 @@ def main(argv=None) -> int:
     parser.add_argument("--smoothing", default="auto", choices=["auto", "on", "off"])
     parser.add_argument("--level", default="off", choices=["off", "com"], help="M1: gravity levelling")
     parser.add_argument("--contact", default="off", choices=["off", "image"], help="M2: foot contact from the image")
+    parser.add_argument("--zone", default="off", choices=["off", "feet"], help="M6: the play zone")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
     parser.add_argument("--allow-cpu", action="store_true")

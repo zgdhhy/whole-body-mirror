@@ -36,14 +36,22 @@ class Show:
     """jitter buffer frames on top of the policy's lookahead (0-25, 20 ms each)"""
     lookahead: int = 11
     """frames the stream is delayed for the policy's preview of the future (20 ms each; 0: the policy's whole window,
-    46 for SuperMimic, 10 for MorphMimic). Fewer: lower latency, the later preview frames repeat the newest one"""
-    smoothing: Literal[0, 1, 2, 3] = 2
+    46 for SuperMimic, 10 for MorphMimic). Fewer: lower latency, the later preview frames repeat the newest one.
+    11 with smoothing 1: fewer steps than the handoff's 11 / 2 at 60 ms less latency; 20: fewer steps still, 180 ms
+    more latency (plan doc, M5)"""
+    smoothing: Literal[0, 1, 2, 3] = 1
     """smoothing of the retargeted stream: Gaussian sigma in frames (0 off; costs 3 * sigma + 1 frames of delay)"""
     level: Literal["off", "com"] = "com"
     """M1: level the person by gravity at the start (com: turn them until the robot's COM is over its feet as in its
     stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero)"""
     contact: Literal["off", "image"] = "image"
     """M2: each foot's planted / moving state from its image motion (PEAR only), used by the foot lock"""
+    zone: Literal["off", "feet"] = "feet"
+    """M6: follow only while the person's feet are in a 1 m square centred where they stood at the start (PEAR only);
+    out of it, or out of view, for lost_stand_s: the robot goes back to its stand, and re-enters when they return"""
+    lost_stand_s: float = 1.0
+    """M6: seconds the person may be lost (out of view or of the zone) before the robot goes back to its stand
+    (0: hold the last pose until they return)"""
     foot_lock: bool = True
     """M4: lock the reference's planted feet in place (flat, on the floor) and re-solve the legs"""
     foot_balance: bool = True
@@ -92,9 +100,10 @@ class Show:
                                 heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
                                 camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,
-                                level=self.level, contact=self.contact)
+                                level=self.level, contact=self.contact, zone=self.zone)
         show = ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing), lookahead=self.lookahead or None,
-                       foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg)
+                       foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg,
+                       lost_stand_s=self.lost_stand_s)
         stage = ShowStage(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
         stage.bridge = bridge

@@ -59,6 +59,7 @@ class ShowCfg:
     foot_balance: bool = True  # M4: with foot_lock, tilt the reference to keep its COM over the locked feet
     foot_min_knee_deg: float = 50.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
+    lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
 
 
 def yaw_of(q: np.ndarray) -> float:
@@ -184,6 +185,7 @@ class ShowSession:
         self._blend: tuple[Pose, int, int] | None = None  # (from, steps, done)
         self._entered_steps = 0
         self._behind_since: float | None = None
+        self._lost_since: float | None = None
         self._fallen_until = 0.0
         self._last_wall: float | None = None
         self.history = {key: deque(maxlen=300) for key in ("time", "delay_ms", "lag_frames", "latency_ms")}
@@ -476,6 +478,9 @@ class ShowSession:
                     pose = self.footlock(pose, getattr(frame, "contact", None) if self.cfg.foot_contact else None)
                 self._append(pose.still() if held else pose)
                 self._note(frame, received)
+                if self._lost_too_long(frame):
+                    self._go_stand("person lost or out of the zone")
+                    continue
                 if self.mode == "entering":
                     self._entered_steps += 1
                     if self._entered_steps >= round(self.cfg.entry_blend_s / self.dt):
@@ -483,11 +488,22 @@ class ShowSession:
             else:
                 self._append(self._stand_at)
 
+    def _lost_too_long(self, frame) -> bool:
+        if frame.valid or self.cfg.lost_stand_s <= 0:
+            self._lost_since = None
+            return False
+        if self._lost_since is None:
+            self._lost_since = self.stage.time
+        if self.stage.time - self._lost_since < self.cfg.lost_stand_s:
+            return False
+        self._lost_since = None
+        return True
+
     def _note(self, frame, received: float) -> None:
         if frame.valid != self.valid:
             self.valid = frame.valid
             if self.mode == "live" or not frame.valid:
-                self.stage.log("person lost: holding the last pose" if not frame.valid else "person found again",
+                self.stage.log("person lost or out of the zone: holding the last pose" if not frame.valid else "person found again",
                                "warning" if not frame.valid else "info")
         self.lost = not frame.valid
         lag = (self.newest - self.played) if self.newest is not None and self.played is not None else 0

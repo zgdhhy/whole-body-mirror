@@ -357,6 +357,21 @@ def test_session_reports_a_lost_person_and_keeps_tracking(session_stage):
     assert snap["mode"] == "live" and snap["lost"] and any("lost" in m for m in stage.messages)
 
 
+def test_session_lost_too_long_goes_to_the_stand_and_reenters(session_stage):
+    stage, bridge, agent = session_stage
+    for _ in range(30):
+        bridge.push([0.3, 0.4, 0.3])
+        stage.step()
+    for _ in range(80):  # invalid (lost, or out of the zone) for longer than lost_stand_s (1 s)
+        bridge.push([0.3, 0.4, 0.3], valid=False)
+        stage.step()
+    assert stage.session.mode == "stand" and any("back to the stand" in m for m in stage.messages)
+    for _ in range(100):  # the blend to the stand (1 s) ends, then the valid stream is entered again
+        bridge.push([0.2, 0.3, 0.2])
+        stage.step()
+    assert stage.session.mode == "live"
+
+
 def test_session_falls_pause_then_reset_to_the_stand(session_stage):
     stage, bridge, agent = session_stage
     for _ in range(30):
