@@ -1,0 +1,78 @@
+# Exported from the SuperMimic / mjlab training scene by scripts/export_arena.py
+name: unitree_g1_mjlab
+mjcf: scene.xml
+name_prefix: robot/
+root_body: pelvis
+anchor_body: torso_link
+tracked_bodies:
+- pelvis
+- left_hip_roll_link
+- left_knee_link
+- left_ankle_roll_link
+- right_hip_roll_link
+- right_knee_link
+- right_ankle_roll_link
+- torso_link
+- left_shoulder_roll_link
+- left_elbow_link
+- left_wrist_yaw_link
+- right_shoulder_roll_link
+- right_elbow_link
+- right_wrist_yaw_link
+default_joint_pos:
+  left_hip_pitch_joint: -0.31200000643730164
+  left_hip_roll_joint: 0.0
+  left_hip_yaw_joint: 0.0
+  left_knee_joint: 0.6690000295639038
+  left_ankle_pitch_joint: -0.3630000054836273
+  left_ankle_roll_joint: 0.0
+  right_hip_pitch_joint: -0.31200000643730164
+  right_hip_roll_joint: 0.0
+  right_hip_yaw_joint: 0.0
+  right_knee_joint: 0.6690000295639038
+  right_ankle_pitch_joint: -0.3630000054836273
+  right_ankle_roll_joint: 0.0
+  waist_yaw_joint: 0.0
+  waist_roll_joint: 0.0
+  waist_pitch_joint: 0.0
+  left_shoulder_pitch_joint: 0.20000000298023224
+  left_shoulder_roll_joint: 0.20000000298023224
+  left_shoulder_yaw_joint: 0.0
+  left_elbow_joint: 0.6000000238418579
+  left_wrist_roll_joint: 0.0
+  left_wrist_pitch_joint: 0.0
+  left_wrist_yaw_joint: 0.0
+  right_shoulder_pitch_joint: 0.20000000298023224
+  right_shoulder_roll_joint: -0.20000000298023224
+  right_shoulder_yaw_joint: 0.0
+  right_elbow_joint: 0.6000000238418579
+  right_wrist_roll_joint: 0.0
+  right_wrist_pitch_joint: 0.0
+  right_wrist_yaw_joint: 0.0
+soft_joint_limit_factor: 0.9
+add_floor: false
+
+# Defaults for every policy trained on this robot: a bare policies/*.onnx gets its whole interface from here
+# (joint order = MJCF order, default pose = default_joint_pos above, observation layout from the ONNX input sizes).
+policy:
+  control_dt: 0.02
+  layout: supermimic
+  action:
+    offset: default
+    control: position
+    # mjlab's 0.25 * effort / kp with the training kp. `scale: auto` derives the same from the actuators below, but
+    # their kp is written with 6 significant digits (rel. error ~1.6e-6), so the exact training values are given.
+    scale:
+      ".*": 0.4385773241519928
+      ".*_hip_(pitch|yaw)_joint|waist_yaw_joint": 0.5475464463233948
+      ".*_hip_roll_joint|.*_knee_joint": 0.3506614565849304
+      ".*_wrist_(pitch|yaw)_joint": 0.07450087368488312
+metrics:
+  fall_height: 0.25
+  fall_tilt: 0.8
+# Physics variants for robustness tests: policy@:heavy (policies keep the base robot's interface).
+variants:
+  heavy: {mass_scale: 1.2}
+  light: {mass_scale: 0.85}
+  slippery: {friction_scale: 0.5}
+  weak_knees: {actuator_kp: {".*_knee_joint": 60.0}}

@@ -1,0 +1,407 @@
+# Policy Arena · 策略练武场
+
+把训练好的动作跟踪策略、机器人模型和参考动作放到同一个 MuJoCo 场景里：看策略怎么跟踪、几个策略谁跟得好、同一个策略换个机器人（或同一机器人的物理变体）、换一批动作还行不行。
+
+![并排对比](docs/side.png)
+
+*同一段 LAFAN1 动作上的两个 SuperMimic 检查点（橙：8 万次迭代，绿：2 万次迭代），蓝色半透明是各自的参考动作。*
+
+- **策略**：直接指定 SuperMimic 导出的 `.onnx` 路径，接口（关节顺序、默认姿态、action scale、观测布局）由 `robot.yaml` 和模型输入维度推出来；也支持 TorchScript 和 Python 插件，需要时用 yaml 覆盖任意一项。
+- **机器人**：任意 MJCF（带自由关节的浮动基座）；`robot.yaml` 可选，可以定义物理变体（质量、摩擦、执行器增益……）做鲁棒性测试。
+- **参考动作**：一个目录（递归）或单个文件，支持 npz（BeyondMimic / SuperMimic 布局或通用布局）、GMR 的 pkl、Unitree 风格 csv；帧率不同会自动重采样到策略的控制频率。
+- **物理**：纯 MuJoCo（CPU），每个 agent 一个独立的物理世界，机器人之间不会相撞，不同机器人可以同场。
+- **前端**：原生 MuJoCo 窗口（键盘）或浏览器（viser，可在运行时通过文件或目录路径导入）。
+- **指标**：SuperMimic / BeyondMimic 的跟踪奖励项、Appendix F 归一化回报、身体位置误差、跌倒时刻；`arena eval` 批量出对比表。
+- **动作回放**：`arena replay` 只要机器人和动作、不要策略，逐帧摆出参考动作，检查超关节限位、穿地和自碰撞（见[动作回放](#动作回放不需要策略)）。
+- **实时演示**：`arena show` 把摄像头（或视频）经 x2ultra 实时重定向到 X2 Ultra，由 MorphMimic 策略在仿真里实时跟踪，网页里同时显示摄像头画面和重定向鬼影（见[实时演示](#实时演示arena-show)）。
+
+## 安装
+
+```bash
+cd PolicyArena
+uv sync                       # mujoco, onnxruntime, viser, ...
+uv sync --extra torch         # 需要 TorchScript 策略或用 torch 的插件时
+```
+
+pypi.org 连不上时临时指定镜像：`UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ uv sync`。
+
+## 快速上手
+
+使用 `--policy` 指定策略文件或目录，使用 `--motions` 指定动作文件或目录。相对路径以运行命令的目录为基准，`~` 可以展开为用户目录。
+
+```bash
+# 两个策略，原生窗口
+uv run arena view \
+  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
+           assets/unitree-g1/policies/lafan1_8h_20k/lafan1_8h_20k.onnx \
+  --motions assets/unitree-g1/motions/test
+
+# 网页诊断
+uv run arena view --ui web --host 127.0.0.1 \
+  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
+  --motions assets/unitree-g1/motions/test/lafan1.npz
+
+# 同一个策略运行在更重的机器人上
+uv run arena view \
+  --policy "assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx@:heavy" \
+  --motions assets/unitree-g1/motions/test
+
+# 批量评估
+uv run arena eval \
+  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
+  --motions assets/unitree-g1/motions/test --workers 8 --reset-on-fall --out cmp.csv
+
+# 检查模型接口
+uv run arena info \
+  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
+  --robot assets/unitree-g1 --motions assets/unitree-g1/motions/test
+
+# 离屏截图，无显示器时可加 MUJOCO_GL=egl
+uv run arena snapshot \
+  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
+  --motions assets/unitree-g1/motions/test --at 2 5 --out shot.png
+```
+
+### AgiBot X2 Ultra
+
+`assets/agibot-x2-ultra/` 是 x2ultra 重定向、supermimic（`supermimic_ws`）训练所用的同一个 X2 Ultra 模型（`x2_ultra.xml`，URDF v1.3.0，头部两个关节焊死，29 关节）：
+`scene.xml` 由 `supermimic_ws/supermimic/src/supermimic/scripts/export_arena_robot.py` 从 mjlab 训练场景导出（执行器 kp、仿真参数与训练一致，逐字段校验到 1e-9），
+`robot.yaml` 的 `source.sha256` 记录源模型哈希，网格与 x2ultra 的副本逐字节相同；`tests/test_x2_ultra.py` 在三个项目同时存在时检查三者一致。
+`motions/test/` 是从 x2ultra 训练集 `bones_gmr-v1` 原样切出的 5 段片段。
+
+```bash
+uv run arena replay --motions assets/agibot-x2-ultra/motions/test                  # 自动找到上级的 robot.yaml
+uv run arena replay --ui web --motions ~/桌面/x2ultra/output/live_sessions --robot assets/agibot-x2-ultra
+uv run arena view --policy path/to/x2_policy.onnx@assets/agibot-x2-ultra --motions assets/agibot-x2-ultra/motions/test
+```
+
+x2_ultra.xml 或 X2 跟踪任务配置变了就重新导出（同时按 x2ultra 的 ADR 0004 重新复制并更新哈希）：
+
+```bash
+cd ~/桌面/supermimic_ws/supermimic
+uv run src/supermimic/scripts/export_arena_robot.py \
+  --motion-file ~/桌面/x2ultra/output/sets/bones_gmr-v1/packed --out ~/桌面/PolicyArena/assets/agibot-x2-ultra
+```
+
+策略参数支持 `策略路径@机器人路径:变体` 和 `策略路径@:变体`。一个目录包含多个模型文件时，指定要运行的模型文件路径，或在目录中提供 `policy.yaml`。
+
+网页服务随当前测试会话启动。在自己的终端中指定要测试的策略运行命令，终端保持打开时进行推理、仿真和网页诊断。按 `Ctrl+C` 或关闭该终端会结束整个测试进程，并关闭网页与场景服务。页面中的暂停按钮用于临时暂停这次会话，继续播放即可恢复。下一次测试时重新运行命令，浏览器可继续使用同一个端口。
+
+## 动作回放（不需要策略）
+
+`arena replay` 是和 `view` 分开的模块（`policy_arena.replay`）：只加载机器人和参考动作，每一帧把动作原样摆到机器人上（只做运动学，不跑物理、不需要策略），用来检查重定向结果、对比同一段动作在不同机器人 / 变体上的样子。
+
+```bash
+# 动作在 assets/<机器人>/motions 下时可以不写 --robot，自动使用上级目录的 robot.yaml
+uv run arena replay --motions assets/unitree-g1/motions/test
+
+# 指定机器人（目录 / robot.yaml / MJCF，变体写成 路径:变体），可以给多个并排比较
+uv run arena replay --robot assets/unitree-g1 path/to/other_robot.xml --motions my_clips/
+
+# 网页（viser），可在页面里添加机器人和动作；--fps 把所有 clip 重采样到同一频率（默认按各自的帧率）
+uv run arena replay --ui web --host 127.0.0.1 --motions assets/unitree-g1/motions/test --fps 50
+```
+
+也可以 `uv run python -m policy_arena.replay ...`。
+
+- **逐帧检查**：当前帧超出 MJCF 关节范围的关节数和最严重的关节（角度按度显示）、机器人穿入地面的深度、自碰撞的几何体对数；关节值按动作文件原样显示，不夹到关节范围内。只有 MJCF 允许碰撞的几何体对才会被检测到。
+- **整段检查**：加载 clip 时对每一帧做一次运动学 + 碰撞检测（G1 上 8000 帧约 0.06 s），给出超限位、穿地、自碰撞的帧数和最大值，以及根高度范围。
+- **原生窗口**按键和 `view` 相同，另外 ↓ / ↑ 是前进 / 后退一帧（会暂停）；右上角是当前帧的检查，右下角是整段检查。
+- **网页**：和 `view` 的诊断页面同一套布局和组件（共用 `core/ui/static`）。左侧是片段库；中间是场景，底部浮动控制条带可拖动的时间轴，轴上用三种颜色标出超限位、穿地、自碰撞的区间，旁边有逐帧按钮。场景下方的抽屉有四页：
+  - 「检查时间线」：每个机器人一条泳道，三种检查各占一行，点击或拖动即可定位；
+  - 「关节」：所选机器人当前帧每个关节的位置、在范围内的位置、上下限、离限位多远，可只看超限的关节；
+  - 「问题片段」：所有机器人的问题区间按时间排序，可直接跳转；
+  - 「事件」。
+
+  右侧检查器列出机器人（当前帧号、问题数，可显示 / 隐藏 / 移除），并给出所选机器人的当前帧检查（每项带整段走势和播放头）、整段检查、问题片段导航（上一处 / 下一处）和模型信息。「⋯」里可以切换布局、片段结束行为和播放帧率。快捷键：空格播放，`[` / `]` 切片段，`,` / `.` 逐帧，`N` / `Shift+N` 跳到下一处 / 上一处问题，`?` 查看全部。添加机器人和动作的对话框、服务器文件浏览器都和 `view` 相同（`--file-dialog` 同 `view`）；「导出检查」下载当前状态的 JSON。
+
+### 原生窗口按键
+
+MuJoCo 自带查看器已经占用了所有字母和数字键，所以主要用方向键这一类；P、V、O 在 MuJoCo 里切换的可视化选项对一般机器人看不出效果。
+
+| 键 | 作用 | 键 | 作用 |
+|---|---|---|---|
+| ← / → | 上一个 / 下一个 clip | PgUp / PgDn | 上一个 / 下一个动作目录 |
+| 空格 | 暂停 / 继续 | ↓ | 暂停时单步 |
+| Enter | 重新开始当前 clip | - / = | 减速 / 加速 |
+| Home | 相机跟随开关 | End | clip 结束后：循环 → 下一个 → 停止 |
+| P | 奖励曲线（每个 agent 一条线） | V | 显示 / 隐藏参考幽灵 |
+| O | 布局：并排 / 重叠 | Tab | MuJoCo 自己的面板 |
+
+右上角的表：`reward 1s` 是最近 1 秒的每步奖励（占满分的比例），`mean` 是本 clip 到目前的平均，`return` 是 Appendix F 的归一化回报（按整段 clip 的帧数归一化，提前结束的部分记 0），`body err` 是以锚点对齐后的身体位置平均误差。
+
+浏览器前端是独立的策略诊断页面：左侧是参考动作片段库，中间是 MuJoCo 场景和可收起的底部面板（曲线、关节、运行记录、事件），右侧检查器列出对比策略并诊断所选策略。右上角的三个按钮分别隐藏 / 展开左栏、底部面板和右栏，检查器里的每一节也可以单独折叠，状态在当前浏览器中记忆。机器人与参考鬼影沿用各 agent 的颜色。「回正视角」（view、replay、show 都一样）把相机放到机器人正前方、稍高处，正对机器人的正面；并排的多个机器人横向排开都在画面里。
+
+- **片段库**按名称前缀（如 dance、walk）分组，可折叠；当前片段显示播放进度。`/` 聚焦搜索框，Enter 播放第一个结果，↑ / ↓ 在列表中移动。多个动作来源时可在顶部切换。
+- **播放与场景**：场景底部的浮动控制条包含播放暂停、上一个 / 下一个片段、倍速、重置、单步；右上角直接切换鬼影、跟随和并排 / 重叠，「⋯」里设置片段结束行为和跌倒即结束。快捷键为 Space、`[` / `]`、R、`.`、`-` / `=`、G、F、L、C，`?` 打开说明。
+- **策略诊断**以固定的行显示跟踪奖励、身体误差（最近 1 秒平均）、归一化回报、推理耗时 p95 和最大关节负载，每行带最近一段时间的折线；诊断提示收在一行状态里，点开查看全部。距跌倒阈值在 70% 时提示接近，实际跌倒采用严格大于阈值的条件。奖励分解和身体误差按固定顺序排列，数值约 1 秒平滑。
+- **曲线**展示最近 6 秒的多策略奖励和身体误差，纵轴只在数据明显变化后才调整；悬停显示各策略在该时刻的数值。
+- **关节**展示实际位置、参考位置、策略目标、误差、速度、执行器输出、负载和软限位越界，默认按关节顺序固定排列，「按误差排序」按点击时的误差排一次。负载达到已知力矩 / 力上限的 95% 时提示，无定义上限显示 `—`。
+- **运行数据**包含实际仿真倍率、场景与诊断更新频率、控制周期、物理步长、控制步 p95、接触、法向力、动作变化 RMS、裁剪比例和观测维度。运行结束、切换、移除和手动重置前的结果会归档，显示最近 30 条；右上角「导出诊断」下载当前数值、历史曲线、阈值、单位和运行记录的 JSON。
+- **添加策略 / 添加参考动作**是两个独立的对话框（片段库和策略列表旁的「+」），各自记住最近使用的路径，服务器文件浏览器也分别从上次的目录打开。策略可以填写可选的机器人路径或 `:变体`。`--file-dialog web` 使用网页文件浏览器，`auto` / `native` 在系统对话框可用时使用它。
+- **语言**在页面右上角切换并在当前浏览器中记忆，启动参数 `--lang en` 设置初始值。网页断线后保留最后一次诊断，显示连接状态并自动重连，未更新的数据会标记为等待刷新。
+
+网页、状态 API、实时数据 WebSocket 和 3D 场景共用 `--port` 指定的端口，内部 Viser 仅监听回环地址。`--host 127.0.0.1` 可以将整个网页服务限定在本机。`GET /api/state` 获取数值快照，`GET /api/live` 建立实时连接，`POST /api/command` 接收控制命令，`GET /api/files` 提供文件选择，`GET /api/report` 导出诊断。
+
+## 实时演示（arena show）
+
+`arena show` 把三个项目串起来：摄像头 / 视频 → **x2ultra** 的实时重定向（MediaPipe 或 PEAR → GMR 逆解 → 50 Hz 的 X2 参考帧）→ **MorphMimic** 训练的 X2 Ultra 跟踪策略在 MuJoCo 里控制机器人。网页和 `view` / `replay` 同一套布局：左栏是摄像头画面（可开关骨架、人物框、状态叠加）和会话状态，中间是场景（半透明鬼影是重定向得到的参考），右侧是策略诊断。
+
+```bash
+uv run arena show                                       # 摄像头 0、MediaPipe，浏览器打开 http://localhost:8080
+uv run arena show --source webcam:2 --perception pear   # 另一个摄像头，PEAR（GPU）
+uv run arena show --source video:~/下载/dance.mp4        # 视频按自身帧率播放、循环，等同于摄像头
+uv run arena show --source replay:assets/agibot-x2-ultra/motions/test/jog_backward_loop_001__A040_M.npz   # 不要摄像头
+```
+
+- **x2ultra 是子进程**：`show/bridge.py` 用 x2ultra 自己的环境运行（默认 `../x2ultra/.venv-live/bin/python`，或 `$X2U_PYTHON`、`--x2u-python`），本仓库不装 MediaPipe / onnxruntime-gpu。两边经本地 socket 传二进制消息（参考帧、JPEG 画面、统计），关掉 arena 时子进程随之退出。`replay:` 源只要 numpy，用于测试和无摄像头演示。
+- **整体延迟换真实的未来帧**：MorphMimic 每步要看后面 10 帧参考（t+1..t+10），实时流没有未来，所以机器人比真人晚 10 帧（200 ms）跟随，策略看到的未来帧都是真的。另有两项可调：「参考平滑」（x2ultra 摄像头重定向的关节抖动很大，居中高斯平滑让策略跟得更稳，σ = 1 / 2 / 3 帧分别多 80 / 140 / 200 ms，默认 2）和「抗抖缓冲」（0–25 帧），都在右栏「切换策略」下方的「跟踪控制」里用滑杆调，dock 第二行显示当前设置。画面上的总延迟 = 捕获到重定向 + 传输 + 前瞻与缓冲。
+- **入场与恢复**：启动时机器人站在 MorphMimic 遥操作用的中立站姿上；画面里出现人后对齐朝向（人此刻的朝向 = 机器人的前方），0.5 s 过渡到实时参考。人丢失时 x2ultra 保持最后的姿态，机器人继续跟踪并提示「丢失」。机器人跌倒（骨盆低于 0.3 m 或倾斜超过 60°）停 1 s 后回到站姿重新入场。「对齐朝向」（H）重新把人的朝向定为前方。
+- **根平移**默认关闭（单目深度噪声大，机器人原地跟动作）；`--root-translation` 或页面开关让机器人跟着人走动。开启根平移时，地面上会画出重定向根节点的投影：青绿色圆盘是当前投影点（和蓝色鬼影区分开），渐隐的点是最近 6 秒的投影轨迹。这些只用于显示，不改动参考动作。没有根平移时鬼影只在画面上跟随机器人的位置（策略的目标与位置无关）。
+- **前瞻**：机器人等待多少帧真实的未来参考（右栏「跟踪控制」里的滑杆，或 `--lookahead`，默认 11 帧 / 220 ms，0 = 策略的整个窗口）。帧数少于策略窗口时，看不到的远端帧用最新一帧顶替，相当于训练里动作片段结尾的情形。SuperMimic 窗口是 46 帧（920 ms），在 5 段测试动作上 11 帧的回报是 0.788，46 帧是 0.817，都没有摔倒。
+- **重置到中心**（场景工具栏按钮或 C）：机器人回到场景中心的站姿、朝向前方，视角同时回正，然后重新入场；开启根平移时，人此刻的位置就成为新的中心。
+- **运行时切换**：页面左栏可切换摄像头（列出 `/dev/video*`）、打开视频文件、切换 MediaPipe / PEAR、开关根平移，这些会重启 x2ultra 子进程；子进程出错时显示原因和日志，可一键重启。右栏「切换策略」列出 `assets/*/policies/` 下机器人能播放这路流的策略（关节对得上的 X2 包，G1 等不列出）：新策略在后台加载，演示不停，加载完换上后机器人回到站姿重新入场，平滑和抗抖缓冲保持不变。快捷键：空格暂停，R 回到站姿，C 重置到中心，H 对齐朝向，G 鬼影，F 跟随，V 回正视角。
+
+**机器人与策略**：`assets/agibot-x2-ultra-mm/` 是 MorphMimic 训练用的 X2 Ultra（模型 x2t2.5：29 个身体关节 + 头部两个关节，AgiBot 的 RL 执行器，物理步长 5 ms），关节名、轴和身体偏移与 x2ultra 的 `x2_ultra.xml` 相同，质量、力矩上限和部分限位不同，所以单独成包；`tests/test_morphmimic_x2.py` 检查这些。x2ultra 的参考只有 29 个关节，头部关节在 `robot.yaml` 的 `untracked_joints` 里，参考缺省时保持默认姿态。策略是 MorphMimic `deploy/export_onnx.py` 导出的 `policies/x2_all_A/{policy.onnx, x2.json}`（`logs/latest.pt`，6 万次迭代），由插件 `policies/morphmimic_policy.py` 构造观测（移植自 MorphMimic `deploy/sim2sim/obs.py`，测试逐项比对到 1e-5）；它也能在 `view` / `eval` 里跑普通动作片段：
+
+```bash
+uv run arena view --policy assets/agibot-x2-ultra-mm/policies/x2_all_A --motions assets/agibot-x2-ultra/motions/test
+```
+
+重新导出（MorphMimic 的模型或检查点变了）：
+
+```bash
+cd ~/桌面/morphmimic
+UV_PROJECT_ENVIRONMENT=.venv-export uv sync --frozen --group export
+UV_PROJECT_ENVIRONMENT=.venv-export uv run --frozen --group export python -m deploy.export_onnx logs/latest.pt /tmp/x2_all_A
+cp /tmp/x2_all_A/* ~/桌面/PolicyArena/assets/agibot-x2-ultra-mm/policies/x2_all_A/
+UV_PROJECT_ENVIRONMENT=.venv-export uv run --frozen --group export python \
+  ~/桌面/PolicyArena/tools/export_x2_mm_scene.py --out ~/桌面/PolicyArena/assets/agibot-x2-ultra-mm
+```
+
+场景导出只构建 MorphMimic 环境的场景（CPU，不需要训练数据），并用它自己的 `check_same_model` / `check_fk` 确认与训练模型一致。
+
+**SuperMimic 策略**：`assets/agibot-x2-ultra/policies/` 下是 supermimic_ws 训练的 `SuperMimic-GenCoord-X2` 两个检查点（8192 环境）：`x2_gencoord_12k`（运行 `2026-11-20_02-18-27`，约 1.2 万次迭代）和 `x2_gencoord_13k`（`2026-11-20_10-46-29/final`，从前者续训 1000 次迭代）。actor 看的是 gencoord 状态（`rep_state`：骨盆高度、重力、机体系线 / 角速度、q、qd）和 10 帧、间隔 5 帧的参考（`goal`：每帧 [q, qd]，再加 10 个相对机器人根部的参考根朝向 rot6d），`supermimic` 布局按输入名 `rep_state` / `goal` 认出来。参考窗口看到 t+45 帧，所以在 `show` 里机器人比真人晚 46 帧（920 ms）跟随，比 MorphMimic 的 200 ms 长得多：
+
+```bash
+uv run arena show --policy assets/agibot-x2-ultra/policies/x2_gencoord_13k
+uv run arena eval --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --motions assets/agibot-x2-ultra/motions/test --workers 2
+```
+
+重新导出（只用 actor.pt，不需要训练环境；导出后用 onnx 参考实现与 torch 逐项比对）：
+
+```bash
+~/桌面/supermimic_ws/supermimic/.venv/bin/python -I tools/export_supermimic_x2.py RUN_DIR/actor.pt \
+  --out assets/agibot-x2-ultra/policies/NAME --note "说明（迭代次数等）"
+```
+
+## 模型与本地配置
+
+模型路径上级目录中的 `robot.yaml` 提供机器人模型、策略默认接口、指标阈值和物理变体。也可以在策略 YAML 中用 `robot:` 显式指定机器人路径。
+
+```text
+assets/unitree-g1/
+  robot.yaml
+  scene.xml
+  policies/
+    lafan1_8h_80k/
+      lafan1_8h_80k.onnx
+      lafan1_8h_80k.yaml
+      lafan1_8h_80k_ts.pt
+  motions/
+    test/
+      lafan1.npz
+```
+
+### `robot.yaml`
+
+除 `mjcf` 外都可以省略；只给 MJCF 文件或目录（找 `scene.xml` 或第一个 xml）也能用，其余全部推断。
+
+```yaml
+name: unitree_g1
+mjcf: scene.xml
+root_body: pelvis               # 默认：带自由关节的 body
+anchor_body: torso_link         # 锚点观测 / 指标的参考 body（默认 root）
+tracked_bodies: [pelvis, ...]   # 指标用的 body（默认整棵树）
+default_joint_pos: {".*_knee_joint": 0.3}   # 正则 -> 值，或按关节顺序的列表；默认 keyframe "home" / qpos0
+soft_joint_limit_factor: 0.9    # 复位时关节角夹到该比例的关节范围内
+add_floor: auto                 # MJCF 没有地面时补一个
+name_prefix: ""                 # MJCF 里所有名字的前缀（mjlab 导出的是 "robot/"）
+
+policy:                         # 这个机器人上所有策略的默认接口（可以写 policy yaml 的任意接口项）
+  control_dt: 0.02              # 训练时的控制周期（sim dt × decimation），MJCF 里推不出来
+  layout: supermimic            # 策略没写 inputs 时怎么拼观测
+  action: {scale: auto, offset: default, control: position}
+metrics:
+  fall_height: 0.25             # 跌倒：根高度和参考相差超过它（m）；--fall-height 可以临时覆盖
+  fall_tilt: 0.8                # 或重力投影 z 分量相差超过它
+variants:                       # 物理变体，用 机器人路径:VARIANT 或 策略路径@:VARIANT 选
+  heavy: {mass_scale: 1.2}                        # 数字，或 {body 正则: 倍数}
+  slippery: {friction_scale: 0.5}                 # 所有 geom 的滑动摩擦
+  weak_knees: {actuator_kp: {".*_knee_joint": 60}, actuator_kd: 2.0}   # 位置执行器，按关节正则
+  damped: {joint_damping: 1.0, joint_armature: {".*": 0.01}}
+  v2: {mjcf: scene_v2.xml}                        # 换一个 MJCF；robot.yaml 的其他键（如 metrics）也能覆盖
+```
+
+变体只改被仿真的机器人：策略保持它训练时那个机器人（基础版）的接口，所以 `P@:heavy` 是同一个控制器跑在更重的身体上。
+
+### 策略的接口从哪里来
+
+一个策略可以是模型文件（`.onnx`、TorchScript 的 `.pt`，旁边可以有同名 yaml）、一个 yaml、或一个目录（`policy.yaml`，或只有一个模型文件）。没写的项按下面的顺序补齐，后面的覆盖前面的：
+
+1. 内置默认：`control_dt: 0.02`、`layout: supermimic`、`action: {scale: auto, offset: default, control: position}`
+2. 策略所属机器人（模型上级目录的配置，或 yaml 里的 `robot:`）`robot.yaml` 的 `policy:` 段
+3. 策略自己的 yaml
+
+然后加载时：
+
+| 项 | 没写时 |
+|---|---|
+| `joint_names` | 机器人 MJCF 的关节顺序（mjlab 也是这个顺序） |
+| `default_joint_pos` | 机器人的默认姿态 |
+| `action.scale: auto` | mjlab 的约定 `0.25 × 力矩上限 / kp`，从 MJCF 执行器读（位置执行器的 kp，或 `control: pd` 时的 `action.kp`） |
+| `inputs` | 由 `layout` 从模型输入维度推出（ONNX 自带；TorchScript / 插件用 yaml 里的 `obs_dims`） |
+
+`supermimic` 布局：`obs_hist` 是 H 帧的 `[q-q0, qd, 基座角速度, 重力投影, 上一动作]`（每帧 3J+6，term-major），`goal` 是 K 个未来参考帧的 `[q-q0, qd, 重力投影, 角速度, 航向系线速度, 高度]`（每帧 2J+10），训练时开了 anchor 观测再加 9 维。J 是策略关节数，H、K 和 anchor 由维度唯一确定，除不尽就报错（说明换了机器人或改了观测设计）。别的框架可以用 `policy.register_layout` 加自己的布局。
+
+> G1 的 `robot.yaml` 显式写了训练时的 action scale：导出的 MJCF 里 kp 只保留了 6 位有效数字（`gainprm="40.1792"`），`auto` 推出的值有 ~1.6e-6 的相对误差，150 步后轨迹差 ~1e-5。写上精确值后，裸 ONNX 和 SuperMimic 导出的完整 policy.yaml 逐位一致（`tests/test_policy.py` 检查）。新机器人导出时把 kp 写全精度，或者在 `robot.yaml` 里给出 scale。
+
+需要时在策略 yaml 里写任意一项覆盖（完整列表见 `src/policy_arena/policy.py` 开头）：
+
+```yaml
+name: my-policy                 # 默认：文件名 / 目录名
+robot: ../other_robot           # 默认：上级目录的 robot.yaml
+variant: heavy                  # 默认跑在哪个变体上
+format: onnx                    # onnx | torchscript | plugin（默认按扩展名）
+model: policy.onnx
+control_dt: 0.02
+joint_names: [...]
+default_joint_pos: [...]
+action: {scale: 0.25, offset: default, clip: null, control: position}   # 或 control: pd + kp/kd（力矩执行器）
+obs_dims: {obs_hist: 930, goal: 680}
+inputs:                         # 显式给出观测组时不再用 layout；TorchScript 按这里的顺序传参
+  obs_hist:
+    history: 10
+    flatten: term_major         # mjlab 默认；time_major 也支持
+    terms: [joint_pos_rel, joint_vel_rel, base_ang_vel, projected_gravity, last_action]
+  goal:
+    terms:
+      - {name: motion_future, frames: 10, features: [joint_pos_rel, joint_vel, root_projected_gravity, root_ang_vel_b, root_lin_vel_heading, root_height]}
+```
+
+可用的观测项（`src/policy_arena/obs.py`，可以用 `register_term` 加自己的）：
+
+- 本体：`joint_pos_rel` `joint_pos` `joint_vel(_rel)` `base_ang_vel` `base_lin_vel` `projected_gravity` `root_height` `last_action`
+- 参考：`motion_future`（未来 K 帧，特征可选：`joint_pos_rel` `joint_pos` `joint_vel` `root_projected_gravity` `root_ang_vel_b` `root_lin_vel_b` `root_lin_vel_heading` `root_height` `root_pos_rel_heading`）、`motion_command`、`motion_anchor_pos_b`、`motion_anchor_ori_b`
+- 每项可加 `scale`、`clip`；处理顺序和 mjlab 一致：计算 → clip → scale → history；history 从旧到新，复位后用第一帧填满。
+
+插件（`format: plugin`）：类签名 `Class(spec, robot, **plugin_args)`，实现 `act(inputs, agent) -> 原始动作`，可选 `reset()`。`inputs` 是声明或由布局推出的观测组；也可以不用它，直接读 `agent.data`（MjData）、`agent.ref` / `agent.frame` 自己拼观测，或者在里面跑循环网络并自己保存隐状态。
+
+### 参考动作
+
+| 格式 | 键 |
+|---|---|
+| npz（BeyondMimic / SuperMimic） | `fps, joint_pos, joint_vel, body_pos_w, body_quat_w, body_lin_vel_w, body_ang_vel_w`，可选 `joint_names, body_names` |
+| npz（通用） | `fps, root_pos, root_quat`(wxyz) 或 `root_rot`(xyzw), `joint_pos` 或 `dof_pos`，可选 `joint_names` 和各速度 |
+| npz（mjlab MotionLoader / x2ultra 片段） | `fps, root_pos_w, root_quat_w`(wxyz), `joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w, joint_names` |
+| pkl（GMR） | `fps, root_pos, root_rot`(xyzw), `dof_pos`（pickle 会执行代码，只加载自己的文件） |
+| csv | 每行 `x y z qx qy qz qw q1..qJ`，30 fps，目录里有 `fps.txt` 时以它为准；带表头的 csv（如 manifest）会被跳过 |
+
+有 `joint_names`（动作文件中提供）时按名字映射到机器人关节，缺关节的机器人会被标为不兼容（显示原因，其余 agent 照常）；没有时按机器人关节顺序。缺的速度用差分补。
+
+## 新机器人的配置
+
+用 SuperMimic（mjlab）训练新机器人后，模型和配置满足下面几条，策略就只需要一个 `.onnx`：
+
+1. `scene.xml` 从训练场景导出，仿真参数和训练时一致：timestep、solver iterations、执行器 kp 和力矩上限、armature、摩擦。可视化可不可信主要看这一条；kp 和力矩上限也决定 `scale: auto`（kp 尽量写全精度）。
+2. MJCF 里的关节顺序就是训练时的关节顺序（mjlab 默认如此）。
+3. 默认姿态写在 keyframe 或 `robot.yaml` 的 `default_joint_pos` 里。
+4. `robot.yaml` 写 `policy.control_dt`，以及和训练奖励一致的 `anchor_body` / `tracked_bodies`；`metrics` 的跌倒阈值按机器人尺寸调。
+5. 动作重定向到这个机器人，最好带 `joint_names`。
+
+哪一条不满足，就在 `robot.yaml` 的 `policy:` 段（所有策略）或策略的 yaml（单个策略）里显式写出那一项。
+
+SuperMimic 现有的 `scripts/export_arena.py` 还按旧的目录布局输出（`policies/<name>/policy.onnx + policy.yaml`、`robots/<robot>/`）：在导出的机器人目录中补全 `robot.yaml` 的 `policy:` 段，把 `policy.onnx` 改名放进它的 `policies/` 即可；导出的 `policy.yaml` 也可以原样作为同名 yaml 使用。
+
+## 和训练环境对得上吗
+
+`SuperMimic/scripts/check_arena_parity.py` 拿同一个检查点比较练武场（MuJoCo C）和 mjlab（MuJoCo Warp，Appendix F 确定性设置）：
+
+| 检查 | walk1_subject1，1000 步 | fallAndGetUp1_subject1，1500 步 |
+|---|---|---|
+| 观测（每步用 mjlab 的状态和动作喂练武场） | obs_hist 最大差 5e-7，goal 2e-7 | 3e-6 / 8e-7 |
+| 同一状态同一动作走一个控制步 | 关节角差中位数 1.7e-7 rad | 1.8e-7 rad（接触瞬间最大 1e-2） |
+| 闭环各跑各的 | 20 s 后根位置相差 < 1 mm；平均奖励 0.936 vs 0.935 | 30 s 后相差 12 cm；0.729 vs 0.727 |
+
+整套 LAFAN1（40 段完整 clip，跌倒即结束）：mjlab 平均归一化回报 0.6070，练武场 0.6089；逐 clip 相差平均 0.003、最大 0.012，相关系数 0.998，步数逐 clip 相同。
+
+对齐时踩到的语义细节（练武场按 mjlab 的做法实现）：复位到第 f 帧后，第一步的跟踪目标和 goal 窗口从 f+1 开始；clip 最后一帧会被跟踪两次，一段 T 帧的 clip 正好 T 步；奖励在物理步之后、目标帧推进之前计算。
+
+## 代码结构
+
+四部分：与策略无关的共享包 `core`，策略练武场（`view` / `eval` / `info` / `snapshot`），动作回放 `replay`，实时演示 `show`（练武场 + x2ultra 子进程）。`core` 不引用其他部分，`replay` 只依赖 `core`（不加载 onnxruntime / 策略代码），`tests/test_replay.py` 检查这两条。
+
+```
+src/policy_arena/
+  core/                共享包（与策略无关）
+    robot.py           MJCF + robot.yaml -> 物理模型、关节/执行器映射、软限位、默认姿态、变体、auto action scale
+    motion.py          动作文件读取、重采样、目录（懒加载 + LRU 缓存）
+    reference.py       clip 映射到机器人、预计算跟踪 body 的 FK（位姿和速度）；LiveRefTrack：边跟踪边增长的环形参考
+    stage.py           Stage：并排的 actor、动作目录、clip 切换、共享时钟、布局（练武场和回放都是 Stage）
+    clock.py           按真实时间推进 Stage：暂停、倍速、单步、帧率 / 实时倍率统计
+    display.py         把所有 actor 的机器人（和参考幽灵）拼成一个只做运动学的显示模型
+    diagnostics.py     接触统计、关节范围、穿地 / 自碰撞检测、整段 clip 检查
+    math_utils.py      四元数工具（wxyz）
+    ui/viewer.py       原生窗口基类：被动查看器、共用按键、叠加层线程、相机跟随
+    ui/scene.py        Viser 场景：MuJoCo 几何、世界与灯光、显示模型同步、跟随、最佳视角
+    ui/webapp.py       网页运行时基类：内部 viser 场景、仿真循环、状态快照、信号处理
+    ui/dashboard.py    同端口 HTTP 服务：页面与静态文件、/api/state、/api/live、/api/command、文件选择、报告导出、场景代理
+    ui/control.py      经过校验的通用播放命令（播放、单步、切换片段、设置、可见性、移除、导入）与服务器文件浏览
+    ui/panels.py       PIL 叠加面板
+    ui/filepicker.py   文件选择（系统对话框 / viser 网页内浏览器）
+    ui/static/base.css 网页设计系统：配色、字体、按钮、下拉框、片段库、场景浮动控件、底部抽屉、检查器、对话框、响应式
+    ui/static/kit.js   网页共用前端：多语言、下拉框、面板开关、实时连接、片段库、添加对话框与服务器文件浏览、图表工具、图标
+  obs.py               观测项注册表、观测组（history / 展平顺序）
+  policy.py            策略文件 / yaml、默认值合并、观测布局（supermimic）、ONNX / TorchScript / 插件后端
+  agent.py             一个机器人 + 一个策略：复位、控制步（位置执行器或 PD 力矩）
+  metrics.py           跟踪奖励项、归一化回报、误差、跌倒
+  arena.py             Arena(Stage)：加载策略、跌倒处理、回合记录（与界面无关）
+  telemetry.py         带单位的诊断快照、关节负载、接触状态、警告和曲线数据
+  ui/native.py         原生窗口（core/ui/viewer.py）+ agent 分数表与奖励曲线
+  ui/web.py            诊断网页：core/ui/webapp.py + 诊断快照
+  ui/controller.py     通用命令（core/ui/control.py）+ 参考鬼影、跌倒设置、策略 / 动作导入
+  ui/dashboard.html    策略诊断页面
+  ui/client.js         策略诊断：分数、奖励分解、稳定性、关节负载、曲线、运行记录（共用部分来自 kit.js）
+  ui/web.css           策略诊断页专用的少量样式
+  ui/i18n.py           文件浏览器之外的中英文对照
+  replay/              动作回放（只依赖 core）
+    puppet.py          Puppet：按 clip 逐帧摆姿态的机器人 + 逐帧检查
+    stage.py           ReplayStage(Stage)：添加机器人（或从动作目录向上找 robot.yaml）、拖动定位
+    native.py          原生窗口：逐帧 / 整段检查面板
+    web.py             网页：core/ui/webapp.py + 回放命令（逐帧、定位、跳到问题、帧率）+ 检查快照
+    static/            回放页面 replay.html / replay.js / replay.css（设计系统和共用前端来自 core/ui/static）
+    cli.py             arena replay / python -m policy_arena.replay
+  show/                实时演示（练武场 + x2ultra）
+    bridge.py          x2ultra 环境里运行的子进程（摄像头 → 感知 → 逆解 → 参考帧）与二进制协议；顶层只用标准库和 numpy
+    link.py            arena 一侧：启动 / 重启 / 停止子进程、读参考帧和画面、健康状态
+    session.py         实时参考：抖动缓冲、前瞻延迟、平滑、站姿与入场过渡、朝向对齐、跌倒
+    stage.py           ShowStage(Arena)：一个策略实时跟踪会话的参考
+    web.py             网页：core/ui/webapp.py + 会话命令、摄像头画面 WebSocket（/api/camera）
+    static/            show.html / show.js / show.css
+    cli.py             arena show / python -m policy_arena.show
+  cli.py               arena view / eval / info / snapshot / replay / show
+```
+
+`policy_arena.robot`、`motion`、`reference`、`math_utils` 是指向 `policy_arena.core.*` 的兼容别名（同一个模块对象），旧脚本（如 `SuperMimic/scripts/check_arena_parity.py`）不用改；新代码直接用 `policy_arena.core.*`。
+
+测试使用 `uv run pytest`。物理、诊断和 HTTP / WebSocket 测试使用内置小机器人，真实 G1 对齐测试和完整 LAFAN1 导入测试在对应本地资源存在时运行。`tests/native_smoke.py` 会开一个原生窗口几秒钟、注入按键。
+
+浏览器客户端交互回归使用 Node.js 和 `jsdom@26`，运行 `node tests/web_client.test.cjs`（策略诊断页）、`node tests/replay_client.test.cjs`（回放页）和 `node tests/show_client.test.cjs`（实时演示页）。也可以将 jsdom 装在临时目录，并通过 `NODE_PATH` 指定其 `node_modules`。覆盖播放状态、快捷键、资源导入入口、语言与字号、移除确认、搜索反馈、单位和错误转义。完整的视觉效果仍需在浏览器中检查。
+
+## 已知限制 / 下一步
+
+- 只支持浮动基座机器人；地形只有平地（MJCF 里有 hfield 时物理可用，浏览器前端不画）。
+- 原生窗口里不能运行时导入（MuJoCo 被动查看器换不了模型）；用浏览器前端，或重开窗口。
+- 窗口不可见时（锁屏、最小化）MuJoCo 的叠加层调用每次会等 1 s，所以叠加层放在单独线程里，仿真不受影响，但面板会停住。
+- 变体是固定的物理改动；还可以继续加：同一 clip 的多次随机扰动（推力、随机化的摩擦 / 质量）、时间轴拖动和逐帧对比、自动挑出两个策略差距最大的片段、导出对比视频。

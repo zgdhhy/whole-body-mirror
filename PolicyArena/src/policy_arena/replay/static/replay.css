@@ -1,0 +1,129 @@
+/* Motion Replay page: rules beyond the shared design system (core/ui/static/base.css).
+   The robots own the page colours; the three checks get fixed, muted colours of their own. */
+:root {
+  --check-joint: #d1912a;
+  --check-floor: #c2412d;
+  --check-self: #7a5fc0;
+}
+
+/* ---------------------------------------------------------------- phases */
+body[data-phase='norobot'] :is(.drawer, .dock, .scene-tools, [data-panel-toggle='drawer']) { display: none; }
+
+/* ------------------------------------------------------------ setup card */
+.setup-lead { margin-top: 0.5rem; color: var(--ink-2); font-size: 0.875rem; }
+
+/* ------------------------------------------------------------- transport */
+/* A compact floating transport: it should cover as little of the scene as possible. */
+.replay-dock {
+  bottom: 0.875rem; width: min(44rem, calc(100% - 2rem)); gap: 0.625rem;
+  padding: 0.3125rem 0.5rem 0.3125rem 0.375rem; border-radius: 0.875rem;
+}
+.replay-dock .playback { gap: 0; }
+.replay-dock .icon-button { width: 1.75rem; height: 1.75rem; min-height: 1.75rem; }
+.replay-dock .play { width: 1.875rem; height: 1.875rem; min-height: 1.875rem; }
+.replay-dock .play svg { width: 0.75rem; height: 0.75rem; }
+.replay-dock .dock-clip { gap: 0.125rem; padding: 0; }
+.replay-dock .dock-title strong { font-size: 0.8125rem; }
+.replay-dock .clip-time { min-width: 0; font-size: 0.75rem; }
+.replay-dock .dock-tools { gap: 0; }
+.replay-dock .dock-tools .dropdown-button { min-height: 1.75rem; }
+.frame-label { flex: none; margin-left: auto; color: var(--ink-3); font-size: 0.75rem; }
+/* The timeline slider: problem marks sit behind a thin track; the thumb is the playhead. */
+.scrubber { position: relative; height: 1rem; }
+#scrub-marks { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 0.5625rem; pointer-events: none; opacity: .9; }
+#scrub {
+  --fill: 0%;
+  position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 0.75rem; min-height: 0; margin: 0; padding: 0;
+  border: 0; background: transparent; cursor: pointer; appearance: none; -webkit-appearance: none;
+}
+#scrub:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+#scrub::-webkit-slider-runnable-track {
+  height: 0.1875rem; border-radius: 0.1875rem;
+  background: linear-gradient(to right, var(--ink) var(--fill), var(--line) var(--fill));
+}
+#scrub::-moz-range-track { height: 0.1875rem; border-radius: 0.1875rem; background: var(--line); }
+#scrub::-moz-range-progress { height: 0.1875rem; border-radius: 0.1875rem; background: var(--ink); }
+#scrub::-webkit-slider-thumb {
+  width: 0.75rem; height: 0.75rem; margin-top: -0.28rem; border: 2px solid var(--surface); border-radius: 50%;
+  background: var(--ink); box-shadow: 0 1px 0.25rem rgba(27, 31, 36, .35); appearance: none; -webkit-appearance: none;
+  transition: transform 120ms;
+}
+#scrub::-moz-range-thumb { width: 0.625rem; height: 0.625rem; border: 2px solid var(--surface); border-radius: 50%; background: var(--ink); }
+#scrub:hover::-webkit-slider-thumb, #scrub:active::-webkit-slider-thumb { transform: scale(1.25); }
+#scrub:disabled { cursor: not-allowed; opacity: .4; }
+
+/* ---------------------------------------------------------------- drawer */
+/* Minimised means gone, like the side panels: the top-bar toggle brings it back. */
+body[data-drawer='closed'] .drawer { display: none; }
+.timeline-legend { display: flex; align-items: center; gap: 1rem; color: var(--ink-2); font-size: 0.75rem; white-space: nowrap; }
+.timeline-legend > span { display: inline-flex; align-items: center; gap: 0.375rem; }
+.timeline-legend i { width: 0.625rem; height: 0.625rem; border-radius: 2px; }
+.key-joint, .check-dot[data-check='joint'] { background: var(--check-joint); }
+.key-floor, .check-dot[data-check='floor'] { background: var(--check-floor); }
+.key-self, .check-dot[data-check='self'] { background: var(--check-self); }
+.timeline { position: relative; height: 100%; padding: 0.5rem 0.75rem 0.25rem 0; }
+.timeline canvas { display: block; width: 100%; height: 100%; cursor: pointer; touch-action: none; }
+.check-dot { display: inline-block; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; vertical-align: middle; }
+.check-cell, .robot-cell { display: inline-flex; align-items: center; gap: 0.5rem; }
+.robot-cell i { width: 0.1875rem; height: 1rem; border-radius: 0.1875rem; }
+.replay-joints { min-width: 40rem; }
+.replay-joints th:first-child { width: 11rem; }
+.replay-joints th:nth-child(3), .replay-joints td:nth-child(3) { width: 8rem; }
+.replay-joints .range-cell { width: 5.5rem; }
+.replay-joints tr.over td:first-child { color: var(--warn); }
+.range-cell { position: relative; display: inline-block; width: 6.5rem; height: 0.375rem; border-radius: 0.375rem; background: var(--sunken); vertical-align: middle; }
+.range-cell i { position: absolute; top: -0.1875rem; width: 0.1875rem; height: 0.75rem; margin-left: -0.09rem; border-radius: 2px; background: var(--ink-2); }
+.range-cell.over { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-dot); }
+.range-cell.over i { background: var(--warn); }
+.segments-table td:last-child { width: 6rem; padding-top: 0.1875rem; padding-bottom: 0.1875rem; }
+.segments-table td:first-child { font-weight: 600; }
+
+/* ------------------------------------------------------------- inspector */
+.replay-roster-head { grid-template-columns: minmax(0, 1fr) 3.4rem 3.6rem 4.5rem; }
+.issue-badge {
+  display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.375rem; padding: 0 0.375rem; border-radius: 62rem;
+  color: var(--ink-3); font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.issue-badge svg { width: 0.75rem; height: 0.75rem; }
+.issue-badge[data-level='ok'] { color: var(--good); }
+.issue-badge[data-level='warning'] { background: var(--warn-soft); color: var(--warn); }
+.state-tag[data-state='issue'] { color: var(--warn); }
+.state-tag[data-state='ok'] { color: var(--good); }
+
+#frame-metrics .metric dt { display: grid; line-height: 1.25; cursor: default; }
+#frame-metrics .metric dt small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 0.6875rem; }
+#frame-metrics .metric dt small:empty { display: none; }
+#frame-metrics .metric[data-bad='true'] dd { color: var(--warn); }
+#frame-metrics .metric dd { font-size: 0.9375rem; }
+
+#clip-bars .bar-heading > span:first-child { display: inline-flex; align-items: center; gap: 0.4375rem; }
+#clip-bars .bar-heading small { margin-left: 0.125rem; }
+#clip-bars .meter i.check-joint { background: var(--check-joint); }
+#clip-bars .meter i.check-floor { background: var(--check-floor); }
+#clip-bars .meter i.check-self { background: var(--check-self); }
+
+.problem-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0.375rem; }
+.problem-nav button { gap: 0.375rem; }
+.problem-nav svg { width: 0.75rem; height: 0.75rem; }
+.problem-list { display: grid; margin-top: 0.5rem; }
+.problem-list .empty-note { padding: 0.375rem 0.125rem; }
+.problem-item {
+  display: grid; grid-template-columns: 0.5rem minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem; width: 100%;
+  min-height: 2rem; padding: 0 0.5rem; border: 0; border-radius: 0.375rem; background: transparent;
+  color: var(--ink-2); font-weight: 400; text-align: left;
+}
+.problem-item:hover { background: var(--paper); color: var(--ink); }
+.problem-item[aria-current='true'] { background: var(--sunken); color: var(--ink); }
+.problem-item span:nth-of-type(1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.problem-item span:nth-of-type(2) { color: var(--ink-3); font-size: 0.75rem; }
+.problem-item b { min-width: 4.25rem; text-align: right; font-weight: 600; font-size: 0.8125rem; }
+#model-facts dd { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 112em) {
+  .timeline-legend > span > span { display: none; }
+}
+@media (max-width: 84em) {
+  .frame-label { display: none; }
+  .replay-dock { bottom: 0.625rem; gap: 0.25rem 0.5rem; }
+  .timeline { height: 16rem; }
+}

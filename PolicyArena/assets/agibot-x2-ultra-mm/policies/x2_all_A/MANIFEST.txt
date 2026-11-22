@@ -1,0 +1,63 @@
+SuperMimic deployment export
+  run          x2_all_A (--share wm), iteration 60000, goal version 2
+  written      2026-11-20 01:49 by deploy/export_onnx.py at 770394b
+
+SINGLE-ROBOT POLICY: the x2 policy of this checkpoint; policy.onnx holds it.
+
+Network fingerprints (first 8 hex digits of the SHA-256 of the network's weights,
+per-robot entries left out; for the policy, the SHA-256 of the file written by
+--export-weights)
+
+  network                           values  x2        
+  policy                        16,251,485  b3d8d5b8  
+  critic                           290,305  87a5b763  
+  world model                    9,666,865  0f541821  
+
+Per-robot entries (differ by design; in <robot>.json):
+
+  obs_norm mean, var             93  json `obs_mean`, `obs_var`: proprioception normaliser, fit on the robot's own data
+  goal_norm mean, var           670  json `goal_mean`, `goal_var`: motion goal normaliser, fit on the robot's own data
+  human_norm mean, var         2160  json `human_mean`, `human_var`: human features normaliser, fit on the robot's own data
+  heading_norm mean, var         60  json `heading_mean`, `heading_var`: heading block normaliser, fit on the robot's own data
+  (in the training checkpoints also: the world model's state normaliser, height
+  statistics, residual scale, joint limits and default pose; the critics' copies
+  of the morphology vector; the reset sampler and optimiser state)
+
+ONNX model policy.onnx (B = batch)
+
+  obs_history     [B, 930]  float  10 proprioception frames, oldest first, 93 each
+  goal_motion     [B, 670]  float  motion goal
+  goal_human      [B, 2160]  float  human features before normalisation (human_features_from_goal,
+                  built outside the graph from the raw human poses)
+  human_point_mask [B, 24]  bool  which human slots are seen
+  human_frame_mask [B, 10]  bool  which goal frames are seen
+  human_heading   [B, 60]  float  the human Spine3's orientation relative to the robot
+                  torso, rot6d per goal frame (10 x 6, heading_features): R_k = inv(robot torso)
+                  * spine3_k * inv(rest), rest = Rz(pi/2) * Rx(pi/2) (the SMPL
+                  rest frame; robot torso = IMU * waist FK); the identity when
+                  the torso is upright and faces the way the chest faces; raw
+                  (the graph normalises it; without the Spine3 slot the block
+                  is the Pelvis's, else the Head's, against the torso); when
+                  unknown set human_heading_mask False (the block is then ignored)
+  human_heading_mask [B]  bool  whether the heading block is known; False zeroes the
+                  row's block after the normalisation (exact zeros)
+  obs_mean, obs_var, goal_mean, goal_var, human_mean, human_var, heading_mean, heading_var (no morphology input in this run)
+                  [width]  float  the robot's values, from <robot>.json
+  -> action_motion [B, 29]  through the motion goal
+  -> action_human [B, 29]  through the human skeleton goal (human_norm, heading_norm, mask_human_goal,
+     the human encoder); the sim2sim node reads it with --interface human
+  Actions and joint observations use the canonical 29-joint order (the G1's;
+  `canonical_joint_order` in the json); other robots map it with their translator.
+
+Parity with PyTorch (each robot's own checkpoint, 64 random inputs):
+
+  x2     max |ONNX - PyTorch|  motion 6.7e-06  human 6.4e-06
+
+Files (check with: sha256sum -c SHA256SUMS)
+
+  d86b45b001c65224aba46afc28a1044f7988674cbd7ca630694b6816633ac8b8  policy.onnx
+  d6bffc4eb5bf5b83be77809cba66ad86df197091f3872901ec5e573cbaa06b6e  x2.json
+
+Source checkpoints
+
+  x2     logs/latest.pt

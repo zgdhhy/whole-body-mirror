@@ -1,0 +1,4 @@
+/* Policy diagnostics page: rules beyond the shared design system (core/ui/static/base.css). */
+
+/* fall-threshold meters mark the 70 % warning line */
+#stability .meter::after { content: ''; position: absolute; left: 70%; top: 0; bottom: 0; width: 1px; background: var(--surface); }

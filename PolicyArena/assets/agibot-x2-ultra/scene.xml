@@ -1,0 +1,330 @@
+<mujoco model="mjlab scene">
+  <compiler angle="radian" meshdir="assets" />
+  <option timestep="0.005" integrator="implicitfast" iterations="10" ls_iterations="20" ccd_iterations="50" />
+  <size nkey="1" />
+  <statistic meansize="0.03" />
+  <visual>
+    <global azimuth="135" elevation="-25" offwidth="1920" offheight="1080" />
+    <quality shadowsize="8192" />
+    <headlight ambient="0.3 0.3 0.3" diffuse="0.6 0.6 0.6" specular="0 0 0" />
+    <scale forcewidth="0.25" contactwidth="0.4" contactheight="0.15" framelength="5" framewidth="0.3" />
+    <rgba haze="0.15 0.25 0.35 1" force="1 0 0 1" />
+  </visual>
+  <default>
+    <default class="robot/main">
+      <default class="robot/x2">
+        <joint armature="0.03" frictionloss="0.3" />
+        <site size="0.01 0.005 0.005" group="5" rgba="1 0 0 1" />
+        <default class="robot/visual">
+          <geom type="mesh" contype="0" conaffinity="0" group="2" density="0" />
+        </default>
+        <default class="robot/collision">
+          <geom type="mesh" group="3" />
+          <default class="robot/foot">
+            <geom size="0.005 0 0" type="sphere" />
+          </default>
+        </default>
+      </default>
+    </default>
+  </default>
+  <asset>
+    <texture type="2d" colorspace="auto" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8" width="300" height="300" />
+    <material name="groundplane" texture="groundplane" texrepeat="4 4" texuniform="true" reflectance="0.2" />
+    <mesh name="robot/pelvis" content_type="model/stl" file="pelvis.STL" />
+    <mesh name="robot/imu_in_pelvis_link" content_type="model/stl" file="imu_in_pelvis_link.STL" />
+    <mesh name="robot/left_hip_pitch_link" content_type="model/stl" file="left_hip_pitch_link.STL" />
+    <mesh name="robot/left_hip_roll_link" content_type="model/stl" file="left_hip_roll_link.STL" />
+    <mesh name="robot/col_left_hip_roll_link" content_type="model/stl" file="left_hip_roll_link.STL" scale="1 0.9 1" />
+    <mesh name="robot/left_hip_yaw_link" content_type="model/stl" file="left_hip_yaw_link.STL" />
+    <mesh name="robot/left_knee_link" content_type="model/stl" file="left_knee_link.STL" />
+    <mesh name="robot/left_ankle_pitch_link" content_type="model/stl" file="left_ankle_pitch_link.STL" />
+    <mesh name="robot/left_ankle_roll_link" content_type="model/stl" file="left_ankle_roll_link.STL" />
+    <mesh name="robot/right_hip_pitch_link" content_type="model/stl" file="right_hip_pitch_link.STL" />
+    <mesh name="robot/right_hip_roll_link" content_type="model/stl" file="right_hip_roll_link.STL" />
+    <mesh name="robot/col_right_hip_roll_link" content_type="model/stl" file="right_hip_roll_link.STL" scale="1 0.9 1" />
+    <mesh name="robot/right_hip_yaw_link" content_type="model/stl" file="right_hip_yaw_link.STL" />
+    <mesh name="robot/right_knee_link" content_type="model/stl" file="right_knee_link.STL" />
+    <mesh name="robot/right_ankle_pitch_link" content_type="model/stl" file="right_ankle_pitch_link.STL" />
+    <mesh name="robot/right_ankle_roll_link" content_type="model/stl" file="right_ankle_roll_link.STL" />
+    <mesh name="robot/waist_yaw_link" content_type="model/stl" file="waist_yaw_link.STL" />
+    <mesh name="robot/waist_pitch_link" content_type="model/stl" file="waist_pitch_link.STL" />
+    <mesh name="robot/torso_link" content_type="model/stl" file="torso_plus_link.STL" />
+    <mesh name="robot/imu_in_torso_link" content_type="model/stl" file="imu_in_torso_link.STL" />
+    <mesh name="robot/left_shoulder_pitch_link" content_type="model/stl" file="left_shoulder_pitch_link.STL" />
+    <mesh name="robot/left_shoulder_roll_link" content_type="model/stl" file="left_shoulder_roll_link.STL" />
+    <mesh name="robot/left_shoulder_yaw_link" content_type="model/stl" file="left_shoulder_yaw_link.STL" />
+    <mesh name="robot/left_elbow_link" content_type="model/stl" file="left_elbow_link.STL" />
+    <mesh name="robot/left_wrist_yaw_link" content_type="model/stl" file="left_wrist_yaw_link.STL" />
+    <mesh name="robot/left_wrist_pitch_link" content_type="model/stl" file="left_wrist_pitch_link.STL" />
+    <mesh name="robot/left_wrist_roll_link" content_type="model/stl" file="left_wrist_roll_link.STL" />
+    <mesh name="robot/right_shoulder_pitch_link" content_type="model/stl" file="right_shoulder_pitch_link.STL" />
+    <mesh name="robot/right_shoulder_roll_link" content_type="model/stl" file="right_shoulder_roll_link.STL" />
+    <mesh name="robot/right_shoulder_yaw_link" content_type="model/stl" file="right_shoulder_yaw_link.STL" />
+    <mesh name="robot/right_elbow_link" content_type="model/stl" file="right_elbow_link.STL" />
+    <mesh name="robot/right_wrist_yaw_link" content_type="model/stl" file="right_wrist_yaw_link.STL" />
+    <mesh name="robot/right_wrist_pitch_link" content_type="model/stl" file="right_wrist_pitch_link.STL" />
+    <mesh name="robot/right_wrist_roll_link" content_type="model/stl" file="right_wrist_roll_link.STL" />
+    <mesh name="robot/head_yaw_link" content_type="model/stl" file="head_yaw_link.STL" />
+    <mesh name="robot/head_pitch_link" content_type="model/stl" file="head_pitch_link.STL" />
+    <mesh name="robot/imu_in_head_link" content_type="model/stl" file="imu_in_head_link.STL" />
+  </asset>
+  <worldbody>
+    <light name="sun" pos="0 0 1.5" type="directional" />
+    <body name="terrain">
+      <geom name="terrain" size="0 0 0.01" type="plane" material="groundplane" />
+    </body>
+    <body name="robot/pelvis" childclass="robot/x2" pos="0 0 0.68">
+      <inertial pos="-0.001209 -2.3e-05 -0.002011" mass="3.523487" diaginertia="0.0126 0.007924 0.012417" quat="1.0 0.0 0.0 0.0" />
+      <joint name="robot/floating_base_joint" type="free" armature="0" frictionloss="0" />
+      <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/pelvis" />
+      <geom name="robot/pelvis_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/pelvis" />
+      <geom class="robot/visual" pos="0.0239465 -0.000228682 0.04171" quat="1 0 0 0" group="1" mesh="robot/imu_in_pelvis_link" />
+      <site name="robot/imu_0" pos="0.0239465 -0.000228682 0.04171" group="3" />
+      <light name="robot/tracking" pos="0 0 2" mode="trackcom" />
+      <body name="robot/left_hip_pitch_link" pos="0 0.07135 0">
+        <inertial pos="0.00791 0.064136 0.000116" quat="0.7060100944267631 0.7058970944116496 0.04030380539051483 0.04043070540748733" mass="1.39968" diaginertia="0.00807979 0.007409 0.00155421" />
+        <joint name="robot/left_hip_pitch_joint" range="-2.704 2.556" actuatorfrcrange="-120 120" axis="0 1 0" />
+        <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_hip_pitch_link" />
+        <geom name="robot/left_hip_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_hip_pitch_link" />
+        <body name="robot/left_hip_roll_link" pos="-0.000575 0.0657 0">
+          <inertial pos="4.7e-05 0.000231 -0.093505" quat="0.7038921622866807 0.0010494202419503113 0.0020342404690066908 0.7103031637647768" mass="1.5848" diaginertia="0.0181021 0.0176713 0.00251468" />
+          <joint name="robot/left_hip_roll_joint" range="-0.235 2.906" actuatorfrcrange="-120 120" axis="1 0 0" />
+          <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/left_hip_roll_link" />
+          <geom name="robot/left_hip_roll_link_1_collision" class="robot/collision" pos="0 0 0" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/col_left_hip_roll_link" />
+          <body name="robot/left_hip_yaw_link" pos="0.000575 0 -0.13685">
+            <inertial pos="-0.002375 0.003914 -0.144276" quat="0.6472659551736439 -0.020222198599513123 0.001752239878648756 0.7619939472281652" mass="2.01055" diaginertia="0.0526993 0.0519961 0.0023845" />
+            <joint name="robot/left_hip_yaw_joint" range="-1.8588 3.6041" actuatorfrcrange="-120 120" />
+            <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/left_hip_yaw_link" />
+            <geom name="robot/left_hip_yaw_link_1_collision" class="robot/collision" pos="0 0 0" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/left_hip_yaw_link" />
+            <body name="robot/left_knee_link" pos="-0.00766 0.000225 -0.1831">
+              <inertial pos="-0.002655 0.003681 -0.122697" quat="0.4373019573710442 -0.0063338793825624155 0.006364339379593122 0.899269912337604" mass="1.56821" diaginertia="0.031041 0.0309424 0.00193262" />
+              <joint name="robot/left_knee_joint" range="0 2.4073" actuatorfrcrange="-120 120" axis="0 1 0" />
+              <geom class="robot/visual" group="1" rgba="1 1 1 1" mesh="robot/left_knee_link" />
+              <geom name="robot/left_knee_link_1_collision" class="robot/collision" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/left_knee_link" />
+              <body name="robot/left_ankle_pitch_link" pos="-0.01 -0.000124911 -0.282">
+                <inertial pos="0.011691 -0.000181 0.003548" quat="0.723460356303011 -0.04576882254106827 0.06744543321676263 0.6855373376259879" mass="0.747802" diaginertia="0.00117429 0.000984841 0.000709871" />
+                <joint name="robot/left_ankle_pitch_joint" range="-0.803 0.453" actuatorfrcrange="-36 36" axis="0 1 0" />
+                <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_ankle_pitch_link" />
+                <geom name="robot/left_ankle_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_ankle_pitch_link" />
+                <body name="robot/left_ankle_roll_link" pos="-0.00175 0 0">
+                  <inertial pos="0.035428 2.5e-05 -0.049572" quat="0.614656886793427 0.35034593547381704 0.3508239353857798 0.6134958870072582" mass="1.01617" diaginertia="0.007937 0.0068711 0.0025949" />
+                  <joint name="robot/left_ankle_roll_joint" range="-0.2967 0.2967" actuatorfrcrange="-24 24" axis="1 0 0" />
+                  <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="1 0.5 0 1" mesh="robot/left_ankle_roll_link" />
+                  <geom name="robot/left_foot1_collision" class="robot/collision" size="0.005" pos="-0.05 0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot2_collision" class="robot/collision" size="0.005" pos="-0.065 0.025 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot3_collision" class="robot/collision" size="0.005" pos="-0.05 -0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot4_collision" class="robot/collision" size="0.005" pos="-0.065 -0.025 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot5_collision" class="robot/collision" size="0.005" pos="0.11 0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot6_collision" class="robot/collision" size="0.005" pos="0.11 -0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot7_collision" class="robot/collision" size="0.005" pos="-0.02 -0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot8_collision" class="robot/collision" size="0.005" pos="-0.02 0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot9_collision" class="robot/collision" size="0.005" pos="0.07 -0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot10_collision" class="robot/collision" size="0.005" pos="0.07 0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot11_collision" class="robot/collision" size="0.005" pos="0.139 0 -0.066" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/left_foot12_collision" class="robot/collision" size="0.005" pos="0.128 0 -0.02" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="robot/right_hip_pitch_link" pos="0 -0.07135 0">
+        <inertial pos="0.007909 -0.064114 0.000131" quat="0.7058940818991986 0.706007081912309 -0.04048330469695142 -0.04035650468223983" mass="1.40023" diaginertia="0.00808102 0.007409 0.00155498" />
+        <joint name="robot/right_hip_pitch_joint" range="-2.704 2.556" actuatorfrcrange="-120 120" axis="0 1 0" />
+        <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_hip_pitch_link" />
+        <geom name="robot/right_hip_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_hip_pitch_link" />
+        <body name="robot/right_hip_roll_link" pos="0 -0.0657 0">
+          <inertial pos="-0.000586 -0.000228 -0.093568" quat="0.7104758527266112 -8.90188815474202e-06 -0.0010109797904356366 0.7037208541268439" mass="1.58508" diaginertia="0.0181161 0.017694 0.00251594" />
+          <joint name="robot/right_hip_roll_joint" range="-2.906 0.235" actuatorfrcrange="-120 120" axis="1 0 0" />
+          <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_hip_roll_link" />
+          <geom name="robot/right_hip_roll_link_1_collision" class="robot/collision" pos="0 0 0" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/col_right_hip_roll_link" />
+          <body name="robot/right_hip_yaw_link" pos="0 0 -0.13685">
+            <inertial pos="-0.002444 -0.003935 -0.144335" quat="0.7623670018769115 0.0017138800042194916 -0.020401200050226793 0.6468210015924427" mass="2.00262" diaginertia="0.0525579 0.0518558 0.0023773" />
+            <joint name="robot/right_hip_yaw_joint" range="-3.6041 1.8588" actuatorfrcrange="-120 120" />
+            <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_hip_yaw_link" />
+            <geom name="robot/right_hip_yaw_link_1_collision" class="robot/collision" pos="0 0 0" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/right_hip_yaw_link" />
+            <body name="robot/right_knee_link" pos="-0.00766 -0.000225 -0.1831">
+              <inertial pos="-0.002699 -0.003794 -0.122288" quat="0.9033398251295188 0.006575198727158779 -0.006631388716281399 0.4288239169873367" mass="1.56588" diaginertia="0.0308703 0.0307718 0.00192491" />
+              <joint name="robot/right_knee_joint" range="0 2.4073" actuatorfrcrange="-120 120" axis="0 1 0" />
+              <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_knee_link" />
+              <geom name="robot/right_knee_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/right_knee_link" />
+              <body name="robot/right_ankle_pitch_link" pos="-0.01 0.000124911 -0.282">
+                <inertial pos="0.011665 0.000937 0.00394" quat="0.7183001434063251 0.062471212472177656 -0.03414600681714099 0.6920811381717845" mass="0.749566" diaginertia="0.00122381 0.00103716 0.000713034" />
+                <joint name="robot/right_ankle_pitch_joint" range="-0.803 0.453" actuatorfrcrange="-36 36" axis="0 1 0" />
+                <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_ankle_pitch_link" />
+                <geom name="robot/right_ankle_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_ankle_pitch_link" />
+                <body name="robot/right_ankle_roll_link" pos="-0.00175 0 0">
+                  <inertial pos="0.035428 2.5e-05 -0.049572" quat="0.614656886793427 0.35034593547381704 0.3508239353857798 0.6134958870072582" mass="1.01617" diaginertia="0.007937 0.0068711 0.0025949" />
+                  <joint name="robot/right_ankle_roll_joint" range="-0.2967 0.2967" actuatorfrcrange="-24 24" axis="1 0 0" />
+                  <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="1 0.5 0 1" mesh="robot/right_ankle_roll_link" />
+                  <geom name="robot/right_foot1_collision" class="robot/collision" size="0.005" pos="-0.05 0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot2_collision" class="robot/collision" size="0.005" pos="-0.065 0.025 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot3_collision" class="robot/collision" size="0.005" pos="-0.05 -0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot4_collision" class="robot/collision" size="0.005" pos="-0.065 -0.025 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot5_collision" class="robot/collision" size="0.005" pos="0.11 0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot6_collision" class="robot/collision" size="0.005" pos="0.11 -0.05 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot7_collision" class="robot/collision" size="0.005" pos="-0.02 -0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot8_collision" class="robot/collision" size="0.005" pos="-0.02 0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot9_collision" class="robot/collision" size="0.005" pos="0.07 -0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot10_collision" class="robot/collision" size="0.005" pos="0.07 0.06 -0.068" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot11_collision" class="robot/collision" size="0.005" pos="0.139 0 -0.066" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                  <geom name="robot/right_foot12_collision" class="robot/collision" size="0.005" pos="0.128 0 -0.02" type="sphere" contype="0" priority="1" friction="0.6" rgba="1 0.5 0 1" />
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="robot/waist_yaw_link" pos="0 0 0.06706">
+        <inertial pos="-0.001359 4.7e-05 0.041703" quat="0.9987601305934883 0.0009215591204990233 0.04776250624521555 0.014003401831023323" mass="1.66854" diaginertia="0.00503206 0.00499998 0.00283196" />
+        <joint name="robot/waist_yaw_joint" range="-3.43 2.2078" actuatorfrcrange="-120 120" />
+        <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/waist_yaw_link" />
+        <body name="robot/waist_pitch_link" pos="0 0 0.0880106">
+          <inertial pos="0.008967 -1e-06 0.0" quat="0.5 0.5 -0.5 0.5" mass="0.392413" diaginertia="0.00023 0.000133 0.000133" />
+          <joint name="robot/waist_pitch_joint" range="-0.314 0.314" actuatorfrcrange="-48 48" axis="0 1 0" />
+          <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/waist_pitch_link" />
+          <body name="robot/torso_link">
+            <inertial pos="-0.000188 0.000605 0.191827" quat="0.9999592974251336 0.0011032103281358352 0.00818920243577377 0.0036226210775024146" mass="10.1441" diaginertia="0.479863 0.455999 0.0666413" />
+            <joint name="robot/waist_roll_joint" range="-0.488 0.488" actuatorfrcrange="-48 48" axis="1 0 0" />
+            <geom class="robot/visual" group="1" rgba="1 1 1 1" mesh="robot/torso_link" />
+            <geom name="robot/torso_link_1_collision" class="robot/collision" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/torso_link" />
+            <geom class="robot/visual" pos="-0.0248787 0.00198528 0.105938" quat="1 0 0 0" group="1" rgba="0.647059 0.619608 0.588235 1" mesh="robot/imu_in_torso_link" />
+            <site name="robot/imu_1" pos="-0.0248787 0.00198528 0.105938" group="3" />
+            <body name="robot/left_shoulder_pitch_link" pos="0.00329907 0.143032 0.241648" quat="0.994522 0.104528 0 0">
+              <inertial pos="0.003007 0.050014 6.2e-05" quat="0.7071452096441008 0.7064032094241234 0.02732500810091997 0.013910504123983432" mass="0.885896" diaginertia="0.00303104 0.00292896 0.000676999" />
+              <joint name="robot/left_shoulder_pitch_joint" range="-3.08 2.04" actuatorfrcrange="-36 36" axis="0 1 0" />
+              <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_shoulder_pitch_link" />
+              <geom name="robot/left_shoulder_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/left_shoulder_pitch_link" />
+              <body name="robot/left_shoulder_roll_link" pos="-0.000499991 0.0495 0">
+                <inertial pos="0.000621 -0.000183 -0.078842" quat="0.7064009525161808 0.005874439605123937 0.0038692197399135303 0.7077769524236871" mass="0.706556" diaginertia="0.00549904 0.00540092 0.000539037" />
+                <joint name="robot/left_shoulder_roll_joint" range="-0.061 3.0456" actuatorfrcrange="-36 36" axis="1 0 0" />
+                <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/left_shoulder_roll_link" />
+                <geom name="robot/left_shoulder_roll_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/left_shoulder_roll_link" />
+                <body name="robot/left_shoulder_yaw_link" pos="0.00122424 0 -0.121195" quat="0.999996 0 -0.00298782 0">
+                  <inertial pos="0.010005 0.000179 -0.069477" quat="0.9964444410256208 0.0014427806385737133 0.07822363462172661 0.031264313837563694" mass="0.704662" diaginertia="0.00438693 0.00436694 0.00044713" />
+                  <joint name="robot/left_shoulder_yaw_joint" range="-2.556 2.556" actuatorfrcrange="-24 24" />
+                  <geom class="robot/visual" group="1" rgba="1 1 1 1" mesh="robot/left_shoulder_yaw_link" />
+                  <geom name="robot/left_shoulder_yaw_link_1_collision" class="robot/collision" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/left_shoulder_yaw_link" />
+                  <body name="robot/left_elbow_link" pos="0.014 0.000199986 -0.08295" quat="0.999996 0 0.00298782 0">
+                    <inertial pos="-0.013174 0.003788 -0.080203" quat="0.9708675336707193 0.008372704602344946 -0.0764035419978337 -0.22695512475368726" mass="0.688008" diaginertia="0.0054008 0.00531735 0.000446844" />
+                    <joint name="robot/left_elbow_joint" range="-2.3556 0" actuatorfrcrange="-24 24" axis="0 1 0" />
+                    <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/left_elbow_link" />
+                    <geom name="robot/left_elbow_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/left_elbow_link" />
+                    <body name="robot/left_wrist_yaw_link" pos="-0.0132797 -9.75488e-05 -0.120576">
+                      <inertial pos="7.6e-05 0.007263 -0.030679" quat="0.9923844249814162 -0.1225070524627547 -0.002138960915994464 -0.012672805427036802" mass="0.360708" diaginertia="0.000612057 0.000527003 0.00018794" />
+                      <joint name="robot/left_wrist_yaw_joint" range="-2.556 2.556" actuatorfrcrange="-24 24" />
+                      <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/left_wrist_yaw_link" />
+                      <body name="robot/left_wrist_pitch_link" pos="0.000490001 0 -0.0819985" quat="0.999996 0 -0.00298783 0">
+                        <inertial pos="0.011479 0.002282 0.001703" quat="0.2587630065799552 0.6932110176273166 0.20226200514321946 0.6415530163137311" mass="0.292062" diaginertia="0.000178433 0.000138482 9.10855e-05" />
+                        <joint name="robot/left_wrist_pitch_joint" range="-0.5236 0.5236" actuatorfrcrange="-4.8 4.8" axis="0 1 0" />
+                        <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.3 0.3 0.3 1" mesh="robot/left_wrist_pitch_link" />
+                        <geom name="robot/left_wrist_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.3 0.3 0.3 1" mesh="robot/left_wrist_pitch_link" />
+                        <body name="robot/left_wrist_roll_link">
+                          <inertial pos="0.002935 -0.001499 -0.083026" quat="0.6063376827871148 0.02266498814253759 0.0055861970775135 0.7948645841569884" mass="0.30304" diaginertia="0.00278114 0.00266331 0.000205545" />
+                          <joint name="robot/left_wrist_roll_joint" range="-1.5097 0.724" actuatorfrcrange="-4.8 4.8" axis="1 0 0" />
+                          <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.898039 0.917647 0.929412 1" mesh="robot/left_wrist_roll_link" />
+                          <geom name="robot/left_wrist_roll_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.898039 0.917647 0.929412 1" mesh="robot/left_wrist_roll_link" />
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="robot/right_shoulder_pitch_link" pos="0.00330094 -0.143031 0.241648" quat="0.994522 -0.10453 0 0">
+              <inertial pos="0.002721 -0.050304 3.4e-05" quat="0.7067431387735202 0.7069671388175042 -0.014444802836329113 -0.02242650440358709" mass="0.885544" diaginertia="0.00303743 0.00294899 0.00067458" />
+              <joint name="robot/right_shoulder_pitch_joint" range="-3.08 2.04" actuatorfrcrange="-36 36" axis="0 1 0" />
+              <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_shoulder_pitch_link" />
+              <geom name="robot/right_shoulder_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.298039 0.298039 0.298039 1" mesh="robot/right_shoulder_pitch_link" />
+              <body name="robot/right_shoulder_roll_link" pos="-0.0005 -0.0495 0" quat="1 0 7.70015e-05 0">
+                <inertial pos="0.000598 0.000185 -0.079928" quat="0.7075320646173153 0.001758160160568821 0.0037576103431741182 0.7066690645384994" mass="0.696963" diaginertia="0.00548904 0.0054003 0.000529664" />
+                <joint name="robot/right_shoulder_roll_joint" range="-3.0456 0.061" actuatorfrcrange="-36 36" axis="1 0 0" />
+                <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_shoulder_roll_link" />
+                <geom name="robot/right_shoulder_roll_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/right_shoulder_roll_link" />
+                <body name="robot/right_shoulder_yaw_link" pos="0.0005 0 -0.1212">
+                  <inertial pos="0.010082 -0.000178 -0.069484" quat="0.9965314915581829 -0.0011760405801044677 0.07842973868696591 -0.027791713708793356" mass="0.704661" diaginertia="0.00438849 0.00436595 0.000445562" />
+                  <joint name="robot/right_shoulder_yaw_joint" range="-2.556 2.556" actuatorfrcrange="-24 24" />
+                  <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_shoulder_yaw_link" />
+                  <geom name="robot/right_shoulder_yaw_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/right_shoulder_yaw_link" />
+                  <body name="robot/right_elbow_link" pos="0.014 -0.0002 -0.08295">
+                    <inertial pos="-0.013517 -0.003463 -0.080438" quat="0.9732242929113432 -0.009381442823533113 -0.07828162356042248 0.2159130649833613" mass="0.687932" diaginertia="0.00542019 0.00534355 0.000444255" />
+                    <joint name="robot/right_elbow_joint" range="-2.3556 0" actuatorfrcrange="-24 24" axis="0 1 0" />
+                    <geom class="robot/visual" group="1" rgba="1 1 1 1" mesh="robot/right_elbow_link" />
+                    <geom name="robot/right_elbow_link_1_collision" class="robot/collision" contype="0" condim="1" rgba="1 1 1 1" mesh="robot/right_elbow_link" />
+                    <body name="robot/right_wrist_yaw_link" pos="-0.014 9.75261e-05 -0.120694" quat="1 0 0 1.63671e-05">
+                      <inertial pos="0.000153 -0.006979 -0.032069" quat="0.9949717053300766 0.09964957048787304 -0.0006022548216367549 0.010045197025023505" mass="0.372787" diaginertia="0.00069604 0.000598539 0.000202421" />
+                      <joint name="robot/right_wrist_yaw_joint" range="-2.556 2.556" actuatorfrcrange="-24 24" />
+                      <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="1 1 1 1" mesh="robot/right_wrist_yaw_link" />
+                      <body name="robot/right_wrist_pitch_link" pos="0 0 -0.0818" quat="1 0 0 -1.63671e-05">
+                        <inertial pos="0.012092 -0.002544 0.001781" quat="-0.2927628793168716 0.6822267187715366 -0.23599590271743506 0.6270267415261493" mass="0.279175" diaginertia="0.000171965 0.00013308 8.19541e-05" />
+                        <joint name="robot/right_wrist_pitch_joint" range="-0.5236 0.5236" actuatorfrcrange="-4.8 4.8" axis="0 1 0" />
+                        <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.3 0.3 0.3 1" mesh="robot/right_wrist_pitch_link" />
+                        <geom name="robot/right_wrist_pitch_link_1_collision" class="robot/collision" quat="1 0 0 0" contype="0" condim="1" rgba="0.3 0.3 0.3 1" mesh="robot/right_wrist_pitch_link" />
+                        <body name="robot/right_wrist_roll_link">
+                          <inertial pos="0.003056 0.00138 -0.082799" quat="0.7945750183076625 0.006821210157166297 0.02328430053648945 0.60668101397843" mass="0.303847" diaginertia="0.002781 0.00266288 0.000206121" />
+                          <joint name="robot/right_wrist_roll_joint" range="-0.724 1.5097" actuatorfrcrange="-4.8 4.8" axis="1 0 0" />
+                          <geom class="robot/visual" pos="0 0 0" quat="1 0 0 0" group="1" rgba="0.898039 0.917647 0.929412 1" mesh="robot/right_wrist_roll_link" />
+                          <geom name="robot/right_wrist_roll_link_1_collision" class="robot/collision" pos="0 0 0" quat="1 0 0 0" contype="0" condim="1" rgba="0.898039 0.917647 0.929412 1" mesh="robot/right_wrist_roll_link" />
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+            <body name="robot/head_yaw_link" pos="0.00834773 0 0.309397">
+              <inertial pos="-0.003139 0.001399 0.051838" quat="0.9999235778422342 -0.009114216152068803 0.0038434083773513 0.007416046869018947" mass="0.720047" diaginertia="0.0038613 0.00323157 0.00110213" />
+              <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.866667 0.866667 0.890196 1" mesh="robot/head_yaw_link" />
+              <body name="robot/head_pitch_link" pos="0 0 0.0889">
+                <inertial pos="0.003033 -6e-05 0.004395" quat="0.6955728827410288 -0.16242097261923716 -0.14519797552267252 0.6846278845861256" mass="0.999287" diaginertia="0.0035988 0.00298179 0.00259841" />
+                <geom name="robot/head_pitch_link_1_collision" class="robot/collision" size="0.074 0.05" pos="0 0 0.015" quat="0.499898 0.5 0.5 -0.500102" type="cylinder" contype="0" condim="1" rgba="0.498039 0.498039 0.498039 1" />
+                <geom class="robot/visual" quat="1 0 0 0" group="1" rgba="0.2 0.2 0.2 1" mesh="robot/head_pitch_link" />
+                <geom class="robot/visual" pos="0.0259999 -8.25389e-05 0.0176" quat="1 0 0 0" group="1" rgba="0.647059 0.619608 0.588235 1" mesh="robot/imu_in_head_link" />
+                <site name="robot/imu_2" pos="0.0259999 -8.25389e-05 0.0176" group="3" />
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <general name="robot/left_hip_pitch_joint" joint="robot/left_hip_pitch_joint" ctrlrange="-3.704 3.556" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="120" biasprm="0 -120 -5" />
+    <general name="robot/right_hip_pitch_joint" joint="robot/right_hip_pitch_joint" ctrlrange="-3.704 3.556" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="120" biasprm="0 -120 -5" />
+    <general name="robot/left_hip_roll_joint" joint="robot/left_hip_roll_joint" ctrlrange="-1.435 4.106" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="100" biasprm="0 -100 -4" />
+    <general name="robot/left_hip_yaw_joint" joint="robot/left_hip_yaw_joint" ctrlrange="-3.0587999999999997 4.8041" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="100" biasprm="0 -100 -4" />
+    <general name="robot/right_hip_roll_joint" joint="robot/right_hip_roll_joint" ctrlrange="-4.106 1.435" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="100" biasprm="0 -100 -4" />
+    <general name="robot/right_hip_yaw_joint" joint="robot/right_hip_yaw_joint" ctrlrange="-4.8041 3.0587999999999997" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="100" biasprm="0 -100 -4" />
+    <general name="robot/left_knee_joint" joint="robot/left_knee_joint" ctrlrange="-0.8 3.2073" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="150" biasprm="0 -150 -5" />
+    <general name="robot/right_knee_joint" joint="robot/right_knee_joint" ctrlrange="-0.8 3.2073" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="150" biasprm="0 -150 -5" />
+    <general name="robot/left_ankle_pitch_joint" joint="robot/left_ankle_pitch_joint" ctrlrange="-1.703 1.353" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="40" biasprm="0 -40 -2" />
+    <general name="robot/right_ankle_pitch_joint" joint="robot/right_ankle_pitch_joint" ctrlrange="-1.703 1.353" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="40" biasprm="0 -40 -2" />
+    <general name="robot/left_ankle_roll_joint" joint="robot/left_ankle_roll_joint" ctrlrange="-0.8967 0.8967" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="40" biasprm="0 -40 -2" />
+    <general name="robot/right_ankle_roll_joint" joint="robot/right_ankle_roll_joint" ctrlrange="-0.8967 0.8967" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="40" biasprm="0 -40 -2" />
+    <general name="robot/waist_yaw_joint" joint="robot/waist_yaw_joint" ctrlrange="-6.416619942656897 5.194419942656897" ctrllimited="false" forcelimited="true" forcerange="-120 120" biastype="affine" gainprm="40.1792" biasprm="0 -40.1792 -2.5579" />
+    <general name="robot/waist_pitch_joint" joint="robot/waist_pitch_joint" ctrlrange="-0.554 0.554" ctrllimited="false" forcelimited="true" forcerange="-48 48" biastype="affine" gainprm="200" biasprm="0 -200 -2" />
+    <general name="robot/waist_roll_joint" joint="robot/waist_roll_joint" ctrlrange="-0.728 0.728" ctrllimited="false" forcelimited="true" forcerange="-48 48" biastype="affine" gainprm="200" biasprm="0 -200 -2" />
+    <general name="robot/left_shoulder_pitch_joint" joint="robot/left_shoulder_pitch_joint" ctrlrange="-3.8 2.76" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/left_shoulder_roll_joint" joint="robot/left_shoulder_roll_joint" ctrlrange="-0.7809999999999999 3.7656" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/right_shoulder_pitch_joint" joint="robot/right_shoulder_pitch_joint" ctrlrange="-3.8 2.76" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/right_shoulder_roll_joint" joint="robot/right_shoulder_roll_joint" ctrlrange="-3.7656 0.7809999999999999" ctrllimited="false" forcelimited="true" forcerange="-36 36" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/left_shoulder_yaw_joint" joint="robot/left_shoulder_yaw_joint" ctrlrange="-3.036 3.036" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/left_elbow_joint" joint="robot/left_elbow_joint" ctrlrange="-2.8356 0.48" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/right_shoulder_yaw_joint" joint="robot/right_shoulder_yaw_joint" ctrlrange="-3.036 3.036" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/right_elbow_joint" joint="robot/right_elbow_joint" ctrlrange="-2.8356 0.48" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="50" biasprm="0 -50 -3" />
+    <general name="robot/left_wrist_yaw_joint" joint="robot/left_wrist_yaw_joint" ctrlrange="-3.7560000000000002 3.7560000000000002" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+    <general name="robot/right_wrist_yaw_joint" joint="robot/right_wrist_yaw_joint" ctrlrange="-3.7560000000000002 3.7560000000000002" ctrllimited="false" forcelimited="true" forcerange="-24 24" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+    <general name="robot/left_wrist_pitch_joint" joint="robot/left_wrist_pitch_joint" ctrlrange="-0.7636 0.7636" ctrllimited="false" forcelimited="true" forcerange="-4.8 4.8" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+    <general name="robot/left_wrist_roll_joint" joint="robot/left_wrist_roll_joint" ctrlrange="-1.7497 0.964" ctrllimited="false" forcelimited="true" forcerange="-4.8 4.8" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+    <general name="robot/right_wrist_pitch_joint" joint="robot/right_wrist_pitch_joint" ctrlrange="-0.7636 0.7636" ctrllimited="false" forcelimited="true" forcerange="-4.8 4.8" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+    <general name="robot/right_wrist_roll_joint" joint="robot/right_wrist_roll_joint" ctrlrange="-0.964 1.7497" ctrllimited="false" forcelimited="true" forcerange="-4.8 4.8" biastype="affine" gainprm="20" biasprm="0 -20 -2" />
+  </actuator>
+  <sensor>
+    <gyro site="robot/imu_0" name="robot/imu_ang_vel" />
+    <velocimeter site="robot/imu_0" name="robot/imu_lin_vel" />
+    <accelerometer site="robot/imu_0" name="robot/imu_lin_acc" />
+  </sensor>
+  <keyframe>
+    <key name="init_state" qpos="0 0 0.645 1 0 0 0 -0.312 0 0 0.669 -0.363 0 -0.312 0 0 0.669 -0.363 0 0 0 0 0.2 0.2 0 -0.3 0 0 0 0.2 -0.2 0 -0.3 0 0 0" ctrl="-0.312 -0.312 0 0 0 0 0.669 0.669 -0.363 -0.363 0 0 0 0 0 0.2 0.2 0.2 -0.2 0 -0.3 0 -0.3 0 0 0 0 0 0" />
+  </keyframe>
+</mujoco>

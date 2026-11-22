@@ -1,0 +1,553 @@
+"""A live show session: the x2ultra stream turned into the reference one policy agent tracks.
+
+``ShowSession`` sits between the bridge (``show/link.py``) and the agent. Before every control step it appends
+frames to the agent's ``LiveRefTrack`` until the track holds the policy's lookahead (``K`` frames past the frame the
+agent tracks next): the whole stream is delayed so that the K future frames the policy previews are real ones.
+What it appends depends on the mode:
+
+* ``waiting`` / ``stand``: the robot's neutral stand (robot.yaml ``stand:``, MorphMimic teleop's IDLE pose; the
+  default pose standing on the floor without one), turned to the robot's heading where the stand was entered;
+* ``entering``: the live stream blended in from the stand over ``entry_blend_s``;
+* ``live``: the live stream through a jitter buffer ``extra_buffer`` frames deep, optionally smoothed (a centred
+  Gaussian of ``smoothing`` frames: x2ultra's camera retargeting jitters, a little smoothing makes the policy track
+  it better; it costs about 3 * smoothing + 1 more frames of delay);
+* ``fallen``: nothing (the robot lies still for ``fall_pause_s``), then the robot is reset onto the stand.
+
+The live frames are turned so that the person's heading where the robot entered (or the heading was re-zeroed)
+becomes the robot's heading, their position starting at the robot's (only the heading matters to the policy: its
+goal is position-free; the position keeps the ghost with the robot). Blends interpolate joints and root position
+and slerp the root orientation; the tracked bodies follow from the forward kinematics of each appended frame.
+
+No threads: the stage calls it with its lock held. Times are the stage's simulated time; ``now`` (wall clock) only
+tells a paused stage from a running one.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+
+from policy_arena.core.math_utils import projected_gravity
+from policy_arena.core.reference import FrameFK, LiveRefTrack, map_joints, robot_joints
+
+MODES = ("waiting", "stand", "entering", "live", "fallen")
+JUMP_FRAMES = 50  # further behind the stream than this (1 s at 50 Hz): jump to it
+CATCH_UP_FRAMES = 3  # more than extra + this behind: play two frames per step
+PAUSE_RESYNC_S = 0.5  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
+GHOST_EASE_S = 0.5  # time constant of the ghost following the robot (without root translation)
+
+
+SMOOTHING = (0.0, 1.0, 2.0, 3.0)  # the smoothing levels offered (Gaussian sigma, frames)
+
+
+@dataclass
+class ShowCfg:
+    extra_buffer: int = 0  # jitter buffer frames on top of the lookahead
+    lookahead: int | None = None  # frames the stream is delayed for the policy's preview (None: the policy's whole window;
+    # fewer: the window's later frames repeat the newest one, as at a clip's end in training)
+    smoothing: float = 2.0  # sigma (frames) of the centred Gaussian over the live frames; 0: off
+    entry_blend_s: float = 0.5
+    stand_blend_s: float = 1.0
+    fall_pause_s: float = 1.0
+    fall_height: float = 0.3  # pelvis below this height (m) is a fall
+    fall_tilt_deg: float = 60.0  # or pelvis tilt above this
+
+
+def yaw_of(q: np.ndarray) -> float:
+    w, x, y, z = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def yaw_quat(yaw: float) -> np.ndarray:
+    return np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
+
+
+def quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return np.array([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
+                     aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw])
+
+
+def slerp(a: np.ndarray, b: np.ndarray, t: float) -> np.ndarray:
+    d = float(np.dot(a, b))
+    if d < 0:
+        b, d = -b, -d
+    if d > 0.9995:
+        q = a + t * (b - a)
+    else:
+        th = math.acos(min(d, 1.0))
+        q = (math.sin((1 - t) * th) * a + math.sin(t * th) * b) / math.sin(th)
+    return q / np.linalg.norm(q)
+
+
+def smoothing_radius(sigma: float) -> int:
+    """Frames on each side the smoothing kernel reaches."""
+    return int(math.ceil(3 * sigma)) if sigma > 0 else 0
+
+
+def gaussian_kernel(sigma: float) -> np.ndarray:
+    r = smoothing_radius(sigma)
+    if r == 0:
+        return np.ones(1)
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    return k / k.sum()
+
+
+def rotvec(q: np.ndarray) -> np.ndarray:
+    """Rotation vector of a unit quaternion (wxyz)."""
+    q = q if q[0] >= 0 else -q
+    n = float(np.linalg.norm(q[1:]))
+    return np.zeros(3) if n < 1e-12 else q[1:] / n * 2 * math.atan2(n, q[0])
+
+
+def quat_conj(q: np.ndarray) -> np.ndarray:
+    return q * np.array([1.0, -1.0, -1.0, -1.0])
+
+
+@dataclass
+class Sample:
+    """A reference frame of the stream (x2ultra's layout: source joint order, world frame of the person)."""
+
+    joint_pos: np.ndarray
+    joint_vel: np.ndarray
+    root_pos_w: np.ndarray
+    root_quat_w: np.ndarray
+    root_lin_vel_w: np.ndarray
+    root_ang_vel_w: np.ndarray
+
+
+@dataclass
+class Pose:
+    """One reference frame in the robot's joint order (world frame, wxyz)."""
+
+    root_pos: np.ndarray
+    root_quat: np.ndarray
+    joint_pos: np.ndarray
+    joint_vel: np.ndarray
+    root_lin_vel_w: np.ndarray
+    root_ang_vel_w: np.ndarray
+
+    def still(self) -> Pose:
+        z = np.zeros(3)
+        return Pose(self.root_pos.copy(), self.root_quat.copy(), self.joint_pos.copy(), np.zeros_like(self.joint_vel), z, z.copy())
+
+    def blend(self, to: Pose, t: float) -> Pose:
+        lerp = lambda a, b: (1 - t) * a + t * b  # noqa: E731
+        return Pose(lerp(self.root_pos, to.root_pos), slerp(self.root_quat, to.root_quat, t), lerp(self.joint_pos, to.joint_pos),
+                    lerp(self.joint_vel, to.joint_vel), lerp(self.root_lin_vel_w, to.root_lin_vel_w),
+                    lerp(self.root_ang_vel_w, to.root_ang_vel_w))
+
+
+class ShowSession:
+    def __init__(self, stage, agent, bridge, cfg: ShowCfg | None = None, now=time.monotonic):
+        self.stage, self.agent, self.bridge = stage, agent, bridge
+        self.cfg = cfg or ShowCfg()
+        self.now = now
+        self.robot = robot = agent.robot
+        self.dt = agent.control_dt
+        self.K_policy = int(getattr(getattr(agent.backend, "obj", None), "lookahead_frames", 0) or self._layout_lookahead() or 10)
+        self.K = self._effective_lookahead()
+        self.track = LiveRefTrack(robot, 1.0 / self.dt, capacity=max(256, 4 * (self.K_policy + JUMP_FRAMES)))
+        self.stand_pose = self._stand_pose()
+        self.mode = "waiting"
+        self.falls = self.underruns = self.jumps = self.resets = 0
+        self.lost = False
+        self.valid = False
+        self.played: int | None = None  # bridge sequence number of the last live frame played
+        self.newest: int | None = None
+        self.frame_info: dict = {}
+        self._buf: dict[int, object] = {}
+        self._generation = None
+        self._joint_map = None
+        self._align: tuple[float, np.ndarray, np.ndarray] | None = None  # (yaw, person origin xy, robot origin xy)
+        self._epoch: int | None = None
+        self._head: Pose | None = None  # the last appended frame
+        self._stand_at: Pose | None = None  # the stand placed where the robot was when it entered the stand
+        self._blend: tuple[Pose, int, int] | None = None  # (from, steps, done)
+        self._entered_steps = 0
+        self._behind_since: float | None = None
+        self._fallen_until = 0.0
+        self._last_wall: float | None = None
+        self.history = {key: deque(maxlen=300) for key in ("time", "delay_ms", "lag_frames", "latency_ms")}
+
+    # ------------------------------------------------------------------ setup
+
+    def _effective_lookahead(self) -> int:
+        want = self.cfg.lookahead
+        return self.K_policy if want is None else int(min(max(int(want), 1), self.K_policy))
+
+    def set_lookahead(self, frames: int | None) -> None:
+        """Change the stream delay. Shorter: the frames buffered beyond it are dropped and the playout continues from
+        the stream's present (blended); longer: the robot holds until the stream has filled the new window."""
+        self.cfg.lookahead = frames
+        K = self._effective_lookahead()
+        if K == self.K:
+            return
+        old, self.K = self.K, K
+        a = self.agent
+        if K < old and a.ref is self.track and self.track.last > a.frame + K:
+            self.track.truncate(a.frame + K)
+            t, i = self.track, self.track.last
+            self._head = Pose(t.root_pos[i].copy(), t.root_quat[i].copy(), t.joint_pos[i].copy(), t.joint_vel[i].copy(),
+                              t.root_lin_vel_w[i].copy(), t.root_ang_vel_w[i].copy())
+            self._blend = None
+            self.resync()
+        self.stage.log(f"lookahead {K} frames ({K * self.dt * 1000:.0f} ms)", "info")
+
+    def _layout_lookahead(self) -> int:
+        """Frames past the tracked one that the policy's reference windows read: frames t .. t + (frames - 1) * step;
+        one more than the last offset (frames with step 1), as for MorphMimic's t+1 .. t+K."""
+        k = 0
+        for g in getattr(self.agent, "groups", {}).values():
+            for t in getattr(g, "terms", []):
+                name, params = (t[0], t[2]) if isinstance(t, tuple) else (getattr(t, "name", ""), vars(t))
+                if name == "motion_future":
+                    frames, step = int(params.get("frames", 10)), int(params.get("step", 1))
+                    k = max(k, (frames - 1) * step + 1)
+        return k
+
+    def _stand_pose(self) -> Pose:
+        r = self.robot
+        stand = (r.spec.extra or {}).get("stand") or {}
+        J = len(r.joint_names)
+        q = r.default_joint_pos.copy()
+        for name, value in (stand.get("joint_pos") or {}).items():
+            if name in r.joint_names:
+                q[r.joint_names.index(name)] = float(value)
+        quat = np.asarray(stand.get("base_quat", [1.0, 0.0, 0.0, 0.0]), dtype=np.float64)
+        quat /= np.linalg.norm(quat)
+        if stand.get("base_pos") is not None:
+            pos = np.asarray(stand["base_pos"], dtype=np.float64) + np.array([0.0, 0.0, 0.01])  # just above the floor
+        else:  # the default pose standing on the floor
+            fk = FrameFK(r)
+            qpos, qvel = fk.qpos_qvel(np.array([0.0, 0.0, 1.0]), quat, q, np.zeros(3), np.zeros(3), np.zeros(J))
+            pen = fk(qpos, qvel)[4]
+            pos = np.array([0.0, 0.0, 1.0 + (pen if np.isfinite(pen) else 0.0) + 0.01])
+        z = np.zeros(3)
+        return Pose(pos, quat, q, np.zeros(J), z, z.copy())
+
+    # ------------------------------------------------------------------ robot
+
+    def _robot_pose(self) -> tuple[float, np.ndarray]:
+        d, r = self.agent.data, self.robot
+        return yaw_of(r.root_quat(d)), r.root_pos(d)[:2].copy()
+
+    def _placed_stand(self) -> Pose:
+        """The stand turned to the robot's heading, at its position."""
+        yaw, xy = self._robot_pose()
+        s = self.stand_pose
+        turn = yaw_quat(yaw - yaw_of(s.root_quat))
+        return Pose(np.array([xy[0], xy[1], s.root_pos[2]]), quat_mul(turn, s.root_quat), s.joint_pos.copy(),
+                    s.joint_vel.copy(), s.root_lin_vel_w.copy(), s.root_ang_vel_w.copy())
+
+    # ------------------------------------------------------------------ track
+
+    def _append(self, pose: Pose) -> None:
+        if self._blend is not None:
+            start, steps, done = self._blend
+            done += 1
+            pose = start.blend(pose, min(1.0, done / steps))
+            self._blend = None if done >= steps else (start, steps, done)
+        self.track.append(pose.root_pos, pose.root_quat, pose.joint_pos, pose.joint_vel, pose.root_lin_vel_w, pose.root_ang_vel_w)
+        self._head = pose
+
+    def _blend_from_head(self, seconds: float) -> None:
+        if self._head is not None:
+            self._blend = (self._head.still(), max(1, round(seconds / self.dt)), 0)
+
+    def reset_to_stand(self, reason: str, center: bool = False) -> None:
+        """Reset the robot onto the stand (at its current heading and position; ``center``: at the origin, facing
+        forward) and track the stand. Entering the stream again re-anchors the person's position and heading there."""
+        a = self.agent
+        if a.ref is not None and a.metrics is not None:
+            self.stage.record_episode(a, reason)
+        if a.ref is not None and not center:
+            self._stand_at = self._placed_stand()
+        else:
+            self._stand_at = self.stand_pose
+        self.track.clear()
+        self._blend, self._head, self._align, self._epoch = None, None, None, None
+        self.played = None
+        for _ in range(self.K + 1):
+            self._append(self._stand_at)
+        a.ref, a.error = self.track, None
+        a.ghost_shift = None
+        a.reset(0)
+        self.mode = "stand" if self._bridge_up() else "waiting"
+        self.resets += 1
+        self._last_wall = None
+
+    def _go_stand(self, reason: str) -> None:
+        """Leave the stream: blend from the current head to the stand (no reset)."""
+        if self.mode in ("entering", "live"):
+            self.stage.log(f"{reason}: back to the stand", "warning")
+            self._stand_at = self._placed_stand()
+            self._blend_from_head(self.cfg.stand_blend_s)
+        self.mode = "stand" if self._bridge_up() else "waiting"
+        self.played, self._align, self._epoch = None, None, None
+
+    # ------------------------------------------------------------------ stream
+
+    def _bridge_up(self) -> bool:
+        return self.bridge is not None and self.bridge.state == "running" and self.bridge.hello is not None
+
+    def _drain(self) -> None:
+        b = self.bridge
+        if b is None:
+            return
+        if b.generation != self._generation:  # a new bridge process: new joint names, new sequence numbers
+            self._generation = b.generation
+            self._buf.clear()
+            self._joint_map = None
+            self.newest = None
+            if self.mode in ("entering", "live"):
+                self._go_stand("the bridge restarted")
+        for generation, frame, received in b.drain_frames():
+            if generation != self._generation:
+                continue
+            self._buf[frame.seq] = (frame, received)
+            self.newest = frame.seq if self.newest is None else max(self.newest, frame.seq)
+        if self._joint_map is None and b.hello:
+            self._joint_map = map_joints(self.robot, list(b.hello["joint_names"]), "the x2ultra stream")
+        if self.played is not None:  # forget what was played
+            keep = smoothing_radius(self.cfg.smoothing) + 5
+            for seq in [s for s in self._buf if s < self.played - keep]:
+                del self._buf[seq]
+        elif len(self._buf) > 200:
+            for seq in sorted(self._buf)[:-100]:
+                del self._buf[seq]
+
+    @property
+    def reserve(self) -> int:
+        """Frames kept buffered past the one played: the jitter buffer and the smoothing kernel's future half."""
+        r = smoothing_radius(self.cfg.smoothing)
+        return self.cfg.extra_buffer + (r + 1 if r else 0)
+
+    def _smoothed(self, seq: int, frame) -> Sample:
+        """The stream at ``seq`` smoothed with the centred Gaussian (frames of another heading epoch are left out:
+        the centre frame stands in for them); velocities are central differences of the smoothed path."""
+        sigma = self.cfg.smoothing
+        if sigma <= 0:
+            return frame
+        kernel = gaussian_kernel(sigma)
+        r = smoothing_radius(sigma)
+        span = range(seq - r - 1, seq + r + 2)
+        frames = []
+        for s_ in span:
+            entry = self._frame(s_)
+            f = entry[0] if entry is not None and entry[0].heading_epoch == frame.heading_epoch else frame
+            frames.append(f)
+        q = np.stack([f.joint_pos for f in frames])
+        p = np.stack([f.root_pos_w for f in frames])
+        quats = np.stack([f.root_quat_w / np.linalg.norm(f.root_quat_w) for f in frames])
+        quats[np.sum(quats * quats[r + 1], axis=1) < 0] *= -1  # one hemisphere, around the centre
+
+        def at(i):  # smoothed values centred on window index i (1 .. 2r + 1)
+            w = slice(i - r, i + r + 1)
+            quat = kernel @ quats[w]
+            return kernel @ q[w], kernel @ p[w], quat / np.linalg.norm(quat)
+
+        (q0, p0, r0), (q1, p1, r1), (q2, p2, r2) = at(r), at(r + 1), at(r + 2)
+        dt2 = 2 * self.dt
+        return Sample(q1, (q2 - q0) / dt2, p1, r1, (p2 - p0) / dt2, rotvec(quat_mul(r2, quat_conj(r0))) / dt2)
+
+    def _frame(self, seq: int):
+        """The frame of ``seq``, or the nearest earlier one buffered (a dropped frame holds its predecessor)."""
+        if seq in self._buf:
+            return self._buf[seq]
+        earlier = [s for s in self._buf if s <= seq]
+        return self._buf[max(earlier)] if earlier else None
+
+    def _live_pose(self, frame) -> Pose:
+        idx, fill = self._joint_map
+        q, qd = robot_joints(self.robot, idx, fill, frame.joint_pos, frame.joint_vel)
+        yaw, person_xy, robot_xy = self._align
+        c, s = math.cos(yaw), math.sin(yaw)
+        R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        pos = R @ (frame.root_pos_w - np.array([person_xy[0], person_xy[1], 0.0])) + np.array([robot_xy[0], robot_xy[1], 0.0])
+        quat = quat_mul(yaw_quat(yaw), frame.root_quat_w / np.linalg.norm(frame.root_quat_w))
+        return Pose(pos, quat, q, qd, R @ frame.root_lin_vel_w, R @ frame.root_ang_vel_w)
+
+    def _realign(self, frame) -> None:
+        robot_yaw, robot_xy = self._robot_pose()
+        self._align = (robot_yaw - yaw_of(frame.root_quat_w), frame.root_pos_w[:2].copy(), robot_xy)
+        self._epoch = frame.heading_epoch
+
+    def _enter(self, reason: str) -> None:
+        self.played = max(self.newest - self.reserve, min(self._buf))
+        frame = self._frame(self.played)[0]
+        self._realign(frame)
+        self._blend_from_head(self.cfg.entry_blend_s)
+        self.mode, self._entered_steps = "entering", 0
+        self.stage.log(f"{reason}: following the stream", "info")
+
+    def _ready(self) -> bool:
+        if not (self._bridge_up() and self._joint_map is not None and self._buf and self.newest is not None):
+            return False
+        latest = self._buf[self.newest][0]
+        return latest.valid and len(self._buf) > self.reserve
+
+    def _next_live(self):
+        """Advance the playout by one control step; the frame to play (None: nothing buffered)."""
+        lag, reserve = self.newest - self.played, self.reserve
+        if lag > JUMP_FRAMES + reserve:
+            self.jumps += 1
+            self.stage.log(f"{lag} frames behind the stream: jumping to it", "warning")
+            self.played = self.newest - reserve
+            self._blend_from_head(self.cfg.entry_blend_s)
+            self._behind_since = None
+        elif lag > reserve:
+            behind = lag > reserve + CATCH_UP_FRAMES
+            if behind and self._behind_since is None:
+                self._behind_since = self.stage.time
+            elif not behind:
+                self._behind_since = None
+            catch_up = behind and self.stage.time - self._behind_since > 2.0
+            self.played += 2 if catch_up else 1
+        else:
+            self.underruns += 1
+            entry = self._frame(self.played)
+            return None if entry is None else (entry[0], entry[1], True)
+        entry = self._frame(self.played)
+        return None if entry is None else (entry[0], entry[1], False)
+
+    # ------------------------------------------------------------------ per step
+
+    @property
+    def frozen(self) -> bool:
+        return self.mode == "fallen"
+
+    def tick(self) -> None:
+        """Before a step: bridge health, falls' pauses, pauses of the stage."""
+        self._drain()
+        wall = self.now()
+        if self._last_wall is not None and wall - self._last_wall > PAUSE_RESYNC_S and self.mode in ("entering", "live"):
+            self.resync()
+        self._last_wall = wall
+        if self.mode == "fallen":
+            if self.stage.time >= self._fallen_until:
+                self.reset_to_stand("fell")
+            return
+        if self.mode in ("entering", "live") and not self._bridge_up():
+            self._go_stand(f"the bridge is {self.bridge.state if self.bridge else 'gone'}")
+        if self.mode == "waiting" and self._bridge_up():
+            self.mode = "stand"
+        elif self.mode == "stand" and not self._bridge_up():
+            self.mode = "waiting"
+
+    def produce(self) -> None:
+        """Append frames until the track holds the policy's lookahead past the frame the agent tracks next."""
+        a = self.agent
+        while self.track.last < a.frame + self.K:
+            if self.mode == "stand" and self._blend is None and self._ready():
+                self._enter("person detected")
+            if self.mode in ("entering", "live") and self.newest is not None and self.played is not None:
+                got = self._next_live()
+                if got is None:
+                    self._append(self._head.still())
+                    continue
+                frame, received, held = got
+                if frame.heading_epoch != self._epoch:
+                    self._realign(frame)
+                    self._blend_from_head(self.cfg.entry_blend_s)
+                    self.stage.log("heading re-zeroed", "info")
+                pose = self._live_pose(self._smoothed(self.played, frame))
+                self._append(pose.still() if held else pose)
+                self._note(frame, received)
+                if self.mode == "entering":
+                    self._entered_steps += 1
+                    if self._entered_steps >= round(self.cfg.entry_blend_s / self.dt):
+                        self.mode = "live"
+            else:
+                self._append(self._stand_at)
+
+    def _note(self, frame, received: float) -> None:
+        if frame.valid != self.valid:
+            self.valid = frame.valid
+            if self.mode == "live" or not frame.valid:
+                self.stage.log("person lost: holding the last pose" if not frame.valid else "person found again",
+                               "warning" if not frame.valid else "info")
+        self.lost = not frame.valid
+        lag = (self.newest - self.played) if self.newest is not None and self.played is not None else 0
+        delay = (self.K + max(lag, 0)) * self.dt * 1000
+        stats = self.bridge.stats if self.bridge else {}
+        latency = delay + float(frame.sample_age_ms or 0.0) + float(stats.get("capture_to_pose_ms") or 0.0)
+        self.frame_info = {"seq": frame.seq, "epoch": frame.heading_epoch, "sample_age_ms": frame.sample_age_ms,
+                           "transport_ms": max(0.0, (time.time_ns() - frame.stamp_ns) / 1e6)}
+        h = self.history
+        h["time"].append(self.stage.time)
+        h["delay_ms"].append(delay)
+        h["lag_frames"].append(lag)
+        h["latency_ms"].append(latency)
+
+    def _follow_ghost(self) -> None:
+        """Without root translation the reference stays where the robot entered while the robot drifts a little: the
+        ghost is drawn (only drawn: the policy's goal is position-free) eased towards the robot's position."""
+        a = self.agent
+        follow = not (self.bridge and self.bridge.options.root_translation)
+        if not follow or a.ref is None or a.ref.T == 0:
+            a.ghost_shift = None
+            return
+        target = self.robot.root_pos(a.data)[:2] - a.ref.root_pos[a.ref_index][:2]
+        shift = getattr(a, "ghost_shift", None)
+        a.ghost_shift = target if shift is None else shift + (1 - math.exp(-self.dt / GHOST_EASE_S)) * (target - shift)
+
+    def after_step(self) -> bool:
+        """After a step: the absolute fall check (pelvis height / tilt). True when the robot fell."""
+        if self.mode == "fallen":
+            return False
+        self._follow_ghost()
+        d, r = self.agent.data, self.robot
+        height = float(r.root_pos(d)[2])
+        tilt = math.degrees(math.acos(float(np.clip(-projected_gravity(r.root_quat(d))[2], -1.0, 1.0))))
+        if height >= self.cfg.fall_height and tilt <= self.cfg.fall_tilt_deg:
+            return False
+        self.falls += 1
+        self.stage.log(f"the robot fell (pelvis {height:.2f} m, tilt {tilt:.0f}°): resetting in "
+                       f"{self.cfg.fall_pause_s:g} s", "warning")
+        self.mode = "fallen"
+        self._fallen_until = self.stage.time + self.cfg.fall_pause_s
+        return True
+
+    def resync(self) -> None:
+        """After a pause: continue from the stream's present (blended)."""
+        if self.mode in ("entering", "live") and self.newest is not None and self._buf:
+            self.played = max(self.newest - self.reserve, min(self._buf))
+            self._blend_from_head(self.cfg.entry_blend_s)
+
+    def realign(self) -> None:
+        """Re-capture the heading / origin at the next frame (after a rezero, the bridge's epoch does this)."""
+        self._epoch = None
+
+    # ------------------------------------------------------------------ state
+
+    @property
+    def lag(self) -> int:
+        return (self.newest - self.played) if self.newest is not None and self.played is not None else 0
+
+    @property
+    def delay_ms(self) -> float:
+        return (self.K + max(self.lag, 0)) * self.dt * 1000
+
+    def snapshot(self) -> dict:
+        stats = self.bridge.stats if self.bridge else {}
+        info = self.frame_info if self.mode in ("entering", "live") else {}
+        capture = stats.get("capture_to_pose_ms")
+        total = None
+        if info:
+            total = self.delay_ms + float(info.get("sample_age_ms") or 0) + float(capture or 0) + float(info.get("transport_ms") or 0)
+        return {"mode": self.mode, "lost": self.lost and self.mode in ("entering", "live"), "valid": self.valid,
+                "falls": self.falls, "underruns": self.underruns, "jumps": self.jumps, "resets": self.resets,
+                "lookahead": self.K, "lookahead_max": self.K_policy, "extra_buffer": self.cfg.extra_buffer, "smoothing": self.cfg.smoothing,
+                "smoothing_frames": smoothing_radius(self.cfg.smoothing) + 1 if self.cfg.smoothing > 0 else 0,
+                "lag_frames": self.lag,
+                "buffer_ms": self.delay_ms, "capture_to_pose_ms": capture,
+                "sample_age_ms": info.get("sample_age_ms"), "transport_ms": info.get("transport_ms"), "total_ms": total,
+                "camera_fps": stats.get("camera_fps"), "accepted_ratio": stats.get("accepted_ratio"),
+                "ik_ms": stats.get("ik_ms"), "frame_hz": stats.get("frame_hz"), "seq": info.get("seq"),
+                "control_dt": self.dt}

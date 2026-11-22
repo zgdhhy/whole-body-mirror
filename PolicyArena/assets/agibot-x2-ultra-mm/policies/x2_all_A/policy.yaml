@@ -1,0 +1,5 @@
+# MorphMimic x2_all_A (iteration 60000, logs/latest.pt) exported by morphmimic deploy/export_onnx.py (see MANIFEST.txt).
+name: morphmimic_x2_all_A
+format: plugin
+plugin: ../morphmimic_policy.py:MorphMimicPolicy
+plugin_args: {deploy: x2.json, model: policy.onnx}

@@ -1,0 +1,134 @@
+# AgiBot X2 Ultra as MorphMimic trains it: model x2t2.5 (29 body joints + head yaw / pitch, which the policy
+# holds at the default), AgiBot's RL plant (built-in position PD, armature 0.03, friction loss 0.3), physics step
+# 5 ms, floor friction 1.0 (MorphMimic's evaluation scene).
+# scene.xml and meshes/ are written by tools/export_x2_mm_scene.py from MorphMimic's env config (checked to compile
+# to the trained model). Do not edit them: re-export when MorphMimic's x2_ultra.xml or X2 actuators change.
+# The joint names, axes and body offsets equal x2ultra's x2_ultra.xml (assets/agibot-x2-ultra), so x2ultra
+# references (29 joints) play here; the head joints may be missing from them (untracked_joints).
+name: agibot_x2_ultra_morphmimic
+mjcf: scene.xml
+name_prefix: robot/
+root_body: pelvis
+anchor_body: torso_link
+tracked_bodies: ["pelvis", "left_hip_roll_link", "left_knee_link", "left_ankle_roll_link", "right_hip_roll_link", "right_knee_link", "right_ankle_roll_link", "torso_link", "left_shoulder_roll_link", "left_elbow_link", "left_wrist_roll_link", "right_shoulder_roll_link", "right_elbow_link", "right_wrist_roll_link"]   # MorphMimic's order (x2.json)
+untracked_joints: [head_yaw_joint, head_pitch_joint]
+default_joint_pos:   # x2.json default_joint_pos (MorphMimic x2_ultra_constants)
+  left_hip_pitch_joint: -0.31200000643730164
+  left_hip_roll_joint: 0.0
+  left_hip_yaw_joint: 0.0
+  left_knee_joint: 0.6690000295639038
+  left_ankle_pitch_joint: -0.3630000054836273
+  left_ankle_roll_joint: 0.0
+  right_hip_pitch_joint: -0.31200000643730164
+  right_hip_roll_joint: 0.0
+  right_hip_yaw_joint: 0.0
+  right_knee_joint: 0.6690000295639038
+  right_ankle_pitch_joint: -0.3630000054836273
+  right_ankle_roll_joint: 0.0
+  waist_yaw_joint: 0.0
+  waist_pitch_joint: 0.0
+  waist_roll_joint: 0.0
+  left_shoulder_pitch_joint: 0.20000000298023224
+  left_shoulder_roll_joint: 0.20000000298023224
+  left_shoulder_yaw_joint: 0.0
+  left_elbow_joint: -0.6000000238418579
+  left_wrist_yaw_joint: 0.0
+  left_wrist_pitch_joint: 0.0
+  left_wrist_roll_joint: 0.0
+  right_shoulder_pitch_joint: 0.20000000298023224
+  right_shoulder_roll_joint: -0.20000000298023224
+  right_shoulder_yaw_joint: 0.0
+  right_elbow_joint: -0.6000000238418579
+  right_wrist_yaw_joint: 0.0
+  right_wrist_pitch_joint: 0.0
+  right_wrist_roll_joint: 0.0
+  head_yaw_joint: 0.0
+  head_pitch_joint: 0.0
+soft_joint_limit_factor: 0.9
+add_floor: false
+policy:
+  control_dt: 0.02
+  action:
+    offset: default
+    control: position
+    scale:   # x2.json action_scale
+      left_hip_pitch_joint: 0.25
+      left_hip_roll_joint: 0.25
+      left_hip_yaw_joint: 0.25
+      left_knee_joint: 0.25
+      left_ankle_pitch_joint: 0.25
+      left_ankle_roll_joint: 0.25
+      right_hip_pitch_joint: 0.25
+      right_hip_roll_joint: 0.25
+      right_hip_yaw_joint: 0.25
+      right_knee_joint: 0.25
+      right_ankle_pitch_joint: 0.25
+      right_ankle_roll_joint: 0.25
+      waist_yaw_joint: 0.25
+      waist_pitch_joint: 0.25
+      waist_roll_joint: 0.25
+      left_shoulder_pitch_joint: 0.25
+      left_shoulder_roll_joint: 0.25
+      left_shoulder_yaw_joint: 0.25
+      left_elbow_joint: 0.25
+      left_wrist_yaw_joint: 0.25
+      left_wrist_pitch_joint: 0.25
+      left_wrist_roll_joint: 0.25
+      right_shoulder_pitch_joint: 0.25
+      right_shoulder_roll_joint: 0.25
+      right_shoulder_yaw_joint: 0.25
+      right_elbow_joint: 0.25
+      right_wrist_yaw_joint: 0.25
+      right_wrist_pitch_joint: 0.25
+      right_wrist_roll_joint: 0.25
+      head_yaw_joint: 0.032499998807907104
+      head_pitch_joint: 0.007499999832361937
+metrics:
+  fall_height: 0.25
+  fall_tilt: 0.8
+# Neutral stand of MorphMimic's teleop (deploy/vr_teleop/gmr_configs/stand.json["x2"]: the GMR retarget of one
+# BONES-SEED standing frame): what `arena show` tracks before a person is followed and after a fall.
+stand:
+  base_pos: [0.0, 0.0, 0.66544]
+  base_quat: [0.999942, 0.001757, 0.010594, -1.9e-05]
+  joint_pos:
+    left_hip_pitch_joint: -0.00636
+    left_hip_roll_joint: 0.04335
+    left_hip_yaw_joint: 0.08753
+    left_knee_joint: 0.15071
+    left_ankle_pitch_joint: -0.15043
+    left_ankle_roll_joint: -0.08717
+    right_hip_pitch_joint: 0.01848
+    right_hip_roll_joint: -0.04182
+    right_hip_yaw_joint: -0.23001
+    right_knee_joint: 0.12661
+    right_ankle_pitch_joint: -0.18377
+    right_ankle_roll_joint: 0.10025
+    waist_yaw_joint: -0.04337
+    waist_pitch_joint: 0.04672
+    waist_roll_joint: -0.00211
+    left_shoulder_pitch_joint: 0.25084
+    left_shoulder_roll_joint: 0.53545
+    left_shoulder_yaw_joint: -0.67941
+    left_elbow_joint: -1.07314
+    left_wrist_yaw_joint: 0.17864
+    left_wrist_pitch_joint: 0.25246
+    left_wrist_roll_joint: -0.22905
+    right_shoulder_pitch_joint: 0.20124
+    right_shoulder_roll_joint: -0.52145
+    right_shoulder_yaw_joint: 0.55837
+    right_elbow_joint: -1.04326
+    right_wrist_yaw_joint: -0.18355
+    right_wrist_pitch_joint: 0.24664
+    right_wrist_roll_joint: 0.18802
+    head_yaw_joint: 0.02191
+    head_pitch_joint: -0.05141
+# `arena show` falls (MorphMimic vr_teleop constants FALL_HEIGHT / FALL_TILT_DEG): absolute pelvis height and tilt.
+show:
+  fall_height: 0.3
+  fall_tilt_deg: 60
+source:
+  mjcf: morphmimic/src/morphmimic/robots/agibot_x2_ultra/xmls/x2_ultra.xml
+  sha256: d0f6644064df7f8c7d56670d25b0ef3eef88818287381236521ef6978e63d0b3
+  exporter: tools/export_x2_mm_scene.py
+  morphmimic_commit: 770394b

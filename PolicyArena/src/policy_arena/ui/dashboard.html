@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Policy Arena robot policy tracking and runtime diagnostics">
+  <title>Policy Arena</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%277%27 fill=%27%231b1f24%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/web.css">
+  <script src="/static/kit.js" defer></script>
+  <script src="/static/client.js" defer></script>
+</head>
+<body data-phase="loading">
+<a class="skip-link" href="#stage" data-i18n="skip">跳到场景</a>
+<!-- icons, toast and the server file dialog are shared: ArenaKit.installChrome() inserts them -->
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="12" r="6" fill="currentColor"/><circle cx="14.5" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.4 2"/></svg>
+    <h1 translate="no">Policy Arena</h1>
+  </div>
+  <span class="connection" id="connection" role="status" data-status="connecting">正在连接…</span>
+  <div class="topbar-tools">
+    <div class="panel-toggles" role="group" aria-label="面板" data-i18n-label="panels">
+      <button class="icon-button" data-panel-toggle="library" aria-pressed="true" aria-label="片段库" data-i18n-label="toggle_library" data-i18n-title="toggle_library"><svg><use href="#i-panel-left"/></svg></button>
+      <button class="icon-button" data-panel-toggle="drawer" aria-pressed="true" aria-label="底部面板" data-i18n-label="toggle_drawer" data-i18n-title="toggle_drawer"><svg><use href="#i-panel-bottom"/></svg></button>
+      <button class="icon-button" data-panel-toggle="inspector" aria-pressed="true" aria-label="检查器" data-i18n-label="toggle_inspector" data-i18n-title="toggle_inspector"><svg><use href="#i-panel-right"/></svg></button>
+    </div>
+    <span class="divider" aria-hidden="true"></span>
+    <button id="export" class="quiet" data-i18n-label="export"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="export">导出诊断</span></button>
+    <button id="help-open" class="quiet" data-i18n-label="shortcuts"><kbd aria-hidden="true">?</kbd><span data-i18n="shortcuts">快捷键</span></button>
+    <div class="segmented" role="group" aria-label="Language"><button data-language="zh" aria-pressed="true">中</button><button data-language="en" aria-pressed="false">EN</button></div>
+  </div>
+</header>
+
+<div class="app">
+  <nav class="library" id="library" aria-label="参考动作" data-i18n-label="motions_head">
+    <div class="panel-head">
+      <h2 data-i18n="motions_head">参考动作</h2>
+      <span id="clip-count" class="panel-count" role="status"></span>
+      <button class="icon-button" data-open-add="motions" aria-label="添加参考动作" data-i18n-label="add_motion" data-i18n-title="add_motion"><svg><use href="#i-plus"/></svg></button>
+      <button class="icon-button" data-panel-toggle="library" aria-label="隐藏面板" data-i18n-label="hide_panel" data-i18n-title="hide_panel"><svg><use href="#i-panel-left"/></svg></button>
+    </div>
+    <div class="library-tools">
+      <label class="sr-only" for="source" data-i18n="source">动作来源</label>
+      <select id="source" disabled></select>
+      <label class="search-field"><svg aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only" data-i18n="find_clip">查找片段</span><input id="clip-search" type="search" autocomplete="off" spellcheck="false" placeholder="查找片段…"><kbd aria-hidden="true">/</kbd></label>
+    </div>
+    <div id="clip-list" class="clip-list" aria-label="动作片段" data-i18n-label="clip"></div>
+  </nav>
+
+  <main class="viewer" id="main">
+    <div class="stage" id="stage" tabindex="-1">
+      <iframe id="scene" src="/scene/" title="MuJoCo 3D robot simulation" allow="fullscreen"></iframe>
+
+      <div class="scene-tools" role="group" aria-label="场景" data-i18n-label="scene">
+        <label class="chip" title="G"><input id="ghost" type="checkbox"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span data-i18n="ghost">参考鬼影</span></label>
+        <label class="chip" title="F"><input id="follow" type="checkbox"><svg aria-hidden="true"><use href="#i-follow"/></svg><span data-i18n="follow">跟随</span></label>
+        <button class="chip" data-command="camera" title="V" aria-label="回正视角" data-i18n-label="reset_view"><svg aria-hidden="true"><use href="#i-view"/></svg><span data-i18n="reset_view">回正视角</span></button>
+        <details id="view-options" class="popover">
+          <summary class="chip icon-chip" aria-label="更多场景设置" data-i18n-label="view_options"><svg><use href="#i-more"/></svg></summary>
+          <div class="popover-panel">
+            <div class="field"><label for="layout"><span data-i18n="layout">布局</span> <kbd>L</kbd></label><select id="layout"><option value="side" data-i18n="side">并排</option><option value="overlay" data-i18n="overlay">重叠</option></select></div>
+            <div class="field"><label for="on-end"><span data-i18n="on_end">片段结束后</span> <kbd>C</kbd></label><select id="on-end"><option value="loop" data-i18n="loop">循环</option><option value="next" data-i18n="next">下一个</option><option value="stop" data-i18n="stop">停止</option></select></div>
+            <label class="check"><input id="reset-on-fall" type="checkbox"><span data-i18n="reset_on_fall">跌倒即结束本次运行</span></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="dock" id="dock">
+        <div class="playback">
+          <button data-command="prev" class="icon-button" aria-label="上一个片段" title="["><svg><use href="#i-prev"/></svg></button>
+          <button data-command="play" id="play" class="play" aria-label="播放或暂停" title="Space" data-playing="false"><svg class="when-paused"><use href="#i-play"/></svg><svg class="when-playing"><use href="#i-pause"/></svg></button>
+          <button data-command="next" class="icon-button" aria-label="下一个片段" title="]"><svg><use href="#i-next"/></svg></button>
+        </div>
+        <div class="dock-clip">
+          <div class="dock-title"><strong id="clip-title">—</strong><span id="clip-index" class="numeric"></span><span id="playback-state" class="sr-only"></span></div>
+          <progress id="progress" max="1" value="0" aria-label="片段播放进度"></progress>
+        </div>
+        <span id="clip-time" class="clip-time numeric">— / — s</span>
+        <div class="dock-tools">
+          <label class="sr-only" for="speed" data-i18n="speed">倍速</label>
+          <select id="speed" title="− / ="><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+          <button data-command="restart" class="icon-button" aria-label="重置" title="R"><svg><use href="#i-restart"/></svg></button>
+          <button data-command="step" class="icon-button" aria-label="单步" title="."><svg><use href="#i-step"/></svg></button>
+        </div>
+      </div>
+
+      <div id="stage-empty" class="stage-empty" hidden>
+        <div class="setup">
+          <h2 data-i18n="empty_title">准备一次对比</h2>
+          <ol class="setup-steps">
+            <li id="step-motions" data-done="false">
+              <span class="step-mark" aria-hidden="true"><span>1</span><svg><use href="#i-check"/></svg></span>
+              <div><strong data-i18n="step_motions">参考动作</strong><p id="step-motions-text"></p></div>
+              <button data-open-add="motions" data-i18n="add">添加</button>
+            </li>
+            <li id="step-policy" data-done="false">
+              <span class="step-mark" aria-hidden="true"><span>2</span><svg><use href="#i-check"/></svg></span>
+              <div><strong data-i18n="step_policy">策略</strong><p id="step-policy-text"></p></div>
+              <button data-open-add="policy" data-i18n="add">添加</button>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <section class="drawer" id="drawer">
+      <div class="drawer-bar">
+        <div class="detail-tabs" role="tablist" aria-label="详细诊断">
+          <button id="tab-charts" role="tab" aria-selected="true" aria-controls="detail-charts" data-tab="charts" data-i18n="charts">曲线</button>
+          <button id="tab-joints" role="tab" aria-selected="false" aria-controls="detail-joints" data-tab="joints" data-i18n="joint_diagnostics">关节</button>
+          <button id="tab-episodes" role="tab" aria-selected="false" aria-controls="detail-episodes" data-tab="episodes" data-i18n="episodes">运行记录</button>
+          <button id="tab-events" role="tab" aria-selected="false" aria-controls="detail-events" data-tab="events" data-i18n="events">事件</button>
+        </div>
+        <div class="joint-tools">
+          <button id="joint-sort" class="quiet small" aria-pressed="false" data-i18n="sort_error">按误差排序</button>
+          <label class="search-field"><svg aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only" data-i18n="joint_search">筛选关节</span><input id="joint-search" type="search" autocomplete="off" spellcheck="false" placeholder="筛选关节…"></label>
+        </div>
+        <button class="icon-button fold-toggle" data-panel-toggle="drawer" aria-controls="drawer-body" aria-expanded="true" aria-label="收起" data-i18n-label="hide_panel"><svg><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="drawer-body" id="drawer-body">
+        <div id="detail-charts" class="charts" role="tabpanel" aria-labelledby="tab-charts">
+          <figure class="chart"><figcaption><span data-i18n="reward_history">跟踪奖励</span></figcaption><canvas id="reward-chart" role="img" aria-label="跟踪奖励"></canvas><div class="chart-tip" hidden></div></figure>
+          <figure class="chart"><figcaption data-i18n-title="aligned_error"><span data-i18n="error_history">身体误差</span><small>cm</small></figcaption><canvas id="error-chart" role="img" aria-label="身体误差 (cm)"></canvas><div class="chart-tip" hidden></div></figure>
+        </div>
+        <div id="detail-joints" role="tabpanel" aria-labelledby="tab-joints" hidden><table class="joints-table"><thead id="joints-head"></thead><tbody id="joints-body"></tbody></table></div>
+        <div id="detail-episodes" role="tabpanel" aria-labelledby="tab-episodes" hidden><table><thead id="episodes-head"></thead><tbody id="episodes-body"></tbody></table></div>
+        <div id="detail-events" role="tabpanel" aria-labelledby="tab-events" hidden><ol id="events"></ol></div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="inspector" id="inspector" aria-label="对比策略" data-i18n-label="agents">
+    <div class="panel-head roster-head">
+      <h2 data-i18n="agents">策略</h2>
+      <span class="roster-col" data-i18n="reward_short">奖励</span>
+      <span class="roster-col" data-i18n="error_short">误差 cm</span>
+      <span class="roster-actions">
+        <button class="icon-button" data-open-add="policy" aria-label="添加策略" data-i18n-label="add_policy" data-i18n-title="add_policy"><svg><use href="#i-plus"/></svg></button>
+        <button class="icon-button" data-panel-toggle="inspector" aria-label="隐藏面板" data-i18n-label="hide_panel" data-i18n-title="hide_panel"><svg><use href="#i-panel-right"/></svg></button>
+      </span>
+    </div>
+    <div id="roster" class="roster"></div>
+
+    <div class="selected-bar" id="selected-bar">
+      <i class="selected-key" aria-hidden="true"></i>
+      <div class="selected-text"><h2 id="selected-name">—</h2><p id="selected-model">—</p></div>
+      <span id="selected-state" class="state-tag"></span>
+    </div>
+
+    <section class="fold" data-fold="overview">
+      <button class="fold-head" data-fold-toggle="overview" aria-expanded="true"><span data-i18n="overview">概况</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <div class="fold-body">
+        <button class="status-line" id="status-line" aria-expanded="false" aria-controls="alerts"><i aria-hidden="true"></i><span id="status-text"></span><b id="status-more"></b></button>
+        <div id="alerts" class="alerts" aria-live="polite" hidden></div>
+        <dl id="key-metrics" class="metrics"></dl>
+        <dl id="metric-facts" class="facts compact"></dl>
+      </div>
+    </section>
+    <section class="fold" data-fold="stability">
+      <button class="fold-head" data-fold-toggle="stability" aria-expanded="true"><span data-i18n="stability">距跌倒阈值</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <div class="fold-body"><div id="stability" class="bars"></div></div>
+    </section>
+    <section class="fold" data-fold="terms">
+      <button class="fold-head" data-fold-toggle="terms" aria-expanded="true"><span data-i18n="reward_terms">奖励分解</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <div class="fold-body"><div id="reward-terms" class="bars"></div><dl id="penalties" class="facts compact"></dl></div>
+    </section>
+    <section class="fold" data-fold="bodies">
+      <button class="fold-head" data-fold-toggle="bodies" aria-expanded="true"><span data-i18n="body_errors">身体误差</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <div class="fold-body"><div id="body-errors" class="bars"></div></div>
+    </section>
+    <section class="fold" data-fold="runtime">
+      <button class="fold-head" data-fold-toggle="runtime" aria-expanded="true"><span data-i18n="runtime_params">运行参数</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <div class="fold-body"><dl id="selected-runtime" class="facts"></dl><dl id="runtime" class="facts"></dl><p id="updated-at" class="updated"></p></div>
+    </section>
+  </aside>
+</div>
+
+
+<dialog id="policy-dialog" class="add-dialog" aria-labelledby="policy-title"><form method="dialog" class="add-form" data-add-form="policy">
+  <div class="dialog-heading"><div><h2 id="policy-title" data-i18n="add_policy">添加策略</h2><p data-i18n="policy_hint">.onnx、.pt、policy.yaml，或包含它们的目录</p></div><button type="button" data-close-dialog="policy-dialog" class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <div class="dialog-body">
+    <label for="policy-path" data-i18n="path">服务器上的路径</label>
+    <div class="path-field"><input id="policy-path" autocomplete="off" spellcheck="false" placeholder="/path/to/policy.onnx"><button type="button" data-browse="policy" data-i18n="browse_file">选择文件…</button><button type="button" data-browse="policy" data-folder="true" data-i18n="browse_folder">选择目录…</button></div>
+    <div class="recent" id="policy-recent-wrap" hidden><span data-i18n="recent">最近使用</span><div id="policy-recent" class="recent-list"></div></div>
+    <label for="policy-robot" data-i18n="override">换用机器人或变体（可选）</label>
+    <input id="policy-robot" autocomplete="off" spellcheck="false" placeholder=":heavy">
+    <p class="field-note" data-i18n="override_hint">例如 :heavy 换成同一机器人的物理变体，或 机器人路径:变体</p>
+    <p id="policy-feedback" class="dialog-feedback" role="status" aria-live="polite"></p>
+    <div class="dialog-actions"><button type="button" data-close-dialog="policy-dialog" class="quiet" data-i18n="cancel">取消</button><button type="submit" id="policy-submit" class="primary" data-i18n="add_policy">添加策略</button></div>
+  </div>
+</form></dialog>
+
+<dialog id="motions-dialog" class="add-dialog" aria-labelledby="motions-title"><form method="dialog" class="add-form" data-add-form="motions">
+  <div class="dialog-heading"><div><h2 id="motions-title" data-i18n="add_motion">添加参考动作</h2><p data-i18n="motion_hint">.npz、.pkl、.csv 文件，或包含它们的目录</p></div><button type="button" data-close-dialog="motions-dialog" class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <div class="dialog-body">
+    <label for="motions-path" data-i18n="path">服务器上的路径</label>
+    <div class="path-field"><input id="motions-path" autocomplete="off" spellcheck="false" placeholder="/path/to/motions"><button type="button" data-browse="motions" data-i18n="browse_file">选择文件…</button><button type="button" data-browse="motions" data-folder="true" data-i18n="browse_folder">选择目录…</button></div>
+    <div class="recent" id="motions-recent-wrap" hidden><span data-i18n="recent">最近使用</span><div id="motions-recent" class="recent-list"></div></div>
+    <p id="motions-feedback" class="dialog-feedback" role="status" aria-live="polite"></p>
+    <div class="dialog-actions"><button type="button" data-close-dialog="motions-dialog" class="quiet" data-i18n="cancel">取消</button><button type="submit" id="motions-submit" class="primary" data-i18n="add_motion">添加参考动作</button></div>
+  </div>
+</form></dialog>
+
+<dialog id="remove-dialog" aria-labelledby="remove-title"><div class="dialog-heading"><h2 id="remove-title" data-i18n="remove">移除策略</h2><button data-close-dialog="remove-dialog" class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div><div class="dialog-body"><p id="remove-name" class="remove-name"></p><p class="muted" data-i18n="remove_note">移除后，可以通过策略路径重新添加。</p><div class="dialog-actions"><button data-close-dialog="remove-dialog" class="quiet" data-i18n="cancel">取消</button><button id="confirm-remove" class="danger" data-i18n="remove">移除策略</button></div></div></dialog>
+<dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-heading"><h2 id="help-title" data-i18n="help">键盘与相机</h2><button data-close-dialog="help-dialog" class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div><div class="dialog-body"><dl id="shortcuts" class="shortcuts"></dl><p class="muted" data-i18n="camera_note">在 3D 场景中拖动鼠标旋转视角，滚轮缩放，W A S D Q E 与方向键移动相机。</p></div></dialog>
+</body>
+</html>

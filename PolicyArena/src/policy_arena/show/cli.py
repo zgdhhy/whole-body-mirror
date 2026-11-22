@@ -1,0 +1,98 @@
+"""Live show: a camera (or a video) -> x2ultra's real-time retargeting -> a MorphMimic tracking policy controlling the
+simulated AgiBot X2 Ultra, in the browser, with the retargeted reference as a ghost and the camera image beside it.
+
+x2ultra runs as a child process in its own environment (default: x2ultra/.venv-live next to this checkout, or
+$X2U_PYTHON, or --x2u-python). The robot follows the stream with the policy's lookahead as delay (10 frames, 200 ms
+for MorphMimic) so that every future frame the policy previews is a real one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import tyro
+
+DEFAULT_POLICY = Path(__file__).resolve().parents[3] / "assets" / "agibot-x2-ultra-mm" / "policies" / "x2_all_A"
+
+
+@dataclass
+class Show:
+    """Live demo: camera / video -> x2ultra real-time retargeting -> MorphMimic policy on the simulated X2 (browser)."""
+
+    policy: str = str(DEFAULT_POLICY)
+    """the tracking policy (default: MorphMimic x2_all_A on the MorphMimic X2 Ultra)"""
+    source: str = "webcam:0"
+    """webcam:N (camera device N) | video:PATH (played at its own rate, looped) | replay:NPZ (an x2ultra clip)"""
+    perception: Literal["mediapipe", "pear"] = "mediapipe"
+    """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
+    root_translation: bool = False
+    """follow the person's horizontal movement (monocular depth is noisy; default: the robot stays in place)"""
+    extra_buffer: int = 0
+    """jitter buffer frames on top of the policy's lookahead (0-25, 20 ms each)"""
+    lookahead: int = 11
+    """frames the stream is delayed for the policy's preview of the future (20 ms each; 0: the policy's whole window,
+    46 for SuperMimic, 10 for MorphMimic). Fewer: lower latency, the later preview frames repeat the newest one"""
+    smoothing: Literal[0, 1, 2, 3] = 2
+    """smoothing of the retargeted stream: Gaussian sigma in frames (0 off; costs 3 * sigma + 1 frames of delay)"""
+    x2u_python: str | None = None
+    """x2ultra's Python (default: $X2U_PYTHON, else x2ultra/.venv-live/bin/python next to this checkout)"""
+    heading: Literal["start", "camera"] = "start"
+    """start: the person's first heading is the robot's forward; camera: facing the camera is"""
+    camera_pitch_deg: float = 0.0
+    """camera tilt down (degrees)"""
+    camera_hfov_deg: float = 70.0
+    """camera horizontal field of view (degrees): the metric scale of root translation"""
+    allow_cpu: bool = False
+    """let PEAR run without CUDA (slow)"""
+    loop_video: bool = True
+    """restart a video at its end"""
+    camera_fps: float = 20.0
+    """camera images per second sent to the page"""
+    camera_width: int = 640
+    """long side of the camera images sent to the page (px)"""
+    host: str = "127.0.0.1"
+    """web bind address (0.0.0.0 to reach it from other machines)"""
+    port: int = 8080
+    lang: Literal["zh", "en"] = "zh"
+    """web UI language"""
+    file_dialog: Literal["auto", "native", "web"] = "auto"
+    """video picker: the desktop's dialog (zenity / kdialog) or an in-page browser"""
+
+    def run(self) -> None:
+        from policy_arena.show.link import BridgeOptions, BridgeProcess, check_source
+        from policy_arena.show.session import ShowCfg
+        from policy_arena.show.stage import ShowStage, ShowStageCfg
+        from policy_arena.show.web import MAX_EXTRA_BUFFER, MAX_LOOKAHEAD, ShowWeb
+
+        if not 0 <= self.lookahead <= MAX_LOOKAHEAD:
+            raise SystemExit(f"--lookahead must be 0..{MAX_LOOKAHEAD}")
+        if not 0 <= self.extra_buffer <= MAX_EXTRA_BUFFER:
+            raise SystemExit(f"--extra-buffer must be 0..{MAX_EXTRA_BUFFER}")
+        try:
+            source = check_source(self.source)
+        except ValueError as e:
+            raise SystemExit(str(e)) from e
+        options = BridgeOptions(source=source, perception=self.perception, root_translation=self.root_translation,
+                                heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
+                                camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
+                                camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video)
+        stage = ShowStage(ShowStageCfg(layout="overlay", show=ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing),
+                                                                  lookahead=self.lookahead or None)))
+        bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
+        stage.bridge = bridge
+        stage.start(self.policy)
+        bridge.start()
+        try:
+            ShowWeb(stage, bridge, host=self.host, port=self.port, lang=self.lang, file_dialog=self.file_dialog).run()
+        finally:
+            bridge.stop()
+
+
+def main() -> None:
+    tyro.cli(Show, description=__doc__).run()
+
+
+if __name__ == "__main__":
+    main()
