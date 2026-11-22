@@ -55,6 +55,10 @@ class ShowCfg:
     fall_pause_s: float = 1.0
     fall_height: float = 0.3  # pelvis below this height (m) is a fall
     fall_tilt_deg: float = 60.0  # or pelvis tilt above this
+    foot_lock: bool = True  # M4: lock planted reference feet (footlock.py)
+    foot_balance: bool = True  # M4: with foot_lock, tilt the reference to keep its COM over the locked feet
+    foot_min_knee_deg: float = 50.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
+    foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
 
 
 def yaw_of(q: np.ndarray) -> float:
@@ -154,6 +158,15 @@ class ShowSession:
         self.K = self._effective_lookahead()
         self.track = LiveRefTrack(robot, 1.0 / self.dt, capacity=max(256, 4 * (self.K_policy + JUMP_FRAMES)))
         self.stand_pose = self._stand_pose()
+        self.footlock = None
+        if self.cfg.foot_lock:
+            from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
+
+            if has_legs(robot):
+                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg)
+                self.footlock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
+            else:
+                stage.log(f"foot lock off: {robot.name} has no X2 legs", "warning")
         self.mode = "waiting"
         self.falls = self.underruns = self.jumps = self.resets = 0
         self.lost = False
@@ -377,6 +390,8 @@ class ShowSession:
         robot_yaw, robot_xy = self._robot_pose()
         self._align = (robot_yaw - yaw_of(frame.root_quat_w), frame.root_pos_w[:2].copy(), robot_xy)
         self._epoch = frame.heading_epoch
+        if self.footlock is not None:
+            self.footlock.reset()
 
     def _enter(self, reason: str) -> None:
         self.played = max(self.newest - self.reserve, min(self._buf))
@@ -457,6 +472,8 @@ class ShowSession:
                     self._blend_from_head(self.cfg.entry_blend_s)
                     self.stage.log("heading re-zeroed", "info")
                 pose = self._live_pose(self._smoothed(self.played, frame))
+                if self.footlock is not None:
+                    pose = self.footlock(pose, getattr(frame, "contact", None) if self.cfg.foot_contact else None)
                 self._append(pose.still() if held else pose)
                 self._note(frame, received)
                 if self.mode == "entering":

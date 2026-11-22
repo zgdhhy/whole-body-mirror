@@ -1,4 +1,4 @@
-"""Live show: a camera (or a video) -> x2ultra's real-time retargeting -> a MorphMimic tracking policy controlling the
+"""Live show: a camera (or a video) -> x2ultra's real-time retargeting -> a tracking policy controlling the
 simulated AgiBot X2 Ultra, in the browser, with the retargeted reference as a ghost and the camera image beside it.
 
 x2ultra runs as a child process in its own environment (default: x2ultra/.venv-live next to this checkout, or
@@ -14,18 +14,21 @@ from typing import Literal
 
 import tyro
 
-DEFAULT_POLICY = Path(__file__).resolve().parents[3] / "assets" / "agibot-x2-ultra-mm" / "policies" / "x2_all_A"
+ASSETS = Path(__file__).resolve().parents[3] / "assets"
+# Whole-body imitation plan (docs/全身模仿方案计划.md, M5): SuperMimic 13k with the knee bend below steps the least
+# while the person stands.
+DEFAULT_POLICY = ASSETS / "agibot-x2-ultra" / "policies" / "x2_gencoord_13k"
 
 
 @dataclass
 class Show:
-    """Live demo: camera / video -> x2ultra real-time retargeting -> MorphMimic policy on the simulated X2 (browser)."""
+    """Live demo: camera / video -> x2ultra real-time retargeting -> tracking policy on the simulated X2 (browser)."""
 
     policy: str = str(DEFAULT_POLICY)
-    """the tracking policy (default: MorphMimic x2_all_A on the MorphMimic X2 Ultra)"""
+    """the tracking policy (default: SuperMimic x2_gencoord_13k; MorphMimic: assets/agibot-x2-ultra-mm/policies/x2_all_A)"""
     source: str = "webcam:0"
     """webcam:N (camera device N) | video:PATH (played at its own rate, looped) | replay:NPZ (an x2ultra clip)"""
-    perception: Literal["mediapipe", "pear"] = "mediapipe"
+    perception: Literal["mediapipe", "pear"] = "pear"
     """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
     root_translation: bool = False
     """follow the person's horizontal movement (monocular depth is noisy; default: the robot stays in place)"""
@@ -36,6 +39,17 @@ class Show:
     46 for SuperMimic, 10 for MorphMimic). Fewer: lower latency, the later preview frames repeat the newest one"""
     smoothing: Literal[0, 1, 2, 3] = 2
     """smoothing of the retargeted stream: Gaussian sigma in frames (0 off; costs 3 * sigma + 1 frames of delay)"""
+    level: Literal["off", "com"] = "com"
+    """M1: level the person by gravity at the start (com: turn them until the robot's COM is over its feet as in its
+    stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero)"""
+    contact: Literal["off", "image"] = "image"
+    """M2: each foot's planted / moving state from its image motion (PEAR only), used by the foot lock"""
+    foot_lock: bool = True
+    """M4: lock the reference's planted feet in place (flat, on the floor) and re-solve the legs"""
+    foot_balance: bool = True
+    """M4: with the foot lock, tilt the reference about the locked feet to keep its COM over them"""
+    min_knee_deg: float = 50.0
+    """M4: with the foot lock, in double support lower the pelvis until both knees bend this much (0: off)"""
     x2u_python: str | None = None
     """x2ultra's Python (default: $X2U_PYTHON, else x2ultra/.venv-live/bin/python next to this checkout)"""
     heading: Literal["start", "camera"] = "start"
@@ -77,9 +91,11 @@ class Show:
         options = BridgeOptions(source=source, perception=self.perception, root_translation=self.root_translation,
                                 heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
-                                camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video)
-        stage = ShowStage(ShowStageCfg(layout="overlay", show=ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing),
-                                                                  lookahead=self.lookahead or None)))
+                                camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,
+                                level=self.level, contact=self.contact)
+        show = ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing), lookahead=self.lookahead or None,
+                       foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg)
+        stage = ShowStage(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
         stage.bridge = bridge
         stage.start(self.policy)

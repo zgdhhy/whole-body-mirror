@@ -20,8 +20,9 @@ Wire protocol (both directions): a header ``<4sHHI`` (magic, version, type, payl
 bridge -> arena:
 
 * HELLO   JSON: joint_names, source, perception, root_translation, heading, pid
-* FRAME   FRAME_HEAD (stamp_ns, seq, valid, heading_epoch, sample_age_ms) + float32 [2J + 13]: joint_pos J,
-          joint_vel J, root_pos 3, root_quat 4 (wxyz), root_lin_vel_w 3, root_ang_vel_w 3
+* FRAME   FRAME_HEAD (stamp_ns, seq, valid, heading_epoch, sample_age_ms) + float32 [2J + 13 (+ 2)]: joint_pos J,
+          joint_vel J, root_pos 3, root_quat 4 (wxyz), root_lin_vel_w 3, root_ang_vel_w 3, and with --contact image
+          the feet planted in the image 2 (left, right; M2)
 * CAMERA  CAMERA_HEAD (capture stamp_ns, meta length) + meta JSON + JPEG. meta: index, width, height, tracking,
           valid, perception, landmarks ([[x, y, visibility] * 33], normalised image coordinates, MediaPipe) or null,
           bbox ([x0, y0, x1, y1] normalised, PEAR) or null, process_ms
@@ -132,12 +133,14 @@ class WireFrame:
     root_quat_w: np.ndarray
     root_lin_vel_w: np.ndarray
     root_ang_vel_w: np.ndarray
+    contact: np.ndarray | None = None  # (2,) left/right foot planted in the image (M2), when estimated
 
 
 def pack_frame(stamp_ns: int, seq: int, valid: bool, heading_epoch: int, sample_age_ms: float, joint_pos, joint_vel,
-               root_pos_w, root_quat_w, root_lin_vel_w, root_ang_vel_w) -> bytes:
-    body = np.concatenate([np.asarray(v, np.float64).reshape(-1) for v in
-                           (joint_pos, joint_vel, root_pos_w, root_quat_w, root_lin_vel_w, root_ang_vel_w)])
+               root_pos_w, root_quat_w, root_lin_vel_w, root_ang_vel_w, contact=None) -> bytes:
+    parts = (joint_pos, joint_vel, root_pos_w, root_quat_w, root_lin_vel_w, root_ang_vel_w)
+    parts += () if contact is None else (contact,)
+    body = np.concatenate([np.asarray(v, np.float64).reshape(-1) for v in parts])
     return pack(FRAME, FRAME_HEAD.pack(int(stamp_ns), int(seq) & 0xFFFFFFFF, int(bool(valid)), int(heading_epoch) & 0xFFFF,
                                        float(sample_age_ms)) + body.astype("<f4").tobytes())
 
@@ -146,10 +149,11 @@ def unpack_frame(payload: bytes, n_joints: int) -> WireFrame:
     stamp, seq, valid, epoch, age = FRAME_HEAD.unpack_from(payload)
     body = np.frombuffer(payload, "<f4", offset=FRAME_HEAD.size).astype(np.float64)
     J = n_joints
-    if body.size != 2 * J + 13:
+    if body.size not in (2 * J + 13, 2 * J + 15):
         raise ProtocolError(f"frame of {body.size} values for {J} joints")
+    contact = body[2 * J + 13:].copy() if body.size == 2 * J + 15 else None
     return WireFrame(stamp, seq, bool(valid), epoch, age, body[:J], body[J:2 * J], body[2 * J:2 * J + 3],
-                     body[2 * J + 3:2 * J + 7], body[2 * J + 7:2 * J + 10], body[2 * J + 10:2 * J + 13])
+                     body[2 * J + 3:2 * J + 7], body[2 * J + 7:2 * J + 10], body[2 * J + 10:2 * J + 13], contact)
 
 
 def pack_camera(stamp_ns: int, meta: dict, jpeg: bytes) -> bytes:
@@ -327,8 +331,9 @@ def run_x2u(args, link: Link) -> None:
     robot = load_robot()
     percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg)
     overlay = Overlay(percep)
+    contact = args.contact if hasattr(percep, "last_obs") else "off"  # M2 needs the camera-frame joints (PEAR)
     pipe = LivePipeline(robot, percep, heading=args.heading, smoothing=args.smoothing,
-                        root_translation=args.root_translation)
+                        root_translation=args.root_translation, level=args.level, contact=contact)
     src = parse_source(args.source, realtime=True)
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
@@ -344,7 +349,7 @@ def run_x2u(args, link: Link) -> None:
                 latest = pipe.state.latest
                 age = (now - latest.stamp_s) * 1000 if latest is not None else 0.0
                 link.send(pack_frame(f.stamp_ns, f.seq, f.valid, state["epoch"], age, f.joint_pos, f.joint_vel,
-                                     f.root_pos_w, f.root_quat_w, f.root_lin_vel_w, f.root_ang_vel_w))
+                                     f.root_pos_w, f.root_quat_w, f.root_lin_vel_w, f.root_ang_vel_w, f.contact))
                 stats.frames += 1
             next_t += period
             link.stop.wait(max(0.0, next_t - time.monotonic()))
@@ -420,6 +425,8 @@ def main(argv=None) -> int:
     parser.add_argument("--root-translation", action="store_true")
     parser.add_argument("--heading", default="start", choices=["start", "camera"])
     parser.add_argument("--smoothing", default="auto", choices=["auto", "on", "off"])
+    parser.add_argument("--level", default="off", choices=["off", "com"], help="M1: gravity levelling")
+    parser.add_argument("--contact", default="off", choices=["off", "image"], help="M2: foot contact from the image")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
     parser.add_argument("--allow-cpu", action="store_true")

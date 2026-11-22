@@ -68,12 +68,15 @@ class BridgeOptions:
     camera_width: int = 640
     camera_fps: float = 20.0
     loop: bool = True
+    level: str = "off"  # M1: gravity levelling (off | com)
+    contact: str = "off"  # M2: foot contact from the image (off | image; PEAR only)
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
         out = ["--source", self.source, "--perception", self.perception, "--heading", self.heading,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-hfov-deg", str(self.camera_hfov_deg),
-               "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps)]
+               "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
+               "--level", self.level, "--contact", self.contact]
         out += ["--root-translation"] * self.root_translation + ["--allow-cpu"] * self.allow_cpu + ["--loop"] * self.loop
         return out + list(self.extra)
 

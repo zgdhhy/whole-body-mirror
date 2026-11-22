@@ -1,0 +1,310 @@
+"""M4: support-foot lock on the live reference (plan doc, M4).
+
+Monocular retargeting makes the reference feet slide a few cm/s while the person stands still, and the two feet slide
+independently: the stance the tracking policy is asked to hold keeps changing, so it shuffles to follow. Here every
+live frame (robot joint order, world frame, after the session's smoothing) is corrected in robot space:
+
+* each reference foot is *planted* while it is near the floor and slow; a planted foot is locked to where it landed
+  (horizontal position and heading; flat as in the robot's stand, on the stand's floor height);
+* the root is shifted by the mean correction of the locked feet (the pelvis keeps its sway relative to the feet),
+  and each locked leg's six joints are re-solved (damped least squares) to put its foot on the lock;
+* a foot that lifts or moves away from its lock is released and blended back to the raw leg over ``release_s``;
+* with the image's contact flags (M2, x2ultra ``live/contact.py``), a foot the image shows moving is not locked, and a
+  locked foot the image shows planted is only released by a large lift or slide (the 3D foot of a deep squat or a
+  lean rises and wanders while the image foot stays put);
+* with ``min_knee_deg``, in double support the pelvis is lowered until both knees bend at least that much (people
+  stand on straighter legs than the policies balance on); a free foot keeps where it was;
+* in double support the reference is tilted about the locked feet to keep its COM where the robot's stand has it
+  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that.
+
+Root position is not seen by SuperMimic GenCoord (joints + root orientation only); MorphMimic sees the torso path
+relative to the window start, which the shift keeps consistent with the feet. Joint velocities of corrected legs and
+the root's linear velocity are finite differences of the corrected path.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+SIDES = ("left", "right")
+LEG = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
+
+
+@dataclass
+class FootLockCfg:
+    on_height: float = 0.02  # a foot within this of the floor (and of the other foot) can plant
+    on_speed: float = 0.25  # and slower than this (m/s, smoothed)
+    off_height: float = 0.04  # a locked foot whose raw height rises this much is released
+    off_dist: float = 0.10  # or whose raw position (after the root shift) leaves the lock by this much
+    plant_frames: int = 3  # consecutive planted frames before locking
+    img_on_height: float = 0.04  # with the image showing the foot planted: it locks this high
+    img_off_height: float = 0.10  # and is released only this high
+    img_off_dist: float = 0.20  # or this far
+    release_s: float = 0.15
+    shift_tau_s: float = 0.1  # the root shift eases to the locked feet's mean correction
+    speed_tau_s: float = 0.06  # low-pass of the foot speed estimate
+    iters: int = 8
+    damping: float = 1e-3
+    flat: bool = True  # locked feet flat (the stand's foot orientation, the lock's heading)
+    balance: bool = True  # tilt the reference about the locked feet to keep its COM over them (double support)
+    com_fwd: float = 0.031  # where the stand has its COM: this far ahead of the ankle midpoint, centred sideways
+    balance_tau_s: float = 0.5  # the tilt follows the COM error with this time constant
+    balance_decay_s: float = 2.0  # and eases back to zero outside double support
+    balance_max_deg: float = 12.0
+    min_knee_deg: float = 0.0  # in double support, lower the pelvis until both knees bend this much (0: off)
+    knee_tau_s: float = 0.3  # the pelvis drop follows with this time constant
+    max_drop: float = 0.12  # m
+
+
+def yaw_of(q) -> float:
+    w, x, y, z = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def yaw_quat(yaw: float) -> np.ndarray:
+    return np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
+
+
+def qmul(a, b) -> np.ndarray:
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return np.array([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
+                     aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw])
+
+
+def qconj(q) -> np.ndarray:
+    return q * np.array([1.0, -1.0, -1.0, -1.0])
+
+
+def quat_of(rv) -> np.ndarray:
+    a = float(np.linalg.norm(rv))
+    return np.array([1.0, 0, 0, 0]) if a < 1e-12 else np.concatenate([[math.cos(a / 2)], math.sin(a / 2) * rv / a])
+
+
+def qrot(q, v) -> np.ndarray:
+    return qmul(qmul(q, np.concatenate([[0.0], v])), qconj(q))[1:]
+
+
+def rotvec(q) -> np.ndarray:
+    q = q if q[0] >= 0 else -q
+    n = float(np.linalg.norm(q[1:]))
+    return np.zeros(3) if n < 1e-12 else q[1:] / n * 2 * math.atan2(n, q[0])
+
+
+def has_legs(robot) -> bool:
+    """Whether the robot has the X2's leg joints and ankle bodies the lock works on."""
+    names = set(robot.joint_names)
+    return all(f"{s}_{j}_joint" in names for s in SIDES for j in LEG) and all(
+        mujoco.mj_name2id(robot.model, mujoco.mjtObj.mjOBJ_BODY, f"{robot.prefix}{s}_ankle_roll_link") >= 0 for s in SIDES)
+
+
+class _Foot:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.locked = False
+        self.lock_pos = None  # world xy + floor z
+        self.lock_quat = None
+        self.planted_frames = 0
+        self.prev_xy = None
+        self.speed = 0.0
+        self.release_left = 0  # frames of blending back to the raw leg
+        self.release_from = None  # leg joints at the release
+
+
+class FootLock:
+    def __init__(self, robot, dt: float, stand_pose, cfg: FootLockCfg | None = None):
+        self.robot = r = robot
+        self.cfg = cfg or FootLockCfg()
+        self.dt = dt
+        self.m = r.model
+        self.d = mujoco.MjData(self.m)
+        P = r.prefix
+        self.feet = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{P}{s}_ankle_roll_link") for s in SIDES]
+        self.legs = [np.array([r.joint_names.index(f"{s}_{j}_joint") for j in LEG]) for s in SIDES]
+        self.lo, self.hi = r.soft_joint_range[:, 0], r.soft_joint_range[:, 1]
+        self.jacp = np.zeros((3, self.m.nv))
+        self.jacr = np.zeros((3, self.m.nv))
+        # The stand: floor height of the foot frames and their flat orientation (heading removed).
+        pos, quat = self._fk(stand_pose.root_pos, stand_pose.root_quat, stand_pose.joint_pos)
+        self.floor_z = float(pos[:, 2].mean())
+        self.flat = [qmul(yaw_quat(-yaw_of(q)), q) for q in quat]
+        self.feet_state = [_Foot(), _Foot()]
+        self.shift = np.zeros(3)
+        self.tilt = np.zeros(3)  # balance rotation (world rotation vector) about the locked feet
+        self.drop = 0.0  # pelvis lowered by this (m) for the knee bend
+        self.knees = [leg[LEG.index("knee")] for leg in self.legs]
+        self.prev = None  # previous output (root pos, joints) for velocities
+        self.stats = {"locked_frames": 0, "frames": 0, "ik_err_mm": 0.0, "tilt_deg_sum": 0.0}
+
+    def reset(self) -> None:
+        for f in self.feet_state:
+            f.reset()
+        self.shift = np.zeros(3)
+        self.tilt = np.zeros(3)
+        self.drop = 0.0
+        self.prev = None
+
+    @property
+    def locked(self) -> tuple[bool, bool]:
+        return tuple(f.locked for f in self.feet_state)
+
+    def _set(self, root_pos, root_quat, q):
+        d, r = self.d, self.robot
+        d.qpos[r.free_qadr:r.free_qadr + 3] = root_pos
+        d.qpos[r.free_qadr + 3:r.free_qadr + 7] = root_quat
+        d.qpos[r.qadr] = q
+        mujoco.mj_kinematics(self.m, d)
+
+    def _fk(self, root_pos, root_quat, q):
+        self._set(root_pos, root_quat, q)
+        return self.d.xpos[self.feet].copy(), self.d.xquat[self.feet].copy()
+
+    def _solve_leg(self, side: int, root_pos, root_quat, q, target_pos, target_quat) -> tuple[np.ndarray, float]:
+        """Leg joints of ``side`` putting its foot at the target (damped least squares, joint limits clamped)."""
+        c, r = self.cfg, self.robot
+        idx = self.legs[side]
+        dofs = r.dadr[idx]
+        q = q.copy()
+        body = self.feet[side]
+        err = np.inf
+        for _ in range(c.iters):
+            self._set(root_pos, root_quat, q)
+            e = np.concatenate([target_pos - self.d.xpos[body], rotvec(qmul(target_quat, qconj(self.d.xquat[body])))])
+            err = float(np.linalg.norm(e[:3]))
+            if err < 1e-4 and np.linalg.norm(e[3:]) < 1e-3:
+                break
+            mujoco.mj_comPos(self.m, self.d)  # the Jacobian reads cdof
+            mujoco.mj_jacBody(self.m, self.d, self.jacp, self.jacr, body)
+            J = np.vstack([self.jacp[:, dofs], self.jacr[:, dofs]])
+            dq = J.T @ np.linalg.solve(J @ J.T + c.damping * np.eye(6), e)
+            q[idx] = np.clip(q[idx] + dq, self.lo[idx], self.hi[idx])
+        return q, err
+
+    def __call__(self, pose, contact=None):
+        """The corrected pose (a new Pose of the same class); ``contact``: the image's (left, right) planted flags."""
+        c = self.cfg
+        raw_pos, raw_quat = self._fk(pose.root_pos, pose.root_quat, pose.joint_pos)
+        low = raw_pos[:, 2].min()
+        alpha = 1 - math.exp(-self.dt / c.speed_tau_s)
+        # Raw foot positions after the current shift: what the lock compares against.
+        shifted = raw_pos + self.shift
+        for s, f in enumerate(self.feet_state):
+            xy = shifted[s, :2]
+            v = 0.0 if f.prev_xy is None else float(np.linalg.norm(xy - f.prev_xy)) / self.dt
+            f.prev_xy = xy.copy()
+            f.speed += alpha * (v - f.speed)
+            height = raw_pos[s, 2] - self.floor_z
+            img = None if contact is None else bool(contact[s] > 0.5)
+            near = raw_pos[s, 2] - low < c.on_height and height < c.on_height + 0.01
+            if img:
+                near = near or height < c.img_on_height
+            if f.locked:
+                away = np.linalg.norm(xy - f.lock_pos[:2])
+                off_h, off_d = (c.img_off_height, c.img_off_dist) if img else (c.off_height, c.off_dist)
+                if height > off_h or away > off_d:
+                    f.locked, f.planted_frames = False, 0
+                    f.release_left = max(1, round(c.release_s / self.dt))
+                    f.release_from = None  # filled below with the last locked leg
+            else:
+                slow = f.speed < c.on_speed or img  # the image's planted foot is slow whatever the 3D foot does
+                f.planted_frames = f.planted_frames + 1 if near and slow and img is not False else 0
+                if f.planted_frames >= c.plant_frames:
+                    f.locked = True
+                    f.lock_pos = np.array([xy[0], xy[1], self.floor_z])
+                    yaw = yaw_of(raw_quat[s])
+                    f.lock_quat = qmul(yaw_quat(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
+                    f.release_left = 0
+        locked = [s for s, f in enumerate(self.feet_state) if f.locked]
+        if locked:
+            target = np.mean([self.feet_state[s].lock_pos - raw_pos[s] for s in locked], axis=0)
+            self.shift = self.shift + (1 - math.exp(-self.dt / c.shift_tau_s)) * (target - self.shift)
+        root_pos = pose.root_pos + self.shift
+        root_quat = pose.root_quat.copy()
+        if c.balance and np.any(self.tilt):
+            # The tilt turns the whole reference about the locked feet; the legs are re-solved below.
+            rq = quat_of(self.tilt)
+            feet = [self.feet_state[s].lock_pos for s in locked] if locked else list(raw_pos + self.shift)
+            pivot = np.mean(feet, axis=0)
+            root_pos = pivot + qrot(rq, root_pos - pivot)
+            root_quat = qmul(rq, root_quat)
+        q = pose.joint_pos.copy()
+        free_targets = {}
+        if self.drop > 1e-4:
+            # The free feet keep where they are (not below the floor) while the pelvis is lowered.
+            pos, quat = self._fk(root_pos, root_quat, q)
+            for s in range(2):
+                if not self.feet_state[s].locked:
+                    free_targets[s] = (np.array([*pos[s, :2], max(pos[s, 2], self.floor_z)]), quat[s].copy())
+            root_pos = root_pos - np.array([0.0, 0.0, self.drop])
+        for s in locked:
+            f = self.feet_state[s]
+            q_new, err = self._solve_leg(s, root_pos, root_quat, q, f.lock_pos, f.lock_quat)
+            q[self.legs[s]] = q_new[self.legs[s]]
+            f.last_leg = q[self.legs[s]].copy()
+            self.stats["ik_err_mm"] = max(self.stats["ik_err_mm"], 1000 * err)
+        for s, (tp, tq) in free_targets.items():
+            q_new, _ = self._solve_leg(s, root_pos, root_quat, q, tp, tq)
+            q[self.legs[s]] = q_new[self.legs[s]]
+        for s, f in enumerate(self.feet_state):
+            if not f.locked and f.release_left > 0:
+                if f.release_from is None:
+                    f.release_from = getattr(f, "last_leg", q[self.legs[s]].copy())
+                n = max(1, round(c.release_s / self.dt))
+                t = 1 - f.release_left / n
+                q[self.legs[s]] = (1 - t) * f.release_from + t * q[self.legs[s]]
+                f.release_left -= 1
+        if c.balance:
+            self._balance(locked, root_pos, root_quat, q)
+        if c.min_knee_deg > 0:
+            self._knee_drop(locked, q)
+        # Velocities of the corrected path (legs and root translation).
+        jv = pose.joint_vel.copy()
+        lin = pose.root_lin_vel_w.copy()
+        if self.prev is not None:
+            prev_root, prev_q = self.prev
+            for s in range(2):
+                idx = self.legs[s]
+                if self.feet_state[s].locked or self.feet_state[s].release_left > 0 or s in free_targets:
+                    jv[idx] = (q[idx] - prev_q[idx]) / self.dt
+            lin = (root_pos - prev_root) / self.dt
+        self.prev = (root_pos.copy(), q.copy())
+        self.stats["frames"] += 1
+        self.stats["locked_frames"] += bool(locked)
+        self.stats["tilt_deg_sum"] += math.degrees(float(np.linalg.norm(self.tilt)))
+        return type(pose)(root_pos, root_quat, q, jv, lin, pose.root_ang_vel_w.copy())
+
+    def _knee_drop(self, locked, q) -> None:
+        """Update the pelvis drop: the robot balances badly on the straight legs people stand on (its own stand bends
+        the knees ~38 deg), so in double support the pelvis is lowered until both knees bend ``min_knee_deg``."""
+        c = self.cfg
+        if len(locked) < 2:
+            return  # held: a step does not bob the pelvis
+        err = math.radians(c.min_knee_deg) - min(q[k] for k in self.knees)
+        # Lowering the pelvis by dz bends a straight knee by about dz / 0.1 rad near the bends that matter.
+        self.drop = float(np.clip(self.drop + (1 - math.exp(-self.dt / c.knee_tau_s)) * 0.1 * err, 0.0, c.max_drop))
+
+    def _balance(self, locked, root_pos, root_quat, q) -> None:
+        """Update the balance tilt: a standing person's COM is over their feet, so in double support the reference's
+        COM is turned (about the feet) to where the robot's stand has it; a small turn w moves it by w x (h z)."""
+        c = self.cfg
+        if len(locked) < 2:
+            self.tilt *= math.exp(-self.dt / c.balance_decay_s)
+            return
+        self._set(root_pos, root_quat, q)
+        mujoco.mj_comPos(self.m, self.d)
+        com = self.d.subtree_com[self.robot.root_body_id]
+        mid = np.mean([f.lock_pos for f in self.feet_state], axis=0)
+        yaw = yaw_of(root_quat)
+        off = com[:2] - mid[:2] - c.com_fwd * np.array([math.cos(yaw), math.sin(yaw)])
+        h = max(float(com[2] - mid[2]), 0.2)
+        w = np.array([off[1], -off[0], 0.0]) / h  # z x (-off) / h
+        tilt = self.tilt + (1 - math.exp(-self.dt / c.balance_tau_s)) * w
+        n = float(np.linalg.norm(tilt))
+        lim = math.radians(c.balance_max_deg)
+        self.tilt = tilt if n <= lim else tilt * lim / n
