@@ -18,6 +18,13 @@ becomes the robot's heading, their position starting at the robot's (only the he
 goal is position-free; the position keeps the ghost with the robot). Blends interpolate joints and root position
 and slerp the root orientation; the tracked bodies follow from the forward kinematics of each appended frame.
 
+Rounds (``trigger``): with ``auto`` the stream is followed whenever a person is seen, forever (a fall resets the
+robot where it fell). With ``button`` / ``zone`` the robot only follows during a round: ``start(source)`` (the page's
+start button, or with ``zone`` a new person locked in the bridge's standing zone for ``start_confirm_s``) resets it
+to the origin and starts one, ``stop(reason)`` (``round_s`` over, the stop button) ends it, back to the stand where
+the robot is. ``respawn(reason)`` (a fall, a mimic anomaly) puts the robot back on the stand at the origin, the round
+and its clock going on. A person who was locked during a round does not start the next one by standing on.
+
 No threads: the stage calls it with its lock held. Times are the stage's simulated time; ``now`` (wall clock) only
 tells a paused stage from a running one.
 """
@@ -35,6 +42,8 @@ from policy_arena.core.math_utils import projected_gravity
 from policy_arena.core.reference import FrameFK, LiveRefTrack, map_joints, robot_joints
 
 MODES = ("waiting", "stand", "entering", "live", "fallen")
+TRIGGERS = ("auto", "button", "zone")
+NO_ACTOR = -1  # x2u.zone: nobody locked
 JUMP_FRAMES = 50  # further behind the stream than this (1 s at 50 Hz): jump to it
 CATCH_UP_FRAMES = 3  # more than extra + this behind: play two frames per step
 PAUSE_RESYNC_S = 0.5  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
@@ -60,6 +69,9 @@ class ShowCfg:
     foot_min_knee_deg: float = 50.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
     lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
+    trigger: str = "auto"  # what starts a round: auto (always on) | button | zone (button, or a new person in the zone)
+    round_s: float = 100.0  # a round's length (button / zone; 0: no limit)
+    start_confirm_s: float = 1.5  # zone: a new person locked this long starts a round
 
 
 def yaw_of(q: np.ndarray) -> float:
@@ -189,6 +201,16 @@ class ShowSession:
         self._fallen_until = 0.0
         self._last_wall: float | None = None
         self.history = {key: deque(maxlen=300) for key in ("time", "delay_ms", "lag_frames", "latency_ms")}
+        if self.cfg.trigger not in TRIGGERS:
+            raise ValueError(f"trigger must be one of {', '.join(TRIGGERS)}, got {self.cfg.trigger!r}")
+        self.round = "running" if self.cfg.trigger == "auto" else "idle"
+        self.round_source: str | None = "auto" if self.cfg.trigger == "auto" else None
+        self.rounds = self.respawns = 0
+        self.last_stop: str | None = None
+        self._round_started = 0.0
+        self._used_actors: set[int] = set()  # zone actors that were locked during a round: they start none
+        self._candidate: tuple[int, float] | None = None  # (zone actor, stage time it was first seen locked)
+        self._tell_bridge()
 
     # ------------------------------------------------------------------ setup
 
@@ -305,6 +327,89 @@ class ShowSession:
             self._blend_from_head(self.cfg.stand_blend_s)
         self.mode = "stand" if self._bridge_up() else "waiting"
         self.played, self._align, self._epoch = None, None, None
+
+    # ------------------------------------------------------------------ rounds
+
+    def _tell_bridge(self) -> None:
+        if self.bridge is not None and hasattr(self.bridge, "set_round"):
+            self.bridge.set_round(self.round)
+
+    @property
+    def zone(self) -> dict | None:
+        """The bridge's standing zone (its newest ZONE snapshot), while the bridge runs."""
+        zone = getattr(self.bridge, "zone", None) if self._bridge_up() else None
+        return zone if isinstance(zone, dict) else None
+
+    @property
+    def zone_trigger(self) -> bool:
+        """``zone`` trigger with a calibrated zone (else rounds start by the button only)."""
+        zone = self.zone
+        return self.cfg.trigger == "zone" and zone is not None and bool(zone.get("calibrated"))
+
+    def _zone_actor(self) -> int:
+        zone = self.zone
+        if zone is None or not zone.get("present"):
+            return NO_ACTOR
+        return int(zone.get("actor_id", NO_ACTOR))
+
+    def start(self, source: str) -> bool:
+        """Start a round (``source``: button | zone): the robot back on the stand at the origin, facing forward; it
+        enters the stream when it sees the person. False when a round runs already (or with the auto trigger)."""
+        if self.round == "running":
+            return False
+        self.reset_to_stand("round start", center=True)
+        self.round, self.round_source, self.last_stop = "running", source, None
+        self._round_started = self.stage.time
+        self.rounds += 1
+        self._candidate = None
+        actor = self._zone_actor()
+        if actor != NO_ACTOR:
+            self._used_actors.add(actor)
+        self._tell_bridge()
+        limit = f", {self.cfg.round_s:g} s" if self.cfg.round_s > 0 else ""
+        self.stage.log(f"round {self.rounds} started ({source}{limit})", "info")
+        return True
+
+    def stop(self, reason: str) -> bool:
+        """End the round (``reason``: time | button | ...): back to the stand where the robot is, waiting for the
+        next start. False when no round runs (or with the auto trigger: it never ends)."""
+        if self.round != "running" or self.cfg.trigger == "auto":
+            return False
+        self.round, self.last_stop = "idle", reason
+        self._candidate = None
+        if self.mode != "fallen":
+            self._go_stand(f"round over ({reason})")
+        self._tell_bridge()
+        self.stage.log(f"round {self.rounds} over: {reason}", "info")
+        return True
+
+    def respawn(self, reason: str) -> None:
+        """An anomaly (a fall, a mimic anomaly): the robot back on the stand at the origin, facing forward (with the
+        auto trigger: where it is, as before rounds existed). A round goes on, its clock too."""
+        self.respawns += 1
+        self.reset_to_stand(reason, center=self.cfg.trigger != "auto")
+
+    @property
+    def round_elapsed(self) -> float:
+        return self.stage.time - self._round_started if self.round == "running" and self.cfg.trigger != "auto" else 0.0
+
+    def _rounds_tick(self) -> None:
+        if self.cfg.trigger == "auto":
+            return
+        actor = self._zone_actor()
+        if self.round == "running":
+            if actor != NO_ACTOR:
+                self._used_actors.add(actor)
+            if self.cfg.round_s > 0 and self.round_elapsed >= self.cfg.round_s:
+                self.stop("time")
+            return
+        if not self.zone_trigger or actor == NO_ACTOR or actor in self._used_actors:
+            self._candidate = None
+            return
+        if self._candidate is None or self._candidate[0] != actor:
+            self._candidate = (actor, self.stage.time)
+        elif self.stage.time - self._candidate[1] >= self.cfg.start_confirm_s:
+            self.start("zone")
 
     # ------------------------------------------------------------------ stream
 
@@ -448,8 +553,9 @@ class ShowSession:
         self._last_wall = wall
         if self.mode == "fallen":
             if self.stage.time >= self._fallen_until:
-                self.reset_to_stand("fell")
+                self.respawn("fell")
             return
+        self._rounds_tick()
         if self.mode in ("entering", "live") and not self._bridge_up():
             self._go_stand(f"the bridge is {self.bridge.state if self.bridge else 'gone'}")
         if self.mode == "waiting" and self._bridge_up():
@@ -461,7 +567,7 @@ class ShowSession:
         """Append frames until the track holds the policy's lookahead past the frame the agent tracks next."""
         a = self.agent
         while self.track.last < a.frame + self.K:
-            if self.mode == "stand" and self._blend is None and self._ready():
+            if self.mode == "stand" and self._blend is None and self.round == "running" and self._ready():
                 self._enter("person detected")
             if self.mode in ("entering", "live") and self.newest is not None and self.played is not None:
                 got = self._next_live()
@@ -583,4 +689,16 @@ class ShowSession:
                 "sample_age_ms": info.get("sample_age_ms"), "transport_ms": info.get("transport_ms"), "total_ms": total,
                 "camera_fps": stats.get("camera_fps"), "accepted_ratio": stats.get("accepted_ratio"),
                 "ik_ms": stats.get("ik_ms"), "frame_hz": stats.get("frame_hz"), "seq": info.get("seq"),
-                "control_dt": self.dt}
+                "control_dt": self.dt, "round": self.round_snapshot()}
+
+    def round_snapshot(self) -> dict:
+        timed = self.cfg.trigger != "auto" and self.cfg.round_s > 0
+        elapsed = self.round_elapsed
+        candidate = None
+        if self._candidate is not None:
+            candidate = min(1.0, (self.stage.time - self._candidate[1]) / max(self.cfg.start_confirm_s, 1e-9))
+        return {"state": self.round, "trigger": self.cfg.trigger, "zone_trigger": self.zone_trigger,
+                "source": self.round_source, "count": self.rounds, "elapsed": elapsed,
+                "remaining": max(0.0, self.cfg.round_s - elapsed) if timed and self.round == "running" else None,
+                "round_s": self.cfg.round_s if timed else None, "last_stop": self.last_stop,
+                "respawns": self.respawns, "starting": candidate}

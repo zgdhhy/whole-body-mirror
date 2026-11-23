@@ -3,7 +3,8 @@
 ``GET /api/live`` streams ``snapshot()`` (schema 1); ``GET /api/camera`` is a binary WebSocket with the newest camera
 image of the bridge (``bridge.CAMERA_HEAD`` + meta JSON + JPEG; the newest wins, a slow client skips images);
 ``POST /api/command`` takes play / pause / restart (back to the stand), ``recenter`` (back to the stand at the centre
-of the scene), ``rezero`` (re-zero the person's heading),
+of the scene), ``rezero`` (re-zero the person's heading), ``round_start`` / ``round_stop`` (a round of the show: the
+start and stop buttons; not with ``--trigger auto``),
 ``ghost`` / ``follow`` / ``camera``, ``cameras`` (list the webcams), ``bridge`` {source?, perception?,
 root_translation?} (restart the bridge with these options), ``policy`` {path} (switch to one of the listed policies:
 the snapshot's ``policies``; loaded while the show keeps running, then swapped in on its stand), settings {follow,
@@ -144,6 +145,14 @@ class ShowController(StageController):
         elif name == 'rezero':
             self.bridge.command('rezero_heading')
             return {'ok': True, 'message': 'rezero'}
+        elif name in ('round_start', 'round_stop'):
+            session = self.show.session
+            if session is None or session.cfg.trigger == 'auto':
+                raise ValueError('Rounds are off (--trigger auto).')
+            done = self.show.round_start() if name == 'round_start' else self.show.round_stop()
+            if done and name == 'round_start':
+                self.camera_request = True  # the robot is back at the origin, as after recenter
+            return {'ok': True, 'message': session.round, 'changed': done}
         elif name == 'cameras':
             self.cameras = list_cameras()
             return {'ok': True, 'cameras': self.cameras}

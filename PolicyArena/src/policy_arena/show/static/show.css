@@ -17,6 +17,12 @@
 .mode-pill[data-mode='lost']::before { background: var(--warn-dot); }
 .mode-pill[data-mode='fallen'], .mode-pill[data-mode='error'] { background: var(--bad-soft); color: var(--bad); }
 .mode-pill[data-mode='fallen']::before, .mode-pill[data-mode='error']::before { background: var(--bad); }
+/* the calibration page (x2u-calib, its own server): a link styled as the bar's quiet buttons */
+#calib-link {
+  display: inline-flex; align-items: center; min-height: 2rem; padding: 0 0.5625rem; border-radius: var(--radius);
+  color: var(--ink-2); font-size: 0.8125rem; text-decoration: none; white-space: nowrap;
+}
+#calib-link:hover { background: var(--sunken); color: var(--ink); }
 
 /* ------------------------------------------------------------ camera panel */
 .camera-panel { overflow-y: auto; scrollbar-width: thin; }
@@ -84,6 +90,25 @@
 }
 .stage-hint[data-level='warning'] { background: var(--warn-soft); color: var(--warn); }
 .stage-hint[data-level='error'] { background: var(--bad-soft); color: var(--bad); }
+
+/* a round of the show: state, countdown, the big start / stop buttons (above the dock, mouse first) */
+.round-bar {
+  position: absolute; left: 50%; bottom: 4.5rem; z-index: 6; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 0.875rem; max-width: calc(100% - 2rem); padding: 0.5rem 0.5rem 0.5rem 1.125rem;
+  border-radius: 1rem; background: var(--glass); backdrop-filter: blur(0.5rem); box-shadow: 0 1px 0.375rem rgba(27, 31, 36, .12);
+}
+.round-bar[hidden] { display: none; }
+.round-text { display: grid; min-width: 0; }
+.round-text strong { font-size: 1rem; white-space: nowrap; }
+#round-detail { overflow: hidden; color: var(--ink-3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+#round-detail:empty { display: none; }
+.round-bar[data-state='running'] .round-text strong { color: var(--good); }
+.round-time { min-width: 3.5rem; font-size: 1.75rem; font-weight: 600; text-align: right; }
+.round-time:empty { display: none; }
+.round-bar[data-ending='true'] .round-time { color: var(--bad); }
+.round-button { min-width: 6.5rem; height: 2.75rem; padding: 0 1.25rem; border-radius: 0.75rem; font-size: 1rem; font-weight: 700; }
+.round-button[hidden] { display: none; }
+.round-bar[data-starting] #round-start { background-image: linear-gradient(to right, rgba(255, 255, 255, .28) var(--starting, 0%), transparent var(--starting, 0%)); }
 
 /* compact transport, as the replay's */
 .show-dock {

@@ -51,9 +51,20 @@ class Show:
     stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero)"""
     contact: Literal["off", "image"] = "image"
     """M2: each foot's planted / moving state from its image motion (PEAR only), used by the foot lock"""
-    zone: Literal["off", "feet"] = "feet"
+    zone: Literal["off", "feet"] = "off"
     """M6: follow only while the person's feet are in a 1 m square centred where they stood at the start (PEAR only);
     out of it, or out of view, for lost_stand_s: the robot goes back to its stand, and re-enters when they return"""
+    trigger: Literal["auto", "button", "zone"] = "zone"
+    """what starts a round of the show: zone (the page's start button, or a new person standing in the calibrated
+    standing zone ~3.5 s; without a zone file: the button only) | button | auto (no rounds: follow whoever is seen,
+    no time limit, a fall resets where the robot fell). A round ends after round_s or with the stop button"""
+    round_s: float = 100.0
+    """a round's length in seconds (0: until the stop button)"""
+    zone_file: str = "default"
+    """the standing zone (actor_zone.yaml, drawn with x2u-calib; default: x2ultra/config/actor_zone/actor_zone.yaml;
+    PEAR only)"""
+    zone_tuning: str = "default"
+    """the standing zone's tuning (actor_tuning.yaml, times in seconds; default: x2ultra's; '': 1113's defaults)"""
     lost_stand_s: float = 1.0
     """M6: seconds the person may be lost (out of view or of the zone) before the robot goes back to its stand
     (0: hold the last pose until they return)"""
@@ -106,10 +117,11 @@ class Show:
                                 heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
                                 camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,
-                                level=self.level, contact=self.contact, zone=self.zone)
+                                level=self.level, contact=self.contact, zone=self.zone,
+                                zone_file=self.zone_file if self.trigger == "zone" else "", zone_tuning=self.zone_tuning)
         show = ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing), lookahead=self.lookahead or None,
                        foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg,
-                       lost_stand_s=self.lost_stand_s)
+                       lost_stand_s=self.lost_stand_s, trigger=self.trigger, round_s=self.round_s)
         stage = ShowStage(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
         stage.bridge = bridge

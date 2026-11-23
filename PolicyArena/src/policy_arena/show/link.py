@@ -82,6 +82,8 @@ class BridgeOptions:
     level: str = "off"  # M1: gravity levelling (off | com)
     contact: str = "off"  # M2: foot contact from the image (off | image; PEAR only)
     zone: str = "off"  # M6: frames invalid while the person is out of the play zone (off | feet; PEAR only)
+    zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2ultra's; "": none)
+    zone_tuning: str = "default"  # its actor_tuning.yaml ("default": x2ultra's; "": 1113's defaults)
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
@@ -89,7 +91,8 @@ class BridgeOptions:
                "--heading", self.heading,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-hfov-deg", str(self.camera_hfov_deg),
                "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
-               "--level", self.level, "--contact", self.contact, "--zone", self.zone]
+               "--level", self.level, "--contact", self.contact, "--zone", self.zone,
+               "--zone-file", self.zone_file, "--zone-tuning", self.zone_tuning]
         out += ["--root-translation"] * self.root_translation + ["--allow-cpu"] * self.allow_cpu + ["--loop"] * self.loop
         return out + list(self.extra)
 
@@ -110,6 +113,8 @@ class BridgeProcess:
         self.returncode: int | None = None
         self.log: deque[str] = deque(maxlen=200)
         self.eos: dict | None = None
+        self.zone: dict | None = None  # the standing zone's newest snapshot (ZONE)
+        self.round = "idle"  # the show's round as the bridge was told (sent again to each new bridge)
         self._frames: deque = deque(maxlen=1000)
         self._camera: tuple[int, bytes] | None = None
         self._camera_version = 0
@@ -145,7 +150,7 @@ class BridgeProcess:
         return {"state": self.state, "generation": self.generation, "pid": self.pid, "python": str(self.python),
                 "options": {k: v for k, v in asdict(self.options).items() if k != "extra"}, "error": self.error,
                 "returncode": self.returncode, "hello": self.hello, "stats": dict(self.stats), "eos": self.eos,
-                "busy": self.busy, "log_tail": list(self.log)[-30:]}
+                "zone": self.zone, "busy": self.busy, "log_tail": list(self.log)[-30:]}
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -155,6 +160,7 @@ class BridgeProcess:
                 return
             self.generation += 1
             self.hello, self.stats, self.error, self.returncode, self.eos = None, {}, None, None, None
+            self.zone = None
             self._frames.clear()
             self._camera = None
             self._started_at = self._last_rx = time.monotonic()
@@ -258,15 +264,23 @@ class BridgeProcess:
         with self.lock:
             return self._camera
 
-    def command(self, name: str) -> None:
+    def command(self, name: str, **payload) -> None:
         with self.lock:
             sock = self._sock
         if sock is None:
             raise ValueError("The bridge is not running.")
         try:
-            sock.sendall(wire.pack_json(wire.COMMAND, {"command": name}))
+            sock.sendall(wire.pack_json(wire.COMMAND, {"command": name, **payload}))
         except OSError as e:
             raise ValueError(f"The bridge is not reachable: {e}") from e
+
+    def set_round(self, state: str) -> None:
+        """Tell the bridge whether a round runs ("running") or not ("idle"); kept for the next bridge too."""
+        self.round = state
+        try:
+            self.command("round", state=state)
+        except ValueError:
+            pass  # sent on HELLO
 
     # ------------------------------------------------------------------ threads
 
@@ -295,6 +309,8 @@ class BridgeProcess:
                             self.hello = json.loads(payload)
                             names = list(self.hello["joint_names"])
                             self._state = "running"
+                        elif kind == wire.ZONE:
+                            self.zone = json.loads(payload)
                         elif kind == wire.EOS:
                             self.eos = json.loads(payload)
                         elif kind == wire.ERROR:
@@ -304,6 +320,11 @@ class BridgeProcess:
                         self.on_log(f"bridge: {self.error}", "error")
                     elif kind == wire.HELLO:
                         self.on_log(f"bridge ready: {len(names)} joints, {self.hello.get('perception')}", "info")
+                        if self.round != "idle":
+                            try:
+                                sock.sendall(wire.pack_json(wire.COMMAND, {"command": "round", "state": self.round}))
+                            except OSError:
+                                pass
         except (OSError, ValueError) as e:
             with self.lock:
                 if generation == self.generation and self.error is None and not isinstance(e, OSError):
