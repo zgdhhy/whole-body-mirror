@@ -10,6 +10,7 @@ there (eval/runs, not in git)."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import mujoco
 import numpy as np
@@ -299,22 +300,28 @@ def test_the_sim_end_loads_robots_by_name_and_reports_ground_forces(show_workspa
 
 
 def test_memory_is_released_after_a_scene_rebuild_only(show_workspace, monkeypatch):
-    from policy_arena.show import remote
+    from policy_arena.show import remote, web
 
-    page = remote.RemotePage(Ends(show_workspace / "show_policy").sim, lambda payload: {}, port=0)
     calls = []
-    monkeypatch.setattr(remote, "release_memory", lambda: calls.append(1))
+    for module in (web, remote):  # the single-process page, the sim end's
+        monkeypatch.setattr(module, "release_memory", lambda name=module.__name__: calls.append(name))
+    marks = SimpleNamespace(update=lambda *_: None)
+    single = SimpleNamespace(show=None, root_marks=marks)
+    page = remote.RemotePage(Ends(show_workspace / "show_policy").sim, lambda payload: {}, port=0)
     try:
-        page.decorate(False)
-        assert not calls
-        page.decorate(True)
-        assert len(calls) == 1
+        for decorate in (lambda rebuilt: web.ShowWeb.decorate(single, rebuilt), page.decorate):
+            before = len(calls)
+            decorate(False)
+            assert len(calls) == before
+            decorate(True)
+            assert len(calls) == before + 1
+        assert calls == [web.__name__, remote.__name__]
     finally:
         page.close()
 
 
 def test_releasing_memory_is_a_noop_without_glibc(monkeypatch):
-    from policy_arena.show import remote
+    from policy_arena.show import web
 
     def missing(error):
         def load(name):
@@ -322,8 +329,8 @@ def test_releasing_memory_is_a_noop_without_glibc(monkeypatch):
         return load
 
     for load in (missing(OSError()), missing(TypeError()), lambda name: object()):  # no library, CDLL(None), no symbol
-        monkeypatch.setattr(remote.ctypes, "CDLL", load)
-        remote.release_memory()
+        monkeypatch.setattr(web.ctypes, "CDLL", load)
+        web.release_memory()
 
 
 class PageBridge(FakeBridge):

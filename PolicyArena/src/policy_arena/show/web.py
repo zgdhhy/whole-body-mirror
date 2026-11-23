@@ -14,6 +14,8 @@ ghost, extra_buffer, smoothing, lookahead (frames; 0: the policy's whole window)
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import gc
 import time
 from pathlib import Path
 from typing import ClassVar
@@ -249,6 +251,16 @@ async def stream_camera(request, camera, stopped):
     return socket
 
 
+def release_memory() -> None:
+    """Give the heap a scene rebuild freed back to the system, which glibc alone does not (the show grew from 5 to
+    10 GB in 20 policy switches). About 0.1 s; without glibc only the collection."""
+    gc.collect()  # the old scene is in reference cycles
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
+
+
 class ShowWeb(WebApp):
     log_tag = 'show'
     banner = 'live show'
@@ -264,6 +276,8 @@ class ShowWeb(WebApp):
 
     def decorate(self, rebuilt: bool) -> None:
         self.root_marks.update(self.show, rebuilt)
+        if rebuilt:
+            release_memory()
 
     @property
     def ghost(self) -> bool:

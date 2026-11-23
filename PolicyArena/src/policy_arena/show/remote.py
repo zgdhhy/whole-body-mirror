@@ -12,8 +12,6 @@ else comes from the compute end. No transport here (the ROS nodes: x2ultra/ros2/
 
 from __future__ import annotations
 
-import ctypes
-import gc
 import json
 import threading
 import time
@@ -37,6 +35,7 @@ from policy_arena.show.web import (
     VIDEO_SUFFIXES,
     ShowController,
     ghost_on,
+    release_memory,
     show_snapshot,
     stream_camera,
 )
@@ -242,16 +241,6 @@ def waiting_snapshot() -> dict:
             'policies': [], 'policy': None, 'history': {}, 'max_extra_buffer': MAX_EXTRA_BUFFER,
             'smoothing_levels': list(SMOOTHING), 'episodes': [], 'messages': [], 'events': [],
             'units': {'distance': 'm', 'angle': 'rad', 'timing': 'ms'}}
-
-
-def release_memory() -> None:
-    """Give the heap a scene rebuild freed back to the system, which glibc alone does not (the sim end grew from 5 to
-    10 GB in 20 policy switches). About 0.1 s; without glibc only the collection."""
-    gc.collect()  # the old scene is in reference cycles
-    try:
-        ctypes.CDLL(None).malloc_trim(0)
-    except (OSError, AttributeError, TypeError):
-        pass
 
 
 class RemotePage(WebApp):
