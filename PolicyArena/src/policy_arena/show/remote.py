@@ -12,6 +12,8 @@ else comes from the compute end. No transport here (the ROS nodes: x2ultra/ros2/
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import json
 import threading
 import time
@@ -242,6 +244,16 @@ def waiting_snapshot() -> dict:
             'units': {'distance': 'm', 'angle': 'rad', 'timing': 'ms'}}
 
 
+def release_memory() -> None:
+    """Give the heap a scene rebuild freed back to the system, which glibc alone does not (the sim end grew from 5 to
+    10 GB in 20 policy switches). About 0.1 s; without glibc only the collection."""
+    gc.collect()  # the old scene is in reference cycles
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
+
+
 class RemotePage(WebApp):
     log_tag = 'show'
     banner = 'live show (sim end)'
@@ -292,6 +304,8 @@ class RemotePage(WebApp):
         mark = v['mark'] if v is not None else None
         resets = v['resets'] if v is not None and v['resets'] >= 0 else None
         self.root_marks.draw(mark, resets, self.remote.time, rebuilt)
+        if rebuilt:
+            release_memory()
 
     def routes(self) -> list:
         return [web.get('/api/camera', self.camera_socket)]

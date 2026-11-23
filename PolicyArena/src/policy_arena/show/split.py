@@ -69,7 +69,7 @@ class SplitShowStage(ShowStage):
                             target = a.act()
                             self._acted = target is not None
                             self._pending = self._seq + 1
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001  any policy error: back to the stand
                         target, self._pending, self._acted = None, None, False
                         self._failed(a, s, e)
             return self._command(target, tick)
@@ -109,7 +109,7 @@ class SplitShowStage(ShowStage):
                 if a.done:
                     self.record_episode(a, "fell" if a.metrics and a.metrics.fell_at is not None else "completed")
                 s.after_step()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  as above
                 self._failed(a, s, e)
 
     def _failed(self, a: Agent, s, e: Exception) -> None:
@@ -117,7 +117,7 @@ class SplitShowStage(ShowStage):
         self.log(f"{a.name}: {type(e).__name__}: {e}", "error")
         try:
             s.reset_to_stand("error")
-        except Exception as again:
+        except Exception as again:  # noqa: BLE001  no stand either: the agent stops
             a.error, a.done = f"{type(again).__name__}: {again}", True
 
     def step(self) -> None:
@@ -235,7 +235,7 @@ class ComputeEnd:
             return
         try:
             session, granted = self.connect(act)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  whatever the transport raises: reported, then retried
             if str(e) != self.error:
                 self.error = str(e) or type(e).__name__
                 stage.log(f"the sim end refused the connection: {self.error}", "error")

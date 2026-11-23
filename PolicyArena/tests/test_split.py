@@ -5,6 +5,8 @@ every step, through entries, a rezero, a fall and its respawn, a policy error an
 Runs on test_show's hopper; the X2 with SuperMimic 13k on a recorded stream runs when eval's stage-A streams are
 there (eval/runs, not in git)."""
 
+# ruff: noqa: F811  (an imported fixture is also the tests' argument)
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,15 +14,25 @@ from pathlib import Path
 import mujoco
 import numpy as np
 import pytest
+from test_show import FakeBridge, show_workspace  # noqa: F401  (fixture)
 
 from policy_arena.agent import Agent
 from policy_arena.core.robot import load_robot
 from policy_arena.show.session import ShowCfg
 from policy_arena.show.split import ComputeEnd, RemoteShowStage, SplitShowStage
 from policy_arena.show.stage import ShowStage, ShowStageCfg
-from policy_arena.split import (Actuation, Command, RobotState, SimEnd, SimWorld, check_layout, ground_forces, mirror,
-                                model_fingerprint, robot_loader)
-from test_show import FakeBridge, show_workspace  # noqa: F401  (fixture)
+from policy_arena.split import (
+    Actuation,
+    Command,
+    RobotState,
+    SimEnd,
+    SimWorld,
+    check_layout,
+    ground_forces,
+    mirror,
+    model_fingerprint,
+    robot_loader,
+)
 
 EVAL = Path(__file__).resolve().parents[3] / "eval"
 
@@ -171,7 +183,7 @@ def test_remote_ends_in_lockstep_are_the_single_process_stage(show_workspace):
     single.session.now = lambda: single.time
     ends = Ends(show_workspace / "show_policy", lockstep=True)
     a2, s2 = ends.agent, ends.stage
-    q = lambda k: [0.3 + 0.2 * np.sin(0.04 * k), 0.4 + 0.3 * np.sin(0.06 * k), 0.3 - 0.2 * np.sin(0.04 * k)]  # noqa: E731
+    q = lambda k: [0.3 + 0.2 * np.sin(0.04 * k), 0.4 + 0.3 * np.sin(0.06 * k), 0.3 - 0.2 * np.sin(0.04 * k)]
     rows = []
 
     def events(stage, agent, bridge, k):
@@ -286,6 +298,34 @@ def test_the_sim_end_loads_robots_by_name_and_reports_ground_forces(show_workspa
     assert all(m.body_rootid[b] == m.body_rootid[robot.root_body_id] for b in np.flatnonzero(f.sum(0)))
 
 
+def test_memory_is_released_after_a_scene_rebuild_only(show_workspace, monkeypatch):
+    from policy_arena.show import remote
+
+    page = remote.RemotePage(Ends(show_workspace / "show_policy").sim, lambda payload: {}, port=0)
+    calls = []
+    monkeypatch.setattr(remote, "release_memory", lambda: calls.append(1))
+    try:
+        page.decorate(False)
+        assert not calls
+        page.decorate(True)
+        assert len(calls) == 1
+    finally:
+        page.close()
+
+
+def test_releasing_memory_is_a_noop_without_glibc(monkeypatch):
+    from policy_arena.show import remote
+
+    def missing(error):
+        def load(name):
+            raise error
+        return load
+
+    for load in (missing(OSError()), missing(TypeError()), lambda name: object()):  # no library, CDLL(None), no symbol
+        monkeypatch.setattr(remote.ctypes, "CDLL", load)
+        remote.release_memory()
+
+
 class PageBridge(FakeBridge):
     """FakeBridge with what the page reads."""
 
@@ -359,7 +399,8 @@ def test_split_matches_on_the_x2_with_supermimic_13k():
     import sys
 
     sys.path.insert(0, str(EVAL))
-    from stage_b_track import POLICIES, FakeBridge as StreamBridge
+    from stage_b_track import POLICIES
+    from stage_b_track import FakeBridge as StreamBridge
 
     a = dict(np.load(stage_a_stream(), allow_pickle=False))
     stages = []
