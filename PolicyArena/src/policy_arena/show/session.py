@@ -67,6 +67,9 @@ class ShowCfg:
     foot_lock: bool = True  # M4: lock planted reference feet (footlock.py)
     foot_balance: bool = True  # M4: with foot_lock, tilt the reference to keep its COM over the locked feet
     foot_min_knee_deg: float = 50.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
+    foot_com_fwd: float | None = None  # M4 balance experiment (F2): its COM target ahead of the ankles, m (None: 0.031)
+    foot_com_fwd_max: float | None = None  # M4 balance experiment (F2): the COM may be anywhere up to this far ahead
+    foot_balance_shift: bool = False  # M4 balance experiment (F2): shift the pelvis to move the COM instead of tilting
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
     lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
     trigger: str = "auto"  # what starts a round: auto (always on) | button | zone (button, or a new person in the zone)
@@ -176,7 +179,10 @@ class ShowSession:
             from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
 
             if has_legs(robot):
-                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg)
+                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg,
+                                       com_fwd_max=self.cfg.foot_com_fwd_max, balance_shift=self.cfg.foot_balance_shift)
+                if self.cfg.foot_com_fwd is not None:
+                    lock_cfg.com_fwd = self.cfg.foot_com_fwd
                 self.footlock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
             else:
                 stage.log(f"foot lock off: {robot.name} has no X2 legs", "warning")
