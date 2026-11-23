@@ -460,7 +460,8 @@ def main(argv=None) -> int:
     parser.add_argument("--root-translation", action="store_true")
     parser.add_argument("--heading", default="start", choices=["start", "camera"])
     parser.add_argument("--smoothing", default="auto", choices=["auto", "on", "off"])
-    parser.add_argument("--level", default="off", choices=["off", "com"], help="M1: gravity levelling")
+    parser.add_argument("--level", default="off", choices=["off", "com", "auto"],
+                        help="M1: gravity levelling (auto: com without a camera calibration, off with one)")
     parser.add_argument("--contact", default="off", choices=["off", "image"], help="M2: foot contact from the image")
     parser.add_argument("--zone", default="off", choices=["off", "feet"], help="M6: the play zone")
     parser.add_argument("--zone-file", default="", help="the standing zone, actor_zone.yaml ('default': x2ultra's "

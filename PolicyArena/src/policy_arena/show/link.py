@@ -80,7 +80,7 @@ class BridgeOptions:
     camera_width: int = 640
     camera_fps: float = 20.0
     loop: bool = True
-    level: str = "off"  # M1: gravity levelling (off | com)
+    level: str = "off"  # M1: gravity levelling (off | com | auto: com without a camera calibration)
     contact: str = "off"  # M2: foot contact from the image (off | image; PEAR only)
     zone: str = "off"  # M6: frames invalid while the person is out of the play zone (off | feet; PEAR only)
     zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2ultra's; "": none)

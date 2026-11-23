@@ -46,9 +46,10 @@ class Show:
     more latency (plan doc, M5)"""
     smoothing: Literal[0, 1, 2, 3] = 1
     """smoothing of the retargeted stream: Gaussian sigma in frames (0 off; costs 3 * sigma + 1 frames of delay)"""
-    level: Literal["off", "com"] = "com"
+    level: Literal["off", "com", "auto"] = "auto"
     """M1: level the person by gravity at the start (com: turn them until the robot's COM is over its feet as in its
-    stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero)"""
+    stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero). auto: com
+    without a camera calibration, off with one (--camera-calib: the calibration levels the person already)"""
     contact: Literal["off", "image"] = "image"
     """M2: each foot's planted / moving state from its image motion (PEAR only), used by the foot lock"""
     zone: Literal["off", "feet"] = "off"
