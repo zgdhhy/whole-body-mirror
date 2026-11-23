@@ -27,6 +27,9 @@
     play_video: ['播放视频', 'Play video'], browse_video: ['选择视频', 'Choose a video'],
     m_waiting: ['等待重定向进程', 'Waiting for retargeting'], m_stand: ['等待画面中的人', 'Waiting for a person'],
     m_entering: ['正在进入跟踪', 'Entering'], m_live: ['实时跟踪', 'Live'], m_lost: ['人已丢失 · 保持姿态', 'Person lost · holding'],
+    m_compute_lost: ['计算端断开', 'Compute end disconnected'],
+    h_compute_lost: ['计算端断开：机器人回到出生点站立等待，计算端连上后继续', 'The compute end is disconnected: the robot stands at its spawn point until it is back'],
+    f_split: ['状态→指令', 'State → command'], f_held: ['未及时的指令', 'Late commands'],
     m_fallen: ['跌倒 · 即将重置', 'Fell · resetting'], m_error: ['重定向出错', 'Retargeting failed'], m_paused: ['已暂停', 'Paused'],
     h_waiting: ['正在启动重定向进程…', 'Starting the retargeting process…'],
     h_stand: ['机器人站立待命：走进画面，全身可见即开始跟踪', 'Standing by: step into the camera view, whole body visible'],
@@ -181,17 +184,17 @@
     updateControls();
   }
   function renderMode() {
-    const m = state.playback.paused ? 'paused' : mode();
+    const m = state.split?.compute === 'disconnected' ? 'compute_lost' : state.playback.paused ? 'paused' : mode();
     const pill = $('#mode-pill');
     pill.dataset.mode = m;
     text(pill, t('m_' + m));
     const hint = $('#stage-hint');
     const s = state.session;
     const between = s?.round && s.round.trigger !== 'auto' && s.round.state !== 'running';  // the round bar says what to do
-    const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', paused: 'h_paused' }[m];
+    const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', paused: 'h_paused', compute_lost: 'h_compute_lost' }[m];
     hint.hidden = !key;
     if (key) { text(hint, t(key, { s: '1' })); hint.title = hint.textContent; }
-    hint.dataset.level = m === 'error' || m === 'fallen' ? 'error' : m === 'lost' ? 'warning' : 'info';
+    hint.dataset.level = m === 'error' || m === 'fallen' || m === 'compute_lost' ? 'error' : m === 'lost' ? 'warning' : 'info';
     if (s) document.body.dataset.mode = m;
   }
   // a round of the show (not with --trigger auto): state, countdown, start / stop
@@ -255,7 +258,16 @@
       ['f_underruns', String(s.underruns ?? 0), s.underruns ? 'warn' : ''],
       ['f_jumps', String(s.jumps ?? 0)],
       ['f_falls', String(s.falls ?? 0), s.falls ? 'bad' : ''],
+      ...splitFacts(),
     ]));
+  }
+  // the split show (F3): the sim end serves this page, the compute end answers its states over ROS2
+  function splitFacts() {
+    const p = state.split;
+    if (!p || p.compute === undefined) return [];
+    const rtt = p.rtt_ms_p50 === null || p.rtt_ms_p50 === undefined ? '—' : ms(p.rtt_ms_p50, 1) + ' / p95 ' + ms(p.rtt_ms_p95, 1);
+    return [['f_split', rtt, p.compute === 'connected' ? '' : 'bad'],
+      ['f_held', p.lockstep ? '—' : (p.held ?? 0) + ' / ' + (p.steps ?? 0), p.held ? 'warn' : '']];
   }
   function renderDock() {
     const s = state.session || {}, a = state.agent;

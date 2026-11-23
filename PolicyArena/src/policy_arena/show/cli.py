@@ -101,12 +101,27 @@ class Show:
     """web UI language"""
     file_dialog: Literal["auto", "native", "web"] = "auto"
     """video picker: the desktop's dialog (zenity / kdialog) or an in-page browser"""
+    split: Literal["off", "compute"] = "off"
+    """F3: compute: only the compute end here (perception, session, foot lock, policy), the robot's physics and the
+    page on the sim end over ROS2 (x2u_show sim_node, which serves the page: --host / --port / --lang are its
+    parameters there). Needs PolicyArena/.venv-ros and x2ultra/ros2's workspace sourced"""
+    ros_args: str = ""
+    """with --split compute: ROS arguments of the compute node (e.g. --ros-args="-r __ns:=/x2u/show2"; the sim end the same)"""
 
     def run(self) -> None:
         from policy_arena.show.link import BridgeOptions, BridgeProcess, check_source
         from policy_arena.show.session import ShowCfg
         from policy_arena.show.stage import ShowStage, ShowStageCfg
         from policy_arena.show.web import MAX_EXTRA_BUFFER, MAX_LOOKAHEAD, ShowWeb
+
+        stage_cls = ShowStage
+        if self.split == "compute":
+            try:
+                from x2u_show.compute_node import serve
+            except ImportError as e:
+                raise SystemExit(f"--split compute needs ROS2 ({e}): run with PolicyArena/.venv-ros after "
+                                 "`source ~/.cache/x2u/ros2/install/setup.bash` (x2ultra/ros2/build.sh)") from e
+            from policy_arena.show.split import RemoteShowStage as stage_cls
 
         if not 0 <= self.lookahead <= MAX_LOOKAHEAD:
             raise SystemExit(f"--lookahead must be 0..{MAX_LOOKAHEAD}")
@@ -127,12 +142,15 @@ class Show:
         show = ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing), lookahead=self.lookahead or None,
                        foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg,
                        lost_stand_s=self.lost_stand_s, trigger=self.trigger, round_s=self.round_s)
-        stage = ShowStage(ShowStageCfg(layout="overlay", show=show))
+        stage = stage_cls(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
         stage.bridge = bridge
         stage.start(self.policy)
         bridge.start()
         try:
+            if self.split == "compute":
+                serve(stage, bridge, self.lang, self.ros_args)
+                return
             ShowWeb(stage, bridge, host=self.host, port=self.port, lang=self.lang, file_dialog=self.file_dialog).run()
         finally:
             bridge.stop()

@@ -15,8 +15,8 @@
 .mode-pill[data-mode='entering']::before, .mode-pill[data-mode='stand']::before { background: var(--warn-dot); }
 .mode-pill[data-mode='lost'] { background: var(--warn-soft); color: var(--warn); }
 .mode-pill[data-mode='lost']::before { background: var(--warn-dot); }
-.mode-pill[data-mode='fallen'], .mode-pill[data-mode='error'] { background: var(--bad-soft); color: var(--bad); }
-.mode-pill[data-mode='fallen']::before, .mode-pill[data-mode='error']::before { background: var(--bad); }
+.mode-pill[data-mode='fallen'], .mode-pill[data-mode='error'], .mode-pill[data-mode='compute_lost'] { background: var(--bad-soft); color: var(--bad); }
+.mode-pill[data-mode='fallen']::before, .mode-pill[data-mode='error']::before, .mode-pill[data-mode='compute_lost']::before { background: var(--bad); }
 /* the calibration page (x2u-calib, its own server): a link styled as the bar's quiet buttons */
 #calib-link {
   display: inline-flex; align-items: center; min-height: 2rem; padding: 0 0.5625rem; border-radius: var(--radius);

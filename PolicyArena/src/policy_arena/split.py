@@ -14,7 +14,11 @@ This module imports neither the policy runtimes nor the show: the sim end needs 
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -43,12 +47,49 @@ def model_fingerprint(m: mujoco.MjModel) -> str:
     return h.hexdigest()[:16]
 
 
+def ground_forces(robot, d: mujoco.MjData) -> np.ndarray:
+    """Normal force (N) each body of the model gets from anything outside the robot (the floor): a sim-end reading
+    (the mirror's contact forces are not the simulated ones)."""
+    m = robot.model
+    root = m.body_rootid[robot.root_body_id]
+    out = np.zeros(m.nbody)
+    f6 = np.zeros(6)
+    for i in range(d.ncon):
+        c = d.contact[i]
+        b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
+        mine1, mine2 = m.body_rootid[b1] == root, m.body_rootid[b2] == root
+        if mine1 == mine2:
+            continue
+        mujoco.mj_contactForce(m, d, i, f6)
+        out[b1 if mine1 else b2] += abs(f6[0])
+    return out
+
+
+def robot_loader(roots):
+    """``load(name)`` for ``SimEnd``: the robot whose robot.yaml under one of ``roots`` has that ``name``
+    ("name:variant": that variant). Loaded robots are kept."""
+    from policy_arena.core.robot import load_robot, load_robot_spec
+
+    cache = {}
+
+    def load(name: str):
+        if name not in cache:
+            base, _, variant = name.partition(":")
+            found = [p for root in roots for p in sorted(Path(root).rglob("robot.yaml")) if load_robot_spec(p).name == base]
+            if not found:
+                raise ValueError(f"the sim end has no robot named {base!r} (robot.yaml under {[str(r) for r in roots]})")
+            cache[name] = load_robot(found[0], variant or None)
+        return cache[name]
+
+    return load
+
+
 @dataclass
 class Actuation:
     """How joint targets drive the actuators (the Agent's control settings): what the compute end tells the sim
     end in the handshake. ``qadr`` / ``dadr``: the policy joints' qpos / qvel addresses (PD torques)."""
 
-    robot: str  # the robot's name (and variant)
+    robot: str  # the robot's name ("name:variant" for a variant)
     fingerprint: str  # model_fingerprint of the robot's model
     control: str  # position | pd
     decimation: int
@@ -64,9 +105,8 @@ class Actuation:
     @classmethod
     def of(cls, agent) -> Actuation:
         r = agent.robot
-        name = f"{r.name}:{r.variant}" if getattr(r, "variant", None) else r.name
         pd = agent.control == "pd"
-        return cls(name, model_fingerprint(r.model), agent.control, agent.decimation, agent.actuators.copy(),
+        return cls(r.name, model_fingerprint(r.model), agent.control, agent.decimation, agent.actuators.copy(),
                    agent.qadr.copy(), agent.dadr.copy(), *(getattr(agent, k).copy() if pd else None
                                                           for k in ("kp", "kd", "gear", "ctrl_lo", "ctrl_hi")))
 
@@ -99,6 +139,10 @@ class RobotState:
     root_ang_vel_b: np.ndarray
     root_pos: np.ndarray  # sim only
     root_lin_vel_w: np.ndarray  # sim only
+    reset_id: int = 0  # the last reset command applied (0: none)
+    tick: int = 0  # the sim end's control step
+    session: int = 0  # the handshake it runs under (0: none, the compute end has to connect)
+    paused: bool = False  # the sim end is paused: no command expected
 
     @classmethod
     def read(cls, robot, d: mujoco.MjData, seq: int = -1, stepped: bool = False) -> RobotState:
@@ -145,6 +189,9 @@ class Command:
     seq: int
     target: np.ndarray | None
     reset: RobotState | None = None
+    reset_id: int = 0  # numbers the resets from 1: a resent reset is applied once
+    tick: int = -1  # the state's tick this answers
+    session: int = 0
 
 
 class SimWorld:
@@ -157,17 +204,162 @@ class SimWorld:
         self.data = robot.new_data()
         mujoco.mj_forward(robot.model, self.data)
         self.seq = -1
+        self.reset_id = 0
+        self.home: RobotState | None = None  # the first reset: the robot on its stand at the origin
 
     def state(self, stepped: bool = False) -> RobotState:
-        return RobotState.read(self.robot, self.data, self.seq, stepped)
+        s = RobotState.read(self.robot, self.data, self.seq, stepped)
+        s.reset_id = self.reset_id
+        return s
+
+    def reset(self, state: RobotState) -> None:
+        """As ``Robot.write_state``."""
+        mujoco.mj_resetData(self.robot.model, self.data)
+        state.write(self.robot, self.data)
+        mujoco.mj_forward(self.robot.model, self.data)
+
+    def apply_reset(self, cmd: Command) -> bool:
+        """The command's reset, unless it was applied before (the compute end resends it until a state shows it)."""
+        if cmd.reset is None or cmd.reset_id == self.reset_id:
+            return False
+        self.home = self.home or cmd.reset
+        self.reset(cmd.reset)
+        self.reset_id = cmd.reset_id
+        return True
+
+    def drive(self, target: np.ndarray) -> None:
+        drive(self.robot.model, self.data, self.act, target)
 
     def apply(self, cmd: Command) -> RobotState:
-        m, d = self.robot.model, self.data
-        if cmd.reset is not None:
-            mujoco.mj_resetData(m, d)
-            cmd.reset.write(self.robot, d)
-            mujoco.mj_forward(m, d)
+        self.apply_reset(cmd)
         if cmd.target is not None:
-            drive(m, d, self.act, cmd.target)
+            self.drive(cmd.target)
         self.seq = cmd.seq
         return self.state(cmd.target is not None)
+
+
+class SimEnd:
+    """The sim end's clock without a transport: every control step it sends the state and waits for the command
+    answering it (``Command.tick``).
+
+    Real time: at most ``wait_s``; without one the last target is held (``held``), a command that comes later is
+    dropped (``late``; its reset still counts). After ``lost_s`` of wall clock without a command the compute end is
+    gone: the robot goes back to its stand at the origin, still, and the session ends (the states' ``session`` is 0)
+    until the compute end connects again. ``lockstep``: every step waits for its command, however long.
+
+    ``step`` runs in one thread; ``submit`` (commands), ``connect`` and ``pause`` may come from others.
+    """
+
+    def __init__(self, load, send, lockstep: bool = False, wait_s: float = 0.010, lost_s: float = 0.5,
+                 now=time.monotonic):
+        self.load, self.send = load, send  # load(robot name) -> Robot; send(RobotState)
+        self.lockstep, self.wait_s, self.lost_s, self.now = lockstep, wait_s, lost_s, now
+        self.cond = threading.Condition()
+        self.world: SimWorld | None = None
+        self.session = 0
+        self.tick = 0
+        self.paused = False
+        self.closed = False
+        self.target: np.ndarray | None = None  # the last target, held when a command is missing
+        self.stats = {"steps": 0, "on_time": 0, "held": 0, "late": 0, "lost": 0}
+        self.rtt: deque[float] = deque(maxlen=200_000)  # s from a state out to the command answering it in
+        self.on_step = None  # called after every step's physics with the world (recording)
+        self._stepped = False
+        self._inbox: Command | None = None
+        self._heard = None  # wall clock of the last command (or the handshake)
+        self._sent_at: dict[int, float] = {}  # tick -> when its state went out (the last ones)
+
+    def connect(self, actuation: Actuation) -> tuple[int, int]:
+        """The handshake: load the compute end's robot (checked); the new session's id and the tick it starts after
+        (states up to that tick were sent before it)."""
+        robot = self.load(actuation.robot)
+        world = SimWorld(robot, actuation)
+        with self.cond:
+            self.world, self.session = world, time.time_ns()  # unique across restarts of the sim end
+            self.target, self._inbox, self._stepped = None, None, False
+            self._heard = None  # lost counts from the first command on
+            self.cond.notify_all()
+            return self.session, self.tick
+
+    def submit(self, cmd: Command) -> None:
+        with self.cond:
+            if not self.session or cmd.session != self.session:
+                return
+            self._heard = self.now()
+            sent = self._sent_at.pop(cmd.tick, None)
+            if sent is not None:
+                self.rtt.append(self._heard - sent)
+            if cmd.tick < self.tick:
+                self.stats["late"] += 1
+                if self.world.apply_reset(cmd):
+                    self.target = None
+                return
+            self._inbox = cmd
+            self.cond.notify_all()
+
+    def pause(self, paused: bool) -> None:
+        with self.cond:
+            self.paused = paused
+            self._heard = None  # a pause is not a loss
+            self.cond.notify_all()
+
+    def close(self) -> None:
+        with self.cond:
+            self.closed = True
+            self.cond.notify_all()
+
+    def state(self) -> RobotState:
+        with self.cond:
+            s = self.world.state(self._stepped) if self.world is not None else RobotState(-1, False, *[np.zeros(0)] * 6)
+            s.tick, s.session, s.paused = self.tick, self.session, self.paused
+            return s
+
+    def step(self) -> bool:
+        """One control step: the state out, the command in, the physics. False: nothing ran (no robot yet, paused,
+        disconnected, closed); the state was still sent (the heartbeat; empty without a robot)."""
+        with self.cond:
+            self.tick += 1
+            session, tick = self.session, self.tick
+        state = self.state()
+        with self.cond:
+            self._sent_at[tick] = self.now()
+            self._sent_at.pop(tick - 100, None)
+        self.send(state)
+        with self.cond:
+            if self.closed or self.paused or self.world is None or not session:
+                return False
+            deadline = None if self.lockstep else self.now() + self.wait_s
+            while not (self.closed or self.paused or self.session != session
+                       or (self._inbox is not None and self._inbox.tick == tick)):
+                left = None if deadline is None else deadline - self.now()
+                if left is not None and left <= 0:
+                    break
+                self.cond.wait(left)
+            if self.closed or self.paused or self.session != session:
+                return False
+            cmd, self._inbox = self._inbox, None
+            self.stats["steps"] += 1
+            if cmd is not None and cmd.tick == tick:
+                self.stats["on_time"] += 1
+                self.world.apply(cmd)
+                self.target, self._stepped = cmd.target, cmd.target is not None
+            else:
+                if cmd is not None:
+                    self.stats["late"] += 1
+                    if self.world.apply_reset(cmd):
+                        self.target = None
+                self.stats["held"] += 1
+                self._stepped = self.target is not None
+                if self._stepped:
+                    self.world.drive(self.target)
+                if self._heard is not None and self.now() - self._heard >= self.lost_s:
+                    self._lose()
+            if self.on_step is not None:
+                self.on_step(self)
+            return True
+
+    def _lose(self) -> None:
+        self.stats["lost"] += 1
+        self.session, self.target, self._stepped = 0, None, False
+        if self.world.home is not None:
+            self.world.reset(self.world.home)
