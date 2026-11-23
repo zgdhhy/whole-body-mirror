@@ -27,7 +27,8 @@ from policy_arena.show import bridge as wire
 BRIDGE = Path(wire.__file__).resolve()
 HELLO_TIMEOUT = 120.0  # loading PEAR's weights onto the GPU takes a while
 STALL_AFTER = 3.0  # seconds without any message (STATS is a 1 Hz heartbeat)
-SOURCE_KINDS = ("webcam:", "video:", "replay:")
+SOURCE_KINDS = ("webcam:", "ros", "video:", "replay:")
+ROS_TOPIC = "/x2u/camera/image_raw/compressed"  # x2u.live.sources.ROS_TOPIC (x2u.camera.node)
 
 
 def default_x2u_python() -> Path:
@@ -39,13 +40,22 @@ def default_x2u_python() -> Path:
 
 
 def check_source(source: str) -> str:
-    """Validated ``webcam:N`` | ``video:PATH`` | ``replay:NPZ`` (paths expanded and checked)."""
+    """Validated ``webcam:N`` | ``webcam:/dev/...`` | ``ros[:TOPIC]`` (the camera's ROS2 topic, x2u.camera.node) |
+    ``video:PATH`` | ``replay:NPZ`` (paths expanded and checked)."""
     source = (source or "").strip()
     if source == "webcam":
         return "webcam:0"
     if source.startswith("webcam:"):
-        if not source[7:].isdigit():
-            raise ValueError("A camera source is webcam:N with a device number N.")
+        dev = source[7:]
+        if not (dev.isdigit() or (dev.startswith("/dev/") and Path(dev).exists())):
+            raise ValueError("A camera source is webcam:N (device number) or webcam:/dev/... (an existing device).")
+        return source
+    if source == "ros":
+        return "ros:" + ROS_TOPIC
+    if source.startswith("ros:"):
+        topic = source[4:]
+        if not topic.startswith("/") or any(c.isspace() for c in topic):
+            raise ValueError("A ROS source is ros:/topic (an absolute topic name).")
         return source
     for kind in ("video:", "replay:"):
         if source.startswith(kind):
@@ -53,12 +63,13 @@ def check_source(source: str) -> str:
             if not path.is_file():
                 raise ValueError(f"{kind[:-1]} file not found: {path}")
             return kind + str(path.resolve())
-    raise ValueError("The source must be webcam:N, video:PATH or replay:NPZ.")
+    raise ValueError("The source must be webcam:N, ros[:TOPIC], video:PATH or replay:NPZ.")
 
 
 @dataclass
 class BridgeOptions:
     source: str = "webcam:0"
+    camera_capture: str = "1280x1024"  # the camera's full view (MJPG), scaled to 640 wide; "default": cropped
     perception: str = "mediapipe"
     root_translation: bool = False
     heading: str = "start"
@@ -74,7 +85,8 @@ class BridgeOptions:
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
-        out = ["--source", self.source, "--perception", self.perception, "--heading", self.heading,
+        out = ["--source", self.source, "--camera-capture", self.camera_capture, "--perception", self.perception,
+               "--heading", self.heading,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-hfov-deg", str(self.camera_hfov_deg),
                "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
                "--level", self.level, "--contact", self.contact, "--zone", self.zone]

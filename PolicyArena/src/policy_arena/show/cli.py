@@ -26,8 +26,13 @@ class Show:
 
     policy: str = str(DEFAULT_POLICY)
     """the tracking policy (default: SuperMimic x2_gencoord_13k; MorphMimic: assets/agibot-x2-ultra-mm/policies/x2_all_A)"""
-    source: str = "webcam:0"
-    """webcam:N (camera device N) | video:PATH (played at its own rate, looped) | replay:NPZ (an x2ultra clip)"""
+    source: str = "ros"
+    """ros[:TOPIC] (the camera's ROS2 topic, default /x2u/camera/image_raw/compressed; the camera node x2u-camera is
+    started on this machine when nobody publishes it) | webcam:N or webcam:/dev/... (the camera opened directly) |
+    video:PATH (played at its own rate, looped) | replay:NPZ (an x2ultra clip)"""
+    camera_capture: str = "1280x1024"
+    """the camera mode for webcam: sources (MJPG WxH, the sensor's full view, scaled to 640 wide as the evaluation
+    videos); default: the driver's mode (640x480, a crop of the middle)"""
     perception: Literal["mediapipe", "pear"] = "pear"
     """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
     root_translation: bool = False
@@ -96,7 +101,8 @@ class Show:
             source = check_source(self.source)
         except ValueError as e:
             raise SystemExit(str(e)) from e
-        options = BridgeOptions(source=source, perception=self.perception, root_translation=self.root_translation,
+        options = BridgeOptions(source=source, camera_capture=self.camera_capture, perception=self.perception,
+                                root_translation=self.root_translation,
                                 heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
                                 camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,

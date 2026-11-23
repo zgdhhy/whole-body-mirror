@@ -24,7 +24,7 @@ from policy_arena import telemetry
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
-from policy_arena.show.link import BridgeProcess, check_source
+from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
 from policy_arena.show.session import SMOOTHING
 from policy_arena.show.stage import ShowStage, find_policies
@@ -42,8 +42,9 @@ UNAVAILABLE = {'step', 'prev', 'next', 'slower', 'faster', 'layout', 'onend', 's
 
 
 def list_cameras(root: Path = Path('/sys/class/video4linux')) -> list[dict]:
-    """Video capture devices (V4L2): one entry per camera (its first node; metadata nodes are skipped)."""
-    out = []
+    """The camera's ROS2 topic (x2u.camera.node), then the video capture devices (V4L2): one entry per camera (its
+    first node; metadata nodes are skipped)."""
+    out = [{'source': 'ros:' + ROS_TOPIC, 'name': 'ROS2', 'device': ROS_TOPIC}]
     for node in sorted(root.glob('video*'), key=lambda p: int(p.name[5:]) if p.name[5:].isdigit() else 1 << 30):
         index = node.name[5:]
         if not index.isdigit():

@@ -12,7 +12,9 @@ when it starts, and the arena imports this same file for the protocol. Never imp
 The bridge mirrors ``x2u.live.run.run_live``: a capture loop runs perception + IK on every image
 (``LivePipeline.process``) and a 50 Hz thread sends the newest pose (``LivePipeline.reference_frame``). Sources:
 
-* ``webcam:N`` / ``video:PATH`` (x2ultra; a video plays at its own rate, like a camera, and loops with ``--loop``);
+* ``webcam:N`` / ``ros[:TOPIC]`` / ``video:PATH`` (x2ultra; a camera's full view scaled to 640 wide, ``--camera-capture``;
+  ``ros`` subscribes to ``x2u.camera.node``, started here when nobody publishes it; a video plays at its own rate, like
+  a camera, and loops with ``--loop``);
 * ``replay:NPZ`` (numpy only): an x2ultra clip (``docs/contracts/clip_npz.md``) played at 50 Hz, for tests and demos
   without a camera.
 
@@ -336,7 +338,7 @@ def run_x2u(args, link: Link) -> None:
     zone = args.zone if hasattr(percep, "last_obs") else "off"
     pipe = LivePipeline(robot, percep, heading=args.heading, smoothing=args.smoothing,
                         root_translation=args.root_translation, level=args.level, contact=contact, zone=zone)
-    src = parse_source(args.source, realtime=True)
+    src = parse_source(args.source, realtime=True, capture=args.camera_capture)
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
     state = {"epoch": 0, "rezeroed": False}
@@ -411,7 +413,7 @@ def run_x2u(args, link: Link) -> None:
                 if not looping:
                     break
                 src.close()
-                src = parse_source(args.source, realtime=True)
+                src = parse_source(args.source, realtime=True, capture=args.camera_capture)
     finally:
         link.stop.set()
         clock.join(timeout=1)
@@ -422,7 +424,9 @@ def run_x2u(args, link: Link) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="x2ultra bridge of arena show (run by the arena)")
     parser.add_argument("--fd", type=int, required=True, help="file descriptor of the socket to the arena")
-    parser.add_argument("--source", default="webcam:0", help="webcam:N | video:PATH | replay:NPZ")
+    parser.add_argument("--source", default="webcam:0", help="webcam:N | ros[:TOPIC] | video:PATH | replay:NPZ")
+    parser.add_argument("--camera-capture", default="1280x1024",
+                        help="camera mode (MJPG WxH, scaled to 640 wide) or 'default' (driver mode, cropped)")
     parser.add_argument("--perception", default="mediapipe", choices=["mediapipe", "pear"])
     parser.add_argument("--root-translation", action="store_true")
     parser.add_argument("--heading", default="start", choices=["start", "camera"])
@@ -440,6 +444,10 @@ def main(argv=None) -> int:
     parser.add_argument("--drop", default="", help="replay only: sequence ranges not sent, e.g. 10-20,40-45")
     parser.add_argument("--stall", default="", help="replay only: sequence ranges with no message at all")
     args = parser.parse_args(argv)
+    if args.source == "ros" or args.source.startswith("ros:"):
+        from x2u.camera.ros_env import ensure_ros
+
+        ensure_ros()  # may re-execute this process with ROS2's environment: before any thread starts
     os.dup2(2, 1)  # library prints go to the log (stderr), never anywhere else
     sock = socket.socket(fileno=args.fd)
     link = Link(sock)

@@ -111,6 +111,7 @@
       const found = (state?.cameras || []).find((item) => item.source === source);
       return found ? found.name + ' (' + found.device + ')' : t('camera_n', { n: source.slice(7) });
     }
+    if (source.startsWith('ros:')) return 'ROS2 (' + source.slice(4) + ')';
     const name = source.slice(source.indexOf(':') + 1).split('/').pop();
     return (source.startsWith('replay:') ? t('replay_clip') + ' · ' : '') + name;
   }

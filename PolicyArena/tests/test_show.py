@@ -213,6 +213,12 @@ def test_bridge_process_reports_a_stall_and_a_missing_python(show_workspace, tmp
     with pytest.raises(ValueError):
         link.check_source("video:" + str(tmp_path / "missing.mp4"))
     assert link.check_source("webcam") == "webcam:0"
+    assert link.check_source("ros") == "ros:/x2u/camera/image_raw/compressed"
+    assert link.check_source("ros:/cam/compressed") == "ros:/cam/compressed"
+    for bad in ("ros:cam", "ros:/a b", "webcam:/dev/no-such-camera", "webcam:x"):
+        with pytest.raises(ValueError):
+            link.check_source(bad)
+    assert BridgeOptions(source="ros:/t").args()[:4] == ["--source", "ros:/t", "--camera-capture", "1280x1024"]
 
 
 # ---------------------------------------------------------------------- session
