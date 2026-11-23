@@ -339,7 +339,11 @@ def run_x2u(args, link: Link) -> None:
     from x2u.live.sources import parse_source
 
     robot = load_robot()
-    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg)
+    # A video was not shot by the site's camera from where it stands now: auto calibrates live sources only.
+    calib = args.camera_calib
+    if calib == "auto" and args.source.startswith("video:"):
+        calib = "off"
+    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg, calib)
     overlay = Overlay(percep)
     # M2 and M6 need the camera-frame joints (PEAR)
     contact = args.contact if hasattr(percep, "last_obs") else "off"
@@ -464,6 +468,8 @@ def main(argv=None) -> int:
     parser.add_argument("--zone-tuning", default="default", help="its actor_tuning.yaml ('': 1113's defaults)")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
+    parser.add_argument("--camera-calib", default="auto", help="off | auto (x2ultra's config/camera/camera.yaml "
+                        "when present; not for video: sources) | camera.yaml path; replaces pitch / hfov")
     parser.add_argument("--allow-cpu", action="store_true")
     parser.add_argument("--camera-width", type=int, default=640, help="long side of the sent camera images (px)")
     parser.add_argument("--camera-fps", type=float, default=20.0)

@@ -75,6 +75,7 @@ class BridgeOptions:
     heading: str = "start"
     camera_pitch_deg: float = 0.0
     camera_hfov_deg: float = 70.0
+    camera_calib: str = "auto"  # F2: off | auto (camera.yaml if present; live sources only) | PATH
     allow_cpu: bool = False
     camera_width: int = 640
     camera_fps: float = 20.0
@@ -90,6 +91,7 @@ class BridgeOptions:
         out = ["--source", self.source, "--camera-capture", self.camera_capture, "--perception", self.perception,
                "--heading", self.heading,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-hfov-deg", str(self.camera_hfov_deg),
+               "--camera-calib", self.camera_calib,
                "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
                "--level", self.level, "--contact", self.contact, "--zone", self.zone,
                "--zone-file", self.zone_file, "--zone-tuning", self.zone_tuning]

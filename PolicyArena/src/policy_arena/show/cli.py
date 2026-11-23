@@ -82,6 +82,9 @@ class Show:
     """camera tilt down (degrees)"""
     camera_hfov_deg: float = 70.0
     """camera horizontal field of view (degrees): the metric scale of root translation"""
+    camera_calib: str = "auto"
+    """the site's camera calibration: auto (x2ultra's config/camera/camera.yaml when present, live sources only),
+    off, or a camera.yaml path; replaces camera_pitch_deg / camera_hfov_deg"""
     allow_cpu: bool = False
     """let PEAR run without CUDA (slow)"""
     loop_video: bool = True
@@ -115,7 +118,8 @@ class Show:
         options = BridgeOptions(source=source, camera_capture=self.camera_capture, perception=self.perception,
                                 root_translation=self.root_translation,
                                 heading=self.heading, camera_pitch_deg=self.camera_pitch_deg,
-                                camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
+                                camera_hfov_deg=self.camera_hfov_deg, camera_calib=self.camera_calib,
+                                allow_cpu=self.allow_cpu,
                                 camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,
                                 level=self.level, contact=self.contact, zone=self.zone,
                                 zone_file=self.zone_file if self.trigger == "zone" else "", zone_tuning=self.zone_tuning)
