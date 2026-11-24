@@ -341,6 +341,8 @@ class BridgeProcess:
             if not line:
                 continue
             self.log.append(line)
+            if line.startswith("[x2u] camera:"):  # which ground this bridge read (after a restart: the new one)
+                self.on_log(f"bridge: {line[:300]}", "info")
             now = time.monotonic()
             if ("Error" in line or "Traceback" in line) and now - last > 1.0:
                 last = now
