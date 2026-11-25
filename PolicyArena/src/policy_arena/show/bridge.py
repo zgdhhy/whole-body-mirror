@@ -12,7 +12,9 @@ when it starts, and the arena imports this same file for the protocol. Never imp
 The bridge mirrors ``x2u.live.run.run_live``: a capture loop runs perception + IK on every image
 (``LivePipeline.process``) and a 50 Hz thread sends the newest pose (``LivePipeline.reference_frame``). Sources:
 
-* ``webcam:N`` / ``video:PATH`` (x2ultra; a video plays at its own rate, like a camera, and loops with ``--loop``);
+* ``webcam:N`` / ``ros[:TOPIC]`` / ``video:PATH`` (x2ultra; a camera's full view scaled to 640 wide, ``--camera-capture``;
+  ``ros`` subscribes to ``x2u.camera.node``, started here when nobody publishes it; a video plays at its own rate, like
+  a camera, and loops with ``--loop``);
 * ``replay:NPZ`` (numpy only): an x2ultra clip (``docs/contracts/clip_npz.md``) played at 50 Hz, for tests and demos
   without a camera.
 
@@ -30,8 +32,11 @@ bridge -> arena:
           from the live pipeline: still, level (M1 levelling state and angles), floor (floor calibration state)
 * EOS     JSON: reason, looping (a video ended)
 * ERROR   JSON: message, fatal
+* ZONE    JSON (with --zone-file): the standing zone (x2u.zone.tracker.ZoneTracker.snapshot: calibrated, error, state,
+          actor_id, present, bbox, crop_x, quad, ... normalised to the image) when it changes, at least once a second
 
-arena -> bridge: COMMAND JSON {"command": "rezero_heading" | "quit"}. The bridge ends when told to quit, on SIGTERM
+arena -> bridge: COMMAND JSON {"command": "rezero_heading" | "quit"} or {"command": "round", "state": "idle" |
+"running"} (between rounds PEAR follows the person the zone locked). The bridge ends when told to quit, on SIGTERM
 or when the arena's end of the socket closes (it never outlives the arena).
 """
 
@@ -58,9 +63,10 @@ FRAME_HEAD = struct.Struct("<QIBxHf")  # stamp_ns, seq, valid, (pad), heading_ep
 CAMERA_HEAD = struct.Struct("<QI")  # capture stamp_ns, meta length
 MAX_PAYLOAD = 16 * 1024 * 1024
 
-HELLO, FRAME, CAMERA, STATS, EOS, ERROR = 1, 2, 3, 4, 5, 6
+HELLO, FRAME, CAMERA, STATS, EOS, ERROR, ZONE = 1, 2, 3, 4, 5, 6, 7
 COMMAND = 16
-TYPES = {HELLO: "hello", FRAME: "frame", CAMERA: "camera", STATS: "stats", EOS: "eos", ERROR: "error", COMMAND: "command"}
+TYPES = {HELLO: "hello", FRAME: "frame", CAMERA: "camera", STATS: "stats", EOS: "eos", ERROR: "error", ZONE: "zone",
+         COMMAND: "command"}
 
 OUTPUT_HZ = 50.0
 # A small grey JPEG (16 x 9): the replay source's camera image.
@@ -192,6 +198,7 @@ class Link:
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.rezero = threading.Event()
+        self.round = "idle"  # the show's round (COMMAND round)
         threading.Thread(target=self._read, name="bridge-commands", daemon=True).start()
 
     def send(self, data: bytes) -> None:
@@ -213,9 +220,12 @@ class Link:
                 for kind, payload in reader.feed(data):
                     if kind != COMMAND:
                         continue
-                    name = json.loads(payload).get("command")
+                    command = json.loads(payload)
+                    name = command.get("command")
                     if name == "rezero_heading":
                         self.rezero.set()
+                    elif name == "round" and command.get("state") in ("idle", "running"):
+                        self.round = command["state"]
                     elif name == "quit":
                         self.stop.set()
         except (OSError, ValueError):
@@ -330,8 +340,12 @@ def run_x2u(args, link: Link) -> None:
     from x2u.live.sources import parse_source
 
     robot = load_robot()
-    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg,
-                             args.camera_roll_deg)
+    # A video was not shot by the site's camera from where it stands now: auto calibrates live sources only.
+    calib = args.camera_calib
+    if calib == "auto" and args.source.startswith("video:"):
+        calib = "off"
+    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg, calib,
+                             roll_deg=args.camera_roll_deg)
     overlay = Overlay(percep)
     # M2 and M6 need the camera-frame joints (PEAR)
     contact = args.contact if hasattr(percep, "last_obs") else "off"
@@ -340,7 +354,17 @@ def run_x2u(args, link: Link) -> None:
                         root_translation=args.root_translation, level=args.level, contact=contact, zone=zone,
                         level_still=args.level_still == "on", floor=args.floor if contact == "image" else "ankle",
                         level_track_s=args.level_track_s, level_max_deg=args.level_max_deg)
-    src = parse_source(args.source, realtime=True)
+    actors = None  # the standing zone: rounds start on it, PEAR follows its person between rounds
+    if args.zone_file:
+        if hasattr(percep, "attach_zone"):
+            from x2u.zone.tracker import DEFAULT_TUNING, DEFAULT_ZONE, ZoneTracker
+
+            actors = ZoneTracker(DEFAULT_ZONE if args.zone_file == "default" else args.zone_file,
+                                 DEFAULT_TUNING if args.zone_tuning == "default" else args.zone_tuning or None)
+            percep.attach_zone(actors)
+        else:
+            link.send(pack_json(ZONE, {"calibrated": False, "error": "the standing zone needs PEAR"}))
+    src = parse_source(args.source, realtime=True, capture=args.camera_capture)
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
     state = {"epoch": 0, "rezeroed": False}
@@ -362,7 +386,8 @@ def run_x2u(args, link: Link) -> None:
 
     clock = threading.Thread(target=output, name="bridge-output", daemon=True)
     clock.start()
-    stats_at = camera_at = 0.0
+    stats_at = camera_at = zone_at = 0.0
+    zone_sent = None
     try:
         while not link.stop.is_set():
             for vf in src.frames():
@@ -381,6 +406,12 @@ def run_x2u(args, link: Link) -> None:
                 stats.camera += 1
                 stats.accepted += int(ok)
                 now = time.monotonic()
+                if actors is not None:
+                    actors.lead = link.round == "idle"
+                    snap = actors.snapshot()
+                    if snap != zone_sent or now - zone_at >= 1.0:
+                        zone_sent, zone_at = snap, now
+                        link.send(pack_json(ZONE, snap))
                 latest = pipe.state.latest
                 valid = latest is not None and now - latest.stamp_s <= pipe.lost_after_s
                 if args.camera_fps > 0 and now - camera_at >= 1.0 / args.camera_fps:
@@ -416,7 +447,7 @@ def run_x2u(args, link: Link) -> None:
                 if not looping:
                     break
                 src.close()
-                src = parse_source(args.source, realtime=True)
+                src = parse_source(args.source, realtime=True, capture=args.camera_capture)
     finally:
         link.stop.set()
         clock.join(timeout=1)
@@ -427,24 +458,33 @@ def run_x2u(args, link: Link) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="x2ultra bridge of arena show (run by the arena)")
     parser.add_argument("--fd", type=int, required=True, help="file descriptor of the socket to the arena")
-    parser.add_argument("--source", default="webcam:0", help="webcam:N | video:PATH | replay:NPZ")
+    parser.add_argument("--source", default="webcam:0", help="webcam:N | ros[:TOPIC] | video:PATH | replay:NPZ")
+    parser.add_argument("--camera-capture", default="1280x1024",
+                        help="camera mode (MJPG WxH, scaled to 640 wide) or 'default' (driver mode, cropped)")
     parser.add_argument("--perception", default="mediapipe", choices=["mediapipe", "pear"])
     parser.add_argument("--root-translation", action="store_true")
     parser.add_argument("--heading", default="start", choices=["start", "camera"])
     parser.add_argument("--smoothing", default="auto", choices=["auto", "on", "off"])
-    parser.add_argument("--level", default="off", choices=["off", "com"], help="M1: gravity levelling")
+    parser.add_argument("--level", default="off", choices=["off", "com", "auto"],
+                        help="M1: gravity levelling (auto: com without a camera calibration, off with one)")
     parser.add_argument("--contact", default="off", choices=["off", "image"], help="M2: foot contact from the image")
     parser.add_argument("--zone", default="off", choices=["off", "feet"], help="M6: the play zone")
     parser.add_argument("--level-still", default="on", choices=["off", "on"],
                         help="M1: calibrate the levelling only while the person stands still")
     parser.add_argument("--floor", default="ankle", choices=["ankle", "calib"],
                         help="M1: pelvis height from the lowest ankle every frame, or from a floor calibrated at the start")
+    parser.add_argument("--zone-file", default="", help="the standing zone, actor_zone.yaml ('default': x2ultra's "
+                        "config/actor_zone; '': none; PEAR only)")
+    parser.add_argument("--zone-tuning", default="default", help="its actor_tuning.yaml ('': 1113's defaults)")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
     parser.add_argument("--camera-roll-deg", type=float, default=0.0, help="camera turned about its axis, + = right side down")
     parser.add_argument("--level-track-s", type=float, default=0.0,
                         help="M1: after the calibration keep levelling on still frames with this time constant (0: hold)")
-    parser.add_argument("--level-max-deg", type=float, default=30.0, help="M1: bound of the levelling correction")
+    parser.add_argument("--level-max-deg", type=float, default=None,
+                        help="M1: bound of the levelling correction (default: 8 with a camera calibration, 30 without)")
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
+    parser.add_argument("--camera-calib", default="auto", help="off | auto (x2ultra's config/camera/camera.yaml "
+                        "when present; not for video: sources) | camera.yaml path; replaces pitch / hfov")
     parser.add_argument("--allow-cpu", action="store_true")
     parser.add_argument("--camera-width", type=int, default=640, help="long side of the sent camera images (px)")
     parser.add_argument("--camera-fps", type=float, default=20.0)
@@ -453,6 +493,10 @@ def main(argv=None) -> int:
     parser.add_argument("--drop", default="", help="replay only: sequence ranges not sent, e.g. 10-20,40-45")
     parser.add_argument("--stall", default="", help="replay only: sequence ranges with no message at all")
     args = parser.parse_args(argv)
+    if args.source == "ros" or args.source.startswith("ros:"):
+        from x2u.camera.ros_env import ensure_ros
+
+        ensure_ros()  # may re-execute this process with ROS2's environment: before any thread starts
     os.dup2(2, 1)  # library prints go to the log (stderr), never anywhere else
     sock = socket.socket(fileno=args.fd)
     link = Link(sock)

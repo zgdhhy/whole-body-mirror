@@ -21,7 +21,10 @@ live frame (robot joint order, world frame, after the session's smoothing) is co
 * with ``min_knee_deg``, in double support the pelvis is lowered until both knees bend at least that much (people
   stand on straighter legs than the policies balance on); a free foot keeps where it was;
 * in double support the reference is tilted about the locked feet to keep its COM where the robot's stand has it
-  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that;
+  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that. With
+  ``com_fwd_max`` (experiment), anywhere from the stand's COM to that far ahead of the ankles is left alone: with a
+  camera calibration the upright person's reference has its COM ~8 cm ahead (F2 handoff, section 7). With
+  ``balance_shift`` (experiment) the COM is moved by shifting the pelvis instead, the body keeping its orientation;
 * with ``square``, a foot that locks while the other one already stands is aligned with it front-to-back (along the
   reference's heading), eased over ``square_tau_s``, when they are less than ``square_max`` apart that way: monocular
   depth is the weakest axis and puts side-by-side feet a few to ~12 cm apart front-to-back. The standing foot never
@@ -29,7 +32,8 @@ live frame (robot joint order, world frame, after the session's smoothing) is co
   the foot really landed;
 * with ``balance_single``, in single support (one foot locked) the same tilt turns the reference about the locked
   foot until its COM is over that foot (``com_fwd`` ahead of its ankle), at most ``single_max_deg``: the weight is
-  shifted onto the support foot before the other one lifts ("single-foot gating", plan doc M4).
+  shifted onto the support foot before the other one lifts ("single-foot gating", plan doc M4). With
+  ``balance_shift`` it shifts the pelvis instead (at most ``balance_max_shift``).
 
 Root position is not seen by SuperMimic GenCoord (joints + root orientation only); MorphMimic sees the torso path
 relative to the window start, which the shift keeps consistent with the feet. Joint velocities of corrected legs and
@@ -66,6 +70,9 @@ class FootLockCfg:
     flat: bool = True  # locked feet flat (the stand's foot orientation, the lock's heading)
     balance: bool = True  # tilt the reference about the locked feet to keep its COM over them (double support)
     com_fwd: float = 0.031  # where the stand has its COM: this far ahead of the ankle midpoint, centred sideways
+    com_fwd_max: float | None = None  # experiment (F2): a forward band [com_fwd, com_fwd_max] the COM may be anywhere in
+    balance_shift: bool = False  # experiment (F2): move the COM by shifting the pelvis (legs re-solved), not tilting
+    balance_max_shift: float = 0.10  # m
     balance_tau_s: float = 0.5  # the tilt follows the COM error with this time constant
     balance_decay_s: float = 2.0  # and eases back to zero outside double support
     balance_max_deg: float = 12.0
@@ -165,6 +172,7 @@ class FootLock:
         self.feet_state = [_Foot(), _Foot()]
         self.shift = np.zeros(3)
         self.tilt = np.zeros(3)  # balance rotation (world rotation vector) about the locked feet
+        self.sway = np.zeros(3)  # or balance shift of the root (balance_shift)
         self.drop = 0.0  # pelvis lowered by this (m) for the knee bend
         self.knees = [leg[LEG.index("knee")] for leg in self.legs]
         self.prev = None  # previous output (root pos, joints) for velocities
@@ -179,6 +187,7 @@ class FootLock:
             f.reset()
         self.shift = np.zeros(3)
         self.tilt = np.zeros(3)
+        self.sway = np.zeros(3)
         self.drop = 0.0
         self.prev = None
 
@@ -272,6 +281,8 @@ class FootLock:
             pivot = np.mean(feet, axis=0)
             root_pos = pivot + qrot(rq, root_pos - pivot)
             root_quat = qmul(rq, root_quat)
+        if c.balance and np.any(self.sway):
+            root_pos = root_pos + self.sway  # the body keeps its orientation; the legs are re-solved below
         q = pose.joint_pos.copy()
         free_targets = {}
         if self.drop > 1e-4:
@@ -374,15 +385,31 @@ class FootLock:
         single = len(locked) == 1 and c.balance_single
         if len(locked) < 2 and not single:
             self.tilt *= math.exp(-self.dt / c.balance_decay_s)
+            self.sway *= math.exp(-self.dt / c.balance_decay_s)
             return
         self._set(root_pos, root_quat, q)
         mujoco.mj_comPos(self.m, self.d)
         com = self.d.subtree_com[self.robot.root_body_id]
         mid = np.mean([self.feet_state[s].lock_pos for s in locked], axis=0)
         yaw = yaw_of(root_quat)
-        off = com[:2] - mid[:2] - c.com_fwd * np.array([math.cos(yaw), math.sin(yaw)])
         h = max(float(com[2] - mid[2]), 0.2)
-        w = np.array([off[1], -off[0], 0.0]) / h  # z x (-off) / h
+        if c.com_fwd_max is None:
+            off = com[:2] - mid[:2] - c.com_fwd * np.array([math.cos(yaw), math.sin(yaw)])
+            w = np.array([off[1], -off[0], 0.0]) / h  # z x (-off) / h
+        else:
+            # The band: the untilted reference's COM (the tilt t moved it by h (t_y, -t_x)) is moved only as far as
+            # into the band, and the tilt eases to that turn (inside it, back to none).
+            fwd = np.array([math.cos(yaw), math.sin(yaw)])
+            raw = com[:2] - mid[:2] - h * np.array([self.tilt[1], -self.tilt[0]])
+            a = float(raw @ fwd)
+            off = raw - min(max(a, c.com_fwd), c.com_fwd_max) * fwd
+            w = np.array([off[1], -off[0], 0.0]) / h - self.tilt
+        if c.balance_shift:
+            # The pelvis is shifted against the COM error (the locked legs stay, so the COM follows part of it).
+            sway = self.sway + (1 - math.exp(-self.dt / c.balance_tau_s)) * np.array([-off[0], -off[1], 0.0])
+            n = float(np.linalg.norm(sway))
+            self.sway = sway if n <= c.balance_max_shift else sway * c.balance_max_shift / n
+            return
         tilt = self.tilt + (1 - math.exp(-self.dt / c.balance_tau_s)) * w
         n = float(np.linalg.norm(tilt))
         lim = math.radians(c.single_max_deg if single else c.balance_max_deg)

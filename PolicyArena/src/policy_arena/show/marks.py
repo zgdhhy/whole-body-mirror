@@ -38,6 +38,22 @@ def disc_mesh(radius: float = DISC_RADIUS, ring: float = 0.012, n: int = 40) -> 
     return vertices.astype(np.float32), np.array(faces, dtype=np.uint32)
 
 
+def root_mark(stage) -> np.ndarray | None:
+    """Where the disc goes (the reference's root on the floor), or None: not drawn (root translation off, nobody
+    followed). Stage lock held."""
+    s, a = stage.session, stage.agent
+    bridge = getattr(stage, "bridge", None)
+    on = (s is not None and a is not None and a.ref is not None and a.ref.T > 0 and bridge is not None
+          and bool(getattr(bridge.options, "root_translation", False)) and s.mode in ("entering", "live"))
+    if not on:
+        return None
+    root = np.asarray(a.ref.root_pos[a.ref_index], dtype=np.float64) + np.asarray(stage.offset(0))
+    shift = getattr(a, "ghost_shift", None)
+    if shift is not None:
+        root[:2] += shift[:2]
+    return np.array([root[0], root[1], LIFT])
+
+
 class RootMarks:
     def __init__(self, server):
         self.server = server
@@ -65,30 +81,27 @@ class RootMarks:
 
     def update(self, stage, rebuilt: bool) -> None:
         """Call with ``stage.lock`` held, after the scene was posed (``rebuilt``: the scene was rebuilt)."""
+        s = stage.session
+        self.draw(root_mark(stage), s.resets if s is not None else None, stage.time, rebuilt)
+
+    def draw(self, ground: np.ndarray | None, resets: int | None, t: float, rebuilt: bool) -> None:
+        """The disc at ``ground`` (None: hidden), its trail over the show's clock ``t``; the trail starts over when
+        the session's ``resets`` change."""
         if rebuilt or not self._handles:
             self._create()
-        s, a = stage.session, stage.agent
-        bridge = getattr(stage, "bridge", None)
-        on = (s is not None and a is not None and a.ref is not None and a.ref.T > 0 and bridge is not None
-              and bool(getattr(bridge.options, "root_translation", False)) and s.mode in ("entering", "live"))
-        if s is not None and s.resets != self._resets:
-            self._resets = s.resets
+        if resets is not None and resets != self._resets:
+            self._resets = resets
             self.trail.clear()
-        if not on:
+        if ground is None:
             self.trail.clear()
             self._last_t = None
             self._hide()
             return
-        root = np.asarray(a.ref.root_pos[a.ref_index], dtype=np.float64) + np.asarray(stage.offset(0))
-        shift = getattr(a, "ghost_shift", None)
-        if shift is not None:
-            root[:2] += shift[:2]
-        ground = np.array([root[0], root[1], LIFT])
         if self.trail and np.linalg.norm(ground[:2] - self.trail[-1][:2]) > JUMP_M:
             self.trail.clear()
-        if self._last_t is None or stage.time < self._last_t or stage.time - self._last_t >= TRAIL_STEP_S:
+        if self._last_t is None or t < self._last_t or t - self._last_t >= TRAIL_STEP_S:
             self.trail.append(ground.copy())
-            self._last_t = stage.time
+            self._last_t = t
         h = self._handles
         h["disc"].position = tuple(ground)
         pts = np.array(self.trail, dtype=np.float32)

@@ -7,7 +7,6 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-import mujoco
 import numpy as np
 
 from policy_arena.core.motion import Clip
@@ -17,6 +16,7 @@ from policy_arena.core.stage import PALETTE
 from policy_arena.metrics import FallCfg, TrackingMetrics
 from policy_arena.obs import ObsGroup
 from policy_arena.policy import PolicySpec, load_policy_spec, make_backend, resolve_inputs
+from policy_arena.split import drive
 
 
 class Agent:
@@ -215,12 +215,19 @@ class Agent:
                 raise ValueError(f"{self.name}: input {k!r} has {v.shape[-1]} values but the model expects {want[-1]} ({detail})")
 
     def step(self) -> None:
-        """One control step."""
-        if self.done or self.ref is None:
+        """One control step: ``act`` (policy), ``physics`` (simulation), ``settle`` (bookkeeping, next observation).
+        Split across processes (show/split.py) the physics runs elsewhere and ``data`` mirrors its state."""
+        target = self.act()
+        if target is None:
             return
-        started = time.perf_counter()
-        f = self.frame
-        m, d = self.robot.model, self.data
+        self.physics(target)
+        self.settle()
+
+    def act(self) -> np.ndarray | None:
+        """The policy half of a control step: the joint targets of this step (None: the agent idles)."""
+        if self.done or self.ref is None:
+            return None
+        self._step_started = time.perf_counter()
         inference_started = time.perf_counter()
         raw = np.asarray(self.backend(self.inputs, self))
         self.inference_ms.append((time.perf_counter() - inference_started) * 1000)
@@ -234,14 +241,15 @@ class Agent:
         target = self.action_offset + self.action_scale * a
         self.action_target = target.copy()
         self.action_clipped_fraction = float(np.mean(a != raw)) if self.action_clip is not None else None
-        for _ in range(self.decimation):
-            if self.control == "position":
-                d.ctrl[self.actuators] = target
-            else:
-                tau = self.kp * (target - d.qpos[self.qadr]) - self.kd * d.qvel[self.dadr]
-                d.ctrl[self.actuators] = np.clip(tau / self.gear, self.ctrl_lo, self.ctrl_hi)
-            mujoco.mj_step(m, d)
-        mujoco.mj_forward(m, d)
+        self._raw = raw
+        return target
+
+    def physics(self, target: np.ndarray) -> None:
+        drive(self.robot.model, self.data, self, target)
+
+    def settle(self) -> None:
+        """After the physics of the step ``act`` started (``data`` holds the new state)."""
+        started, f, raw = self._step_started, self.frame, self._raw
         self.steps += 1
         fell = self.metrics.update(self, f, raw, self.prev_action, self.fall)
         if fell and self.reset_on_fall:

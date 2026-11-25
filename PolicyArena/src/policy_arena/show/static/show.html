@@ -34,6 +34,7 @@
       <button class="icon-button" data-panel-toggle="inspector" aria-pressed="true" aria-label="检查器" data-i18n-label="toggle_inspector" data-i18n-title="toggle_inspector"><svg><use href="#i-panel-right"/></svg></button>
     </div>
     <span class="divider" aria-hidden="true"></span>
+    <a id="calib-link" class="button quiet" target="_blank" rel="noopener" data-i18n-title="calib_title" title="x2u-calib：在相机画面上画站位区域（另开一页）"><span data-i18n="calib">站位标定</span></a>
     <button id="export" class="quiet" data-i18n-label="export"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="export">导出诊断</span></button>
     <button id="help-open" class="quiet" data-i18n-label="shortcuts"><kbd aria-hidden="true">?</kbd><span data-i18n="shortcuts">快捷键</span></button>
     <div class="segmented" role="group" aria-label="Language"><button data-language="zh" aria-pressed="true">中</button><button data-language="en" aria-pressed="false">EN</button></div>
@@ -57,6 +58,7 @@
         <label class="toggle"><input type="checkbox" id="overlay-skeleton" data-overlay="skeleton" checked><span data-i18n="skeleton">骨架</span></label>
         <label class="toggle"><input type="checkbox" id="overlay-box" data-overlay="box" checked><span data-i18n="box">人物框</span></label>
         <label class="toggle"><input type="checkbox" id="overlay-status" data-overlay="status" checked><span data-i18n="status">状态</span></label>
+        <label class="toggle"><input type="checkbox" id="overlay-zone" data-overlay="zone" checked><span data-i18n="zone">站位区域</span></label>
       </div>
     </div>
 
@@ -83,6 +85,13 @@
     <div class="stage" id="stage" tabindex="-1">
       <iframe id="scene" src="/scene/" title="MuJoCo 3D robot simulation" allow="fullscreen"></iframe>
       <p class="stage-hint" id="stage-hint" role="status" hidden></p>
+
+      <div class="round-bar" id="round-bar" data-state="idle" hidden>
+        <div class="round-text"><strong id="round-state" role="status"></strong><span id="round-detail"></span></div>
+        <span class="round-time numeric" id="round-time"></span>
+        <button id="round-start" class="round-button primary" data-command="round_start" title="S" data-i18n="round_start">开始</button>
+        <button id="round-stop" class="round-button" data-command="round_stop" title="S" data-i18n="round_stop">结束</button>
+      </div>
 
       <div class="scene-tools" role="group" aria-label="场景" data-i18n-label="scene">
         <label class="chip" title="G"><input id="ghost" type="checkbox"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span data-i18n="ghost">重定向鬼影</span></label>

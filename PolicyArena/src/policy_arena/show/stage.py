@@ -138,6 +138,20 @@ class ShowStage(Arena):
                     self.agent.error = None
                 self.session.reset_to_stand("reset")
 
+    def round_start(self) -> bool:
+        """The page's start button: a round starts (the robot back on its stand at the origin)."""
+        with self.lock:
+            if self.session is None or self.session.cfg.trigger == "auto":
+                return False
+            if self.agent is not None:
+                self.agent.error = None
+            return self.session.start("button")
+
+    def round_stop(self) -> bool:
+        """The page's stop button: the round ends, the robot goes back to its stand and waits."""
+        with self.lock:
+            return self.session is not None and self.session.stop("button")
+
     @property
     def duration(self) -> float:
         return 0.0

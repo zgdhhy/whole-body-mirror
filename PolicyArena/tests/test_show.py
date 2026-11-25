@@ -213,6 +213,38 @@ def test_bridge_process_reports_a_stall_and_a_missing_python(show_workspace, tmp
     with pytest.raises(ValueError):
         link.check_source("video:" + str(tmp_path / "missing.mp4"))
     assert link.check_source("webcam") == "webcam:0"
+    assert link.check_source("ros") == "ros:/x2u/camera/image_raw/compressed"
+    assert link.check_source("ros:/cam/compressed") == "ros:/cam/compressed"
+    for bad in ("ros:cam", "ros:/a b", "webcam:/dev/no-such-camera", "webcam:x"):
+        with pytest.raises(ValueError):
+            link.check_source(bad)
+    assert BridgeOptions(source="ros:/t").args()[:4] == ["--source", "ros:/t", "--camera-capture", "1280x1024"]
+
+
+def test_bridge_round_command_and_zone_message_cross_the_socket():
+    """The round state reaches the bridge (and a new bridge on HELLO); the bridge's ZONE snapshot reaches the show."""
+    from policy_arena.show.link import BridgeOptions, BridgeProcess
+
+    ours, theirs = __import__("socket").socketpair()
+    process = BridgeProcess(sys.executable, BridgeOptions(source="webcam:0"))
+    remote = wire.Link(theirs)
+    try:
+        process.set_round("running")  # no bridge yet: kept for the next one
+        assert process.round == "running" and remote.round == "idle"
+        process.generation, process._sock = 1, ours
+        reader = threading.Thread(target=process._read, args=(ours, 1), daemon=True)
+        reader.start()
+        zone = {"calibrated": True, "present": True, "actor_id": 2, "state": "LOCKED"}
+        remote.send(wire.pack_json(wire.ZONE, zone))
+        remote.send(wire.pack_json(wire.HELLO, {"joint_names": ["a"], "perception": "pear"}))
+        assert wait(lambda: remote.round == "running", 5) and wait(lambda: process.zone == zone, 5)
+        assert process.snapshot()["zone"] == zone
+        process.set_round("idle")
+        assert wait(lambda: remote.round == "idle", 5)
+    finally:
+        remote.stop.set()
+        theirs.close()
+        ours.close()
 
 
 # ---------------------------------------------------------------------- session
@@ -227,6 +259,11 @@ class FakeBridge:
         self.options = type("Options", (), {"root_translation": False})()
         self.frames: list = []
         self.seq = 0
+        self.zone = None  # the standing zone's snapshot (ZONE)
+        self.rounds: list[str] = []  # the round states the session told the bridge
+
+    def set_round(self, state):
+        self.rounds.append(state)
 
     def push(self, joint_pos, valid=True, epoch=0, yaw=0.0, xy=(0.0, 0.0), count=1):
         for _ in range(count):
@@ -391,6 +428,104 @@ def test_session_falls_pause_then_reset_to_the_stand(session_stage):
     assert stage.session.mode in ("stand", "entering", "live") and agent.robot.root_pos(agent.data)[2] > 0.4
     stage.session.cfg.fall_height = -1.0
     assert stage.episodes and stage.episodes[-1]["reason"] == "fell"
+
+
+def round_stage(workspace, **cfg):
+    bridge = FakeBridge(["hip_l", "knee_l", "hip_r"])
+    stage = ShowStage(ShowStageCfg(show=ShowCfg(smoothing=0.0, entry_blend_s=0.1, **cfg)), bridge=bridge)
+    stage.start(workspace / "show_policy")
+    stage.session.now = lambda: stage.time
+    return stage, bridge, stage.agent
+
+
+def run(stage, bridge, steps, **frame):
+    for _ in range(steps):
+        bridge.push([0.3, 0.4, 0.3], **frame)
+        stage.step()
+
+
+def test_auto_trigger_has_no_rounds(session_stage):
+    stage, bridge, agent = session_stage
+    s = stage.session
+    assert s.round == "running" and bridge.rounds == ["running"]
+    assert not stage.round_start() and not stage.round_stop()
+    run(stage, bridge, 40)
+    assert s.mode == "live" and s.round_snapshot()["remaining"] is None and s.round_elapsed == 0.0
+
+
+def test_button_rounds_start_at_the_origin_and_end_on_time_or_stop(show_workspace):
+    stage, bridge, agent = round_stage(show_workspace, trigger="button", round_s=1.5)
+    s = stage.session
+    assert s.round == "idle" and bridge.rounds == ["idle"]
+    run(stage, bridge, 40)
+    assert s.mode == "stand"  # between rounds the person is seen but not followed
+    agent.data.qpos[:2] = [1.0, -0.5]
+    assert stage.round_start() and not stage.round_start()
+    assert s.round == "running" and s.round_source == "button" and bridge.rounds[-1] == "running"
+    assert np.allclose(agent.robot.root_pos(agent.data)[:2], 0, atol=1e-6)
+    run(stage, bridge, 40)
+    snap = s.round_snapshot()
+    assert s.mode == "live" and snap["count"] == 1 and 0 < snap["remaining"] < 1.5
+    run(stage, bridge, 40)  # past round_s
+    assert s.round == "idle" and s.last_stop == "time" and s.mode == "stand" and bridge.rounds[-1] == "idle"
+    run(stage, bridge, 40)
+    assert s.mode == "stand"
+    assert stage.round_start() and stage.round_stop() and not stage.round_stop()
+    assert s.last_stop == "button" and s.rounds == 2 and s.snapshot()["round"]["state"] == "idle"
+
+
+def test_zone_trigger_starts_a_new_person_once(show_workspace):
+    stage, bridge, agent = round_stage(show_workspace, trigger="zone", round_s=0.0, start_confirm_s=0.2)
+    s = stage.session
+    assert not s.zone_trigger  # no zone yet: the button only
+    bridge.zone = {"calibrated": False, "error": "the standing zone needs PEAR"}
+    run(stage, bridge, 20)
+    assert not s.zone_trigger and s.round == "idle"
+    bridge.zone = {"calibrated": True, "present": False, "actor_id": -1}
+    run(stage, bridge, 20)
+    assert s.zone_trigger and s.round == "idle" and s.round_snapshot()["starting"] is None
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 3}
+    run(stage, bridge, 5)
+    assert s.round == "idle" and 0 < s.round_snapshot()["starting"] < 1  # confirming
+    run(stage, bridge, 10)
+    assert s.round == "running" and s.round_source == "zone" and s.round_snapshot()["remaining"] is None
+    assert stage.round_stop() and s.round == "idle"
+    run(stage, bridge, 50)
+    assert s.round == "idle"  # the same person standing on does not start another round
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 4}
+    run(stage, bridge, 15)
+    assert s.round == "running" and s.rounds == 2
+
+
+def test_a_fall_in_a_round_respawns_at_the_origin_and_the_clock_goes_on(show_workspace):
+    stage, bridge, agent = round_stage(show_workspace, trigger="button", round_s=100.0)
+    s = stage.session
+    assert stage.round_start()
+    run(stage, bridge, 30)
+    started = s._round_started
+    s.cfg.fall_height = 0.2
+    agent.data.qpos[:2] = [1.0, 0.5]
+    agent.data.qpos[2] = 0.05  # knocked over, away from the origin
+    s.after_step()
+    assert s.mode == "fallen"
+    run(stage, bridge, int(s.cfg.fall_pause_s / 0.02) + 3)
+    s.cfg.fall_height = -1.0
+    assert s.respawns == 1 and s.round == "running" and s._round_started == started and s.round_elapsed > s.cfg.fall_pause_s
+    assert np.allclose(agent.robot.root_pos(agent.data)[:2], 0, atol=0.05) and agent.robot.root_pos(agent.data)[2] > 0.4
+
+
+def test_web_round_commands(show_workspace, session_stage):
+    from policy_arena.show.web import ShowController
+
+    stage, bridge, agent = session_stage
+    with pytest.raises(ValueError, match="trigger auto"):
+        ShowController(stage, bridge).dispatch({"command": "round_start"})
+    stage, bridge, agent = round_stage(show_workspace, trigger="button")
+    controller = ShowController(stage, bridge)
+    assert controller.dispatch({"command": "round_start"}) == {"ok": True, "message": "running", "changed": True}
+    assert controller.camera_request
+    assert controller.dispatch({"command": "round_start"})["changed"] is False
+    assert controller.dispatch({"command": "round_stop"}) == {"ok": True, "message": "idle", "changed": True}
 
 
 def test_session_goes_back_to_the_stand_when_the_bridge_stops(session_stage):

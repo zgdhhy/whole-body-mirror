@@ -41,6 +41,9 @@
     play_video: ['播放视频', 'Play video'], browse_video: ['选择视频', 'Choose a video'],
     m_waiting: ['等待重定向进程', 'Waiting for retargeting'], m_stand: ['等待画面中的人', 'Waiting for a person'],
     m_entering: ['正在进入跟踪', 'Entering'], m_live: ['实时跟踪', 'Live'], m_lost: ['人已丢失 · 保持姿态', 'Person lost · holding'],
+    m_compute_lost: ['计算端断开', 'Compute end disconnected'],
+    h_compute_lost: ['计算端断开：机器人回到出生点站立等待，计算端连上后继续', 'The compute end is disconnected: the robot stands at its spawn point until it is back'],
+    f_split: ['状态→指令', 'State → command'], f_held: ['未及时的指令', 'Late commands'],
     m_fallen: ['跌倒 · 即将重置', 'Fell · resetting'], m_error: ['重定向出错', 'Retargeting failed'], m_paused: ['已暂停', 'Paused'],
     h_waiting: ['正在启动重定向进程…', 'Starting the retargeting process…'],
     h_stand: ['机器人站立待命：走进画面，全身可见即开始跟踪', 'Standing by: step into the camera view, whole body visible'],
@@ -76,7 +79,18 @@
     lookahead_title: ['前瞻：机器人等待这么多帧的真实未来参考，越少延迟越低；看不到的远端帧用最新一帧顶替', 'Preview: the robot waits for this many real future frames; fewer is faster, later frames repeat the newest one'],
     recenter: ['重置到中心', 'Recenter'], recenter_title: ['重置到中心：机器人回到场景中心的站姿，重新入场', 'Recenter: the robot goes back to its stand at the centre of the scene and enters again'],
     policy_switch: ['切换策略', 'Policy'], loading_policy: ['正在加载策略', 'Loading policy'], policy_switched: ['已切换到策略', 'Switched to policy'],
+    zone: ['站位区域', 'Standing zone'], round_start: ['开始', 'Start'], round_stop: ['结束', 'Stop'], round_key: ['开始 / 结束一轮', 'Start / stop a round'],
+    r_idle: ['待机', 'Standing by'], r_running: ['表演中 · 第 {n} 轮', 'Round {n}'],
+    r_wait_zone: ['站进地上的区域约 3.5 秒自动开始，或点开始', 'Stand in the marked zone for about 3.5 s, or press Start'],
+    r_wait_button: ['点开始进入新的一轮', 'Press Start for a new round'],
+    r_uncalibrated: ['站位区域未标定：点开始进入新的一轮', 'The standing zone is not calibrated: press Start for a round'],
+    r_starting: ['正在确认站位…', 'Checking the stand…'], r_over_time: ['上一轮时间到', 'The last round ran out of time'],
+    r_over_button: ['上一轮已结束', 'The last round was stopped'], r_respawns: ['复活 {n} 次', '{n} respawns'],
+    r_unlimited: ['不限时，点结束收尾', 'No time limit: press Stop to end'],
+    calib: ['站位标定', 'Zone calibration'],
+    calib_title: ['x2u-calib：在相机画面上画站位区域（另开一页）', 'x2u-calib: draw the standing zone on the camera image (another page)'],
   };
+  const CALIB_PORT = 8091;  // x2u-calib's page, on the machine of this page
   const POSE_CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10], [11, 12], [11, 13], [13, 15],
     [15, 17], [15, 19], [15, 21], [17, 19], [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20], [11, 23], [12, 24], [23, 24],
     [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30], [29, 31], [30, 32], [27, 31], [28, 32]];
@@ -87,7 +101,8 @@
   let policyKey = '';
 
   let errorChart = null, latencyChart = null;
-  const overlay = { skeleton: storage.get('overlay-skeleton') !== 'off', box: storage.get('overlay-box') !== 'off', status: storage.get('overlay-status') !== 'off' };
+  const overlay = { skeleton: storage.get('overlay-skeleton') !== 'off', box: storage.get('overlay-box') !== 'off', status: storage.get('overlay-status') !== 'off',
+    zone: storage.get('overlay-zone') !== 'off' };
   const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false };
 
   kit.installChrome();
@@ -148,6 +163,7 @@
       const found = (state?.cameras || []).find((item) => item.source === source);
       return found ? found.name + ' (' + found.device + ')' : t('camera_n', { n: source.slice(7) });
     }
+    if (source.startsWith('ros:')) return 'ROS2 (' + source.slice(4) + ')';
     const name = source.slice(source.indexOf(':') + 1).split('/').pop();
     return (source.startsWith('replay:') ? t('replay_clip') + ' · ' : '') + name;
   }
@@ -157,7 +173,7 @@
     kit.applyI18n(t, language);
     $('#scene').title = t('brand');
     html('#shortcuts', kit.shortcutList(t, [['Space', 'play_pause'], ['R', 'restart_stand'], ['H', 'help_rezero'], ['G', 'ghost_key'],
-      ['F', 'follow'], ['C', 'recenter'], ['V', 'reset_view'], ['?', 'help_key']]));
+      ['F', 'follow'], ['C', 'recenter'], ['V', 'reset_view'], ['S', 'round_key'], ['?', 'help_key']]));
     sourceKey = '';
     policyKey = '';
 
@@ -197,6 +213,7 @@
     if (!state) return;
     document.body.dataset.phase = 'ready';
     renderMode();
+    renderRound();
     renderCameraPanel();
     renderDock();
     renderInspector();
@@ -204,17 +221,43 @@
     updateControls();
   }
   function renderMode() {
-    const m = state.playback.paused ? 'paused' : mode();
+    const m = state.split?.compute === 'disconnected' ? 'compute_lost' : state.playback.paused ? 'paused' : mode();
     const pill = $('#mode-pill');
     pill.dataset.mode = m;
     text(pill, t('m_' + m));
     const hint = $('#stage-hint');
     const s = state.session;
-    const key = { waiting: 'h_waiting', stand: 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', paused: 'h_paused' }[m];
+    const between = s?.round && s.round.trigger !== 'auto' && s.round.state !== 'running';  // the round bar says what to do
+    const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', paused: 'h_paused', compute_lost: 'h_compute_lost' }[m];
     hint.hidden = !key;
     if (key) { text(hint, t(key, { s: '1' })); hint.title = hint.textContent; }
-    hint.dataset.level = m === 'error' || m === 'fallen' ? 'error' : m === 'lost' ? 'warning' : 'info';
+    hint.dataset.level = m === 'error' || m === 'fallen' || m === 'compute_lost' ? 'error' : m === 'lost' ? 'warning' : 'info';
     if (s) document.body.dataset.mode = m;
+  }
+  // a round of the show (not with --trigger auto): state, countdown, start / stop
+  function renderRound() {
+    const r = state.session?.round, bar = $('#round-bar');
+    bar.hidden = !r || r.trigger === 'auto';
+    if (bar.hidden) return;
+    const running = r.state === 'running';
+    const starting = !running && r.starting !== null && r.starting !== undefined;
+    bar.dataset.state = r.state;
+    text('#round-state', running ? t('r_running', { n: r.count }) : t('r_idle'));
+    let detail;
+    if (running) detail = [r.round_s ? '' : t('r_unlimited'), r.respawns ? t('r_respawns', { n: r.respawns }) : ''].filter(Boolean).join(' · ');
+    else if (starting) detail = t('r_starting');
+    else detail = [r.last_stop ? t(r.last_stop === 'time' ? 'r_over_time' : 'r_over_button') : '',
+      r.zone_trigger ? t('r_wait_zone') : r.trigger === 'zone' ? t('r_uncalibrated') : t('r_wait_button')].filter(Boolean).join(' · ');
+    text('#round-detail', detail);
+    const left = running && r.remaining !== null && r.remaining !== undefined ? Math.ceil(r.remaining) : null;
+    text('#round-time', left === null ? '' : Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
+    bar.dataset.ending = String(left !== null && left <= 10);
+    $('#round-start').hidden = running;
+    $('#round-stop').hidden = !running;
+    if (starting) {
+      bar.dataset.starting = '';
+      bar.style.setProperty('--starting', (r.starting * 100).toFixed(0) + '%');
+    } else delete bar.dataset.starting;
   }
   function renderCameraPanel() {
     const b = state.bridge || {}, s = state.session || {};
@@ -256,7 +299,16 @@
       ['f_underruns', String(s.underruns ?? 0), s.underruns ? 'warn' : ''],
       ['f_jumps', String(s.jumps ?? 0)],
       ['f_falls', String(s.falls ?? 0), s.falls ? 'bad' : ''],
+      ...splitFacts(),
     ]));
+  }
+  // the split show (F3): the sim end serves this page, the compute end answers its states over ROS2
+  function splitFacts() {
+    const p = state.split;
+    if (!p || p.compute === undefined) return [];
+    const rtt = p.rtt_ms_p50 === null || p.rtt_ms_p50 === undefined ? '—' : ms(p.rtt_ms_p50, 1) + ' / p95 ' + ms(p.rtt_ms_p95, 1);
+    return [['f_split', rtt, p.compute === 'connected' ? '' : 'bad'],
+      ['f_held', p.lockstep ? '—' : (p.held ?? 0) + ' / ' + (p.steps ?? 0), p.held ? 'warn' : '']];
   }
   function renderDock() {
     const s = state.session || {}, a = state.agent;
@@ -567,6 +619,7 @@
     const meta = camera.meta;
     const accent = meta.tracking ? '#4cc38a' : '#e8a33a';
     const line = Math.max(1.5, width / 320);
+    if (overlay.zone) drawZone(context, width, height, line);
     if (overlay.box && meta.bbox) {
       const [x0, y0, x1, y1] = meta.bbox;
       context.strokeStyle = accent; context.lineWidth = line * 1.4;
@@ -590,6 +643,36 @@
       }
     }
   }
+  // the standing zone (x2u-calib): the two lines a person is searched between, the floor quad, the locked person
+  function drawZone(context, width, height, line) {
+    const zone = state?.bridge?.zone;
+    if (!zone?.calibrated || !zone.crop_x) return;
+    const color = { LOCKED: '#4cc38a', GRACE: '#e8a33a' }[zone.state] || '#ffffff';
+    const present = color !== '#ffffff';
+    context.save();
+    context.setLineDash([line * 4, line * 3]);
+    context.strokeStyle = 'rgba(255, 255, 255, .6)'; context.lineWidth = line;
+    context.beginPath();
+    for (const x of zone.crop_x) { context.moveTo(x * width, 0); context.lineTo(x * width, height); }
+    context.stroke();
+    context.setLineDash([]);
+    if (zone.quad?.length === 4) {
+      context.beginPath();
+      zone.quad.forEach(([x, y], i) => (i ? context.lineTo(x * width, y * height) : context.moveTo(x * width, y * height)));
+      context.closePath();
+      context.globalAlpha = present ? .22 : .1;
+      context.fillStyle = color; context.fill();
+      context.globalAlpha = 1;
+      context.strokeStyle = color; context.lineWidth = line * 1.2; context.stroke();
+    }
+    if (present && zone.bbox) {
+      const [x0, y0, x1, y1] = zone.bbox, pad = line * 3;
+      context.setLineDash([line * 2, line * 2]);
+      context.strokeStyle = color; context.lineWidth = line;
+      context.strokeRect(x0 * width - pad, y0 * height - pad, (x1 - x0) * width + 2 * pad, (y1 - y0) * height + 2 * pad);
+    }
+    context.restore();
+  }
   function applyOverlay() {
     for (const key of Object.keys(overlay)) $('#overlay-' + key).checked = overlay[key];
     document.body.dataset.overlayStatus = overlay.status ? 'on' : 'off';
@@ -612,6 +695,8 @@
     if (event.key === '?') { event.preventDefault(); $('#help-dialog').showModal(); return; }
     if (!state) return;
     const commands = { ' ': 'play', r: 'restart', h: 'rezero', g: 'ghost', f: 'follow', c: 'recenter', v: 'camera' };
+    const round = state.session?.round;
+    if (round && round.trigger !== 'auto') commands.s = round.state === 'running' ? 'round_stop' : 'round_start';
     const name = commands[event.key.toLowerCase()];
     if (name) { event.preventDefault(); event.stopPropagation(); command({ command: name }); }
   }
@@ -717,6 +802,7 @@
   latencyChart = kit.attachCanvas($('#latency-chart'), () => state && drawLatencyChart(), $('#latency-chart').parentElement.querySelector('.chart-tip'));
   dropdowns.enhance($('#source-select'));
   dropdowns.enhance($('#policy-select'));
+  $('#calib-link').href = location.protocol + '//' + (location.hostname || '127.0.0.1') + ':' + CALIB_PORT + '/';
   applyLanguage();
   applyOverlay();
   switchDetail('charts');

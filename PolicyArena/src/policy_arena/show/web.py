@@ -3,7 +3,8 @@
 ``GET /api/live`` streams ``snapshot()`` (schema 1); ``GET /api/camera`` is a binary WebSocket with the newest camera
 image of the bridge (``bridge.CAMERA_HEAD`` + meta JSON + JPEG; the newest wins, a slow client skips images);
 ``POST /api/command`` takes play / pause / restart (back to the stand), ``recenter`` (back to the stand at the centre
-of the scene), ``rezero`` (re-zero the person's heading),
+of the scene), ``rezero`` (re-zero the person's heading), ``round_start`` / ``round_stop`` (a round of the show: the
+start and stop buttons; not with ``--trigger auto``),
 ``ghost`` / ``follow`` / ``camera``, ``cameras`` (list the webcams), ``bridge`` {source?, perception?,
 root_translation?} (restart the bridge with these options), ``policy`` {path} (switch to one of the listed policies:
 the snapshot's ``policies``; loaded while the show keeps running, then swapped in on its stand), settings {follow,
@@ -13,6 +14,8 @@ the import of a video file (kind ``video``).
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import gc
 import time
 from pathlib import Path
 from typing import ClassVar
@@ -24,7 +27,7 @@ from policy_arena import telemetry
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
-from policy_arena.show.link import BridgeProcess, check_source
+from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
 from policy_arena.show.session import LATENCY_MODES, SMOOTHING
 from policy_arena.show.stage import ShowStage, find_policies
@@ -42,8 +45,9 @@ UNAVAILABLE = {'step', 'prev', 'next', 'slower', 'faster', 'layout', 'onend', 's
 
 
 def list_cameras(root: Path = Path('/sys/class/video4linux')) -> list[dict]:
-    """Video capture devices (V4L2): one entry per camera (its first node; metadata nodes are skipped)."""
-    out = []
+    """The camera's ROS2 topic (x2u.camera.node), then the video capture devices (V4L2): one entry per camera (its
+    first node; metadata nodes are skipped)."""
+    out = [{'source': 'ros:' + ROS_TOPIC, 'name': 'ROS2', 'device': ROS_TOPIC}]
     for node in sorted(root.glob('video*'), key=lambda p: int(p.name[5:]) if p.name[5:].isdigit() else 1 << 30):
         index = node.name[5:]
         if not index.isdigit():
@@ -145,6 +149,14 @@ class ShowController(StageController):
         elif name == 'rezero':
             self.bridge.command('rezero_heading')
             return {'ok': True, 'message': 'rezero'}
+        elif name in ('round_start', 'round_stop'):
+            session = self.show.session
+            if session is None or session.cfg.trigger == 'auto':
+                raise ValueError('Rounds are off (--trigger auto).')
+            done = self.show.round_start() if name == 'round_start' else self.show.round_stop()
+            if done and name == 'round_start':
+                self.camera_request = True  # the robot is back at the origin, as after recenter
+            return {'ok': True, 'message': session.round, 'changed': done}
         elif name == 'cameras':
             self.cameras = list_cameras()
             return {'ok': True, 'cameras': self.cameras}
@@ -195,6 +207,65 @@ class ShowController(StageController):
         return {'ok': True, 'message': Path(source[6:]).name}
 
 
+def ghost_on(stage: ShowStage, controller: ShowController) -> bool:
+    """Whether the page draws the reference: switched on and the robot following (or just fallen)."""
+    s = stage.session
+    return controller.ghost and s is not None and s.mode in ('entering', 'live', 'fallen')
+
+
+def show_snapshot(st: ShowStage, controller: ShowController, bridge: BridgeProcess, runtime: dict) -> dict:
+    """The page's state (schema 1; stage lock held)."""
+    s = st.session
+    a = st.agent
+    history = {}
+    if s is not None:
+        h = s.history
+        history = {key: thin(list(values)) for key, values in h.items()}
+    return finite({
+        'schema_version': SCHEMA_VERSION, 'timestamp': time.time(), 'time': st.time,
+        'playback': controller.playback(), 'runtime': dict(runtime),
+        'agent': telemetry.agent_snapshot(a) if a is not None else None,
+        'session': s.snapshot() if s is not None else None,
+        'bridge': bridge.snapshot(), 'cameras': controller.cameras, 'perceptions': list(PERCEPTIONS),
+        'policies': controller.policies, 'policy': controller.current_policy(),
+        'history': history, 'max_extra_buffer': MAX_EXTRA_BUFFER, 'smoothing_levels': list(SMOOTHING),
+        'episodes': list(reversed(st.episodes[-30:])), 'messages': list(st.messages[-20:]), 'events': list(st.events),
+        'units': {'distance': 'm', 'angle': 'rad', 'timing': 'ms'},
+    })
+
+
+async def stream_camera(request, camera, stopped):
+    """``/api/camera``: the newest image of ``camera()`` (``(id, bytes)`` or None) whenever it changes."""
+    socket = web.WebSocketResponse(heartbeat=15, max_msg_size=4096)
+    await socket.prepare(request)
+    last = None
+    try:
+        while not socket.closed and not stopped():
+            image = camera()
+            if image is not None and image[0] != last:
+                last = image[0]
+                await socket.send_bytes(image[1])
+            try:
+                message = await socket.receive(timeout=1 / 60)
+                if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                    break
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await socket.close()
+    return socket
+
+
+def release_memory() -> None:
+    """Give the heap a scene rebuild freed back to the system, which glibc alone does not (the show grew from 5 to
+    10 GB in 20 policy switches). About 0.1 s; without glibc only the collection."""
+    gc.collect()  # the old scene is in reference cycles
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
+
+
 class ShowWeb(WebApp):
     log_tag = 'show'
     banner = 'live show'
@@ -210,53 +281,21 @@ class ShowWeb(WebApp):
 
     def decorate(self, rebuilt: bool) -> None:
         self.root_marks.update(self.show, rebuilt)
+        if rebuilt:
+            release_memory()
 
     @property
     def ghost(self) -> bool:
-        s = self.show.session
-        return self.controller.ghost and s is not None and s.mode in ('entering', 'live', 'fallen')
+        return ghost_on(self.show, self.controller)
 
     def routes(self) -> list:
         return [web.get('/api/camera', self.camera_socket)]
 
     async def camera_socket(self, request):
-        socket = web.WebSocketResponse(heartbeat=15, max_msg_size=4096)
-        await socket.prepare(request)
-        last = None
-        try:
-            while not socket.closed and not self.stopped:
-                camera = self.bridge.camera()
-                if camera is not None and camera[0] != last:
-                    last = camera[0]
-                    await socket.send_bytes(camera[1])
-                try:
-                    message = await socket.receive(timeout=1 / 60)
-                    if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
-                        break
-                except asyncio.TimeoutError:
-                    pass
-        finally:
-            await socket.close()
-        return socket
+        return await stream_camera(request, self.bridge.camera, lambda: self.stopped)
 
     def snapshot(self) -> dict:
-        st, s = self.show, self.show.session
-        a = st.agent
-        history = {}
-        if s is not None:
-            h = s.history
-            history = {key: thin(list(values)) for key, values in h.items()}
-        return finite({
-            'schema_version': SCHEMA_VERSION, 'timestamp': time.time(), 'time': st.time,
-            'playback': self.controller.playback(), 'runtime': dict(self._runtime),
-            'agent': telemetry.agent_snapshot(a) if a is not None else None,
-            'session': s.snapshot() if s is not None else None,
-            'bridge': self.bridge.snapshot(), 'cameras': self.controller.cameras, 'perceptions': list(PERCEPTIONS),
-            'policies': self.controller.policies, 'policy': self.controller.current_policy(),
-            'history': history, 'max_extra_buffer': MAX_EXTRA_BUFFER, 'smoothing_levels': list(SMOOTHING),
-            'episodes': list(reversed(st.episodes[-30:])), 'messages': list(st.messages[-20:]), 'events': list(st.events),
-            'units': {'distance': 'm', 'angle': 'rad', 'timing': 'ms'},
-        })
+        return show_snapshot(self.show, self.controller, self.bridge, self._runtime)
 
     def close(self):
         try:

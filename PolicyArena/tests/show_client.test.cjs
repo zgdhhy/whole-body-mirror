@@ -132,6 +132,24 @@ test('a lost person and a fall are shown as states with a hint', async () => {
   } finally { await tick(); t.dom.window.close(); }
 });
 
+test('the split show: the transport in the session facts, a lost compute end as a state with a hint', async () => {
+  const split = { compute: 'connected', lockstep: false, steps: 500, held: 3, rtt_ms_p50: 2.84, rtt_ms_p95: 4.71 };
+  const t = setup({ split });
+  try {
+    assert.match(t.get('#session-facts').textContent, /State → command2\.8 ms \/ p95 4\.7 ms/);
+    assert.match(t.get('#session-facts').textContent, /Late commands3 \/ 500/);
+    t.update({ split: { ...split, compute: 'disconnected' } });
+    assert.equal(t.get('#mode-pill').dataset.mode, 'compute_lost');
+    assert.equal(t.get('#stage-hint').dataset.level, 'error');
+    assert.match(t.get('#stage-hint').textContent, /stands at its spawn point/);
+    t.update({ agent: null, session: null, split: { compute: 'disconnected', steps: 0, held: 0, rtt_ms_p50: null } });  // before the compute end
+    assert.equal(t.get('#mode-pill').dataset.mode, 'compute_lost');
+    t.update({ agent: agent(), session: { ...t.state.session, mode: 'live' }, split });
+    assert.equal(t.get('#mode-pill').dataset.mode, 'live');
+    assert.ok(t.get('#stage-hint').hidden);
+  } finally { await tick(); t.dom.window.close(); }
+});
+
 test('controls send the session commands', async () => {
   const t = setup();
   try {

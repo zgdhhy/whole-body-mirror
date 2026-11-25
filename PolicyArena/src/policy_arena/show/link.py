@@ -27,7 +27,8 @@ from policy_arena.show import bridge as wire
 BRIDGE = Path(wire.__file__).resolve()
 HELLO_TIMEOUT = 120.0  # loading PEAR's weights onto the GPU takes a while
 STALL_AFTER = 3.0  # seconds without any message (STATS is a 1 Hz heartbeat)
-SOURCE_KINDS = ("webcam:", "video:", "replay:")
+SOURCE_KINDS = ("webcam:", "ros", "video:", "replay:")
+ROS_TOPIC = "/x2u/camera/image_raw/compressed"  # x2u.live.sources.ROS_TOPIC (x2u.camera.node)
 
 
 def default_x2u_python() -> Path:
@@ -39,13 +40,22 @@ def default_x2u_python() -> Path:
 
 
 def check_source(source: str) -> str:
-    """Validated ``webcam:N`` | ``video:PATH`` | ``replay:NPZ`` (paths expanded and checked)."""
+    """Validated ``webcam:N`` | ``webcam:/dev/...`` | ``ros[:TOPIC]`` (the camera's ROS2 topic, x2u.camera.node) |
+    ``video:PATH`` | ``replay:NPZ`` (paths expanded and checked)."""
     source = (source or "").strip()
     if source == "webcam":
         return "webcam:0"
     if source.startswith("webcam:"):
-        if not source[7:].isdigit():
-            raise ValueError("A camera source is webcam:N with a device number N.")
+        dev = source[7:]
+        if not (dev.isdigit() or (dev.startswith("/dev/") and Path(dev).exists())):
+            raise ValueError("A camera source is webcam:N (device number) or webcam:/dev/... (an existing device).")
+        return source
+    if source == "ros":
+        return "ros:" + ROS_TOPIC
+    if source.startswith("ros:"):
+        topic = source[4:]
+        if not topic.startswith("/") or any(c.isspace() for c in topic):
+            raise ValueError("A ROS source is ros:/topic (an absolute topic name).")
         return source
     for kind in ("video:", "replay:"):
         if source.startswith(kind):
@@ -53,39 +63,48 @@ def check_source(source: str) -> str:
             if not path.is_file():
                 raise ValueError(f"{kind[:-1]} file not found: {path}")
             return kind + str(path.resolve())
-    raise ValueError("The source must be webcam:N, video:PATH or replay:NPZ.")
+    raise ValueError("The source must be webcam:N, ros[:TOPIC], video:PATH or replay:NPZ.")
 
 
 @dataclass
 class BridgeOptions:
     source: str = "webcam:0"
+    camera_capture: str = "1280x1024"  # the camera's full view (MJPG), scaled to 640 wide; "default": cropped
     perception: str = "mediapipe"
     root_translation: bool = False
     heading: str = "start"
     camera_pitch_deg: float = 0.0
     camera_hfov_deg: float = 70.0
+    camera_calib: str = "auto"  # F2: off | auto (camera.yaml if present; live sources only) | PATH
     allow_cpu: bool = False
     camera_width: int = 640
     camera_fps: float = 20.0
     loop: bool = True
-    level: str = "off"  # M1: gravity levelling (off | com)
+    level: str = "off"  # M1: gravity levelling (off | com | auto: com without a camera calibration)
     contact: str = "off"  # M2: foot contact from the image (off | image; PEAR only)
     zone: str = "off"  # M6: frames invalid while the person is out of the play zone (off | feet; PEAR only)
     level_still: bool = True  # M1: calibrate the levelling only while the person stands still
     floor: str = "ankle"  # M1: pelvis height from the lowest ankle (ankle) or a floor calibrated at the start (calib)
-    camera_roll_deg: float = 0.0  # camera turned about its optical axis, + = right side down
+    camera_roll_deg: float = 0.0  # camera turned about its optical axis, + = right side down (no calibration only)
     level_track_s: float = 0.0  # M1: keep levelling on still frames after the calibration (time constant; 0: hold)
-    level_max_deg: float = 30.0  # M1: bound of the levelling correction
+    level_max_deg: float | None = None  # M1: bound of the levelling correction (None: 8 calibrated, 30 not)
+    zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2ultra's; "": none)
+    zone_tuning: str = "default"  # its actor_tuning.yaml ("default": x2ultra's; "": 1113's defaults)
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
-        out = ["--source", self.source, "--perception", self.perception, "--heading", self.heading,
+        out = ["--source", self.source, "--camera-capture", self.camera_capture, "--perception", self.perception,
+               "--heading", self.heading,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-roll-deg", str(self.camera_roll_deg),
                "--camera-hfov-deg", str(self.camera_hfov_deg),
+               "--camera-calib", self.camera_calib,
                "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
                "--level", self.level, "--contact", self.contact, "--zone", self.zone,
+               "--zone-file", self.zone_file, "--zone-tuning", self.zone_tuning,
                "--level-still", "on" if self.level_still else "off", "--floor", self.floor,
-               "--level-track-s", str(self.level_track_s), "--level-max-deg", str(self.level_max_deg)]
+               "--level-track-s", str(self.level_track_s)]
+        if self.level_max_deg is not None:
+            out += ["--level-max-deg", str(self.level_max_deg)]
         out += ["--root-translation"] * self.root_translation + ["--allow-cpu"] * self.allow_cpu + ["--loop"] * self.loop
         return out + list(self.extra)
 
@@ -106,6 +125,8 @@ class BridgeProcess:
         self.returncode: int | None = None
         self.log: deque[str] = deque(maxlen=200)
         self.eos: dict | None = None
+        self.zone: dict | None = None  # the standing zone's newest snapshot (ZONE)
+        self.round = "idle"  # the show's round as the bridge was told (sent again to each new bridge)
         self._frames: deque = deque(maxlen=1000)
         self._camera: tuple[int, bytes] | None = None
         self._camera_version = 0
@@ -141,7 +162,7 @@ class BridgeProcess:
         return {"state": self.state, "generation": self.generation, "pid": self.pid, "python": str(self.python),
                 "options": {k: v for k, v in asdict(self.options).items() if k != "extra"}, "error": self.error,
                 "returncode": self.returncode, "hello": self.hello, "stats": dict(self.stats), "eos": self.eos,
-                "busy": self.busy, "log_tail": list(self.log)[-30:]}
+                "zone": self.zone, "busy": self.busy, "log_tail": list(self.log)[-30:]}
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -151,6 +172,7 @@ class BridgeProcess:
                 return
             self.generation += 1
             self.hello, self.stats, self.error, self.returncode, self.eos = None, {}, None, None, None
+            self.zone = None
             self._frames.clear()
             self._camera = None
             self._started_at = self._last_rx = time.monotonic()
@@ -254,15 +276,23 @@ class BridgeProcess:
         with self.lock:
             return self._camera
 
-    def command(self, name: str) -> None:
+    def command(self, name: str, **payload) -> None:
         with self.lock:
             sock = self._sock
         if sock is None:
             raise ValueError("The bridge is not running.")
         try:
-            sock.sendall(wire.pack_json(wire.COMMAND, {"command": name}))
+            sock.sendall(wire.pack_json(wire.COMMAND, {"command": name, **payload}))
         except OSError as e:
             raise ValueError(f"The bridge is not reachable: {e}") from e
+
+    def set_round(self, state: str) -> None:
+        """Tell the bridge whether a round runs ("running") or not ("idle"); kept for the next bridge too."""
+        self.round = state
+        try:
+            self.command("round", state=state)
+        except ValueError:
+            pass  # sent on HELLO
 
     # ------------------------------------------------------------------ threads
 
@@ -291,6 +321,8 @@ class BridgeProcess:
                             self.hello = json.loads(payload)
                             names = list(self.hello["joint_names"])
                             self._state = "running"
+                        elif kind == wire.ZONE:
+                            self.zone = json.loads(payload)
                         elif kind == wire.EOS:
                             self.eos = json.loads(payload)
                         elif kind == wire.ERROR:
@@ -300,6 +332,11 @@ class BridgeProcess:
                         self.on_log(f"bridge: {self.error}", "error")
                     elif kind == wire.HELLO:
                         self.on_log(f"bridge ready: {len(names)} joints, {self.hello.get('perception')}", "info")
+                        if self.round != "idle":
+                            try:
+                                sock.sendall(wire.pack_json(wire.COMMAND, {"command": "round", "state": self.round}))
+                            except OSError:
+                                pass
         except (OSError, ValueError) as e:
             with self.lock:
                 if generation == self.generation and self.error is None and not isinstance(e, OSError):
@@ -314,6 +351,8 @@ class BridgeProcess:
             if not line:
                 continue
             self.log.append(line)
+            if line.startswith("[x2u] camera:"):  # which ground this bridge read (after a restart: the new one)
+                self.on_log(f"bridge: {line[:300]}", "info")
             now = time.monotonic()
             if ("Error" in line or "Traceback" in line) and now - last > 1.0:
                 last = now
