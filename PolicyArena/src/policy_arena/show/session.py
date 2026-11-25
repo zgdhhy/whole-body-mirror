@@ -16,10 +16,11 @@ What it appends depends on the mode:
     smoothing costs r + 1 more frames of delay (r = ceil(3 * smoothing));
   - ``preview``: a frame enters the track at once (it is the newest preview frame, the policy only plans with it),
     smoothed over what has arrived (the newest frame stands in for the future ones), and is re-smoothed in place
-    (forward kinematics, foot lock) once its future has arrived, r + 1 steps later, before the robot tracks it
-    K steps after it was appended. The smoothing then costs no delay with K > r (else max(0, r + 1 - K) frames are
-    held back so that the tracked frame is final); the preview's newest frames are noisier. With the foot lock a
-    second lock follows the provisional frames, the session's lock the final ones;
+    (forward kinematics, foot lock) once its future has arrived, r + 1 steps later. The policy reads a frame as its
+    current target K - 1 steps after it was appended (its observation is taken at the end of the step before), so
+    the smoothing costs no delay with K >= r + 2, else max(0, r + 2 - K) frames are held back so that the frame read
+    as the target is final; the preview's newest frames are noisier. With the foot lock a second lock follows the
+    provisional frames, the session's lock the final ones;
 * ``fallen``: nothing (the robot lies still for ``fall_pause_s``), then the robot is reset onto the stand.
 
 The live frames are turned so that the person's heading where the robot entered (or the heading was re-zeroed)
@@ -47,10 +48,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from policy_arena.core.math_utils import projected_gravity
+from policy_arena.core.math_utils import (
+    projected_gravity,
+    quat_conj,
+    quat_from_yaw,
+    quat_mul,
+    rotvec,
+    slerp_one,
+    yaw_of,
+)
 from policy_arena.core.reference import FrameFK, LiveRefTrack, map_joints, robot_joints
 
-MODES = ("waiting", "stand", "entering", "live", "fallen")
 TRIGGERS = ("auto", "button", "zone")
 NO_ACTOR = -1  # x2u.zone: nobody locked
 JUMP_FRAMES = 50  # further behind the stream than this (1 s at 50 Hz): jump to it
@@ -91,34 +99,6 @@ class ShowCfg:
     start_confirm_s: float = 1.5  # zone: a new person locked this long starts a round
 
 
-def yaw_of(q: np.ndarray) -> float:
-    w, x, y, z = q
-    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-
-
-def yaw_quat(yaw: float) -> np.ndarray:
-    return np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
-
-
-def quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    aw, ax, ay, az = a
-    bw, bx, by, bz = b
-    return np.array([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
-                     aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw])
-
-
-def slerp(a: np.ndarray, b: np.ndarray, t: float) -> np.ndarray:
-    d = float(np.dot(a, b))
-    if d < 0:
-        b, d = -b, -d
-    if d > 0.9995:
-        q = a + t * (b - a)
-    else:
-        th = math.acos(min(d, 1.0))
-        q = (math.sin((1 - t) * th) * a + math.sin(t * th) * b) / math.sin(th)
-    return q / np.linalg.norm(q)
-
-
 def smoothing_radius(sigma: float) -> int:
     """Frames on each side the smoothing kernel reaches."""
     return int(math.ceil(3 * sigma)) if sigma > 0 else 0
@@ -130,17 +110,6 @@ def gaussian_kernel(sigma: float) -> np.ndarray:
         return np.ones(1)
     k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
     return k / k.sum()
-
-
-def rotvec(q: np.ndarray) -> np.ndarray:
-    """Rotation vector of a unit quaternion (wxyz)."""
-    q = q if q[0] >= 0 else -q
-    n = float(np.linalg.norm(q[1:]))
-    return np.zeros(3) if n < 1e-12 else q[1:] / n * 2 * math.atan2(n, q[0])
-
-
-def quat_conj(q: np.ndarray) -> np.ndarray:
-    return q * np.array([1.0, -1.0, -1.0, -1.0])
 
 
 @dataclass
@@ -172,9 +141,9 @@ class Pose:
 
     def blend(self, to: Pose, t: float) -> Pose:
         lerp = lambda a, b: (1 - t) * a + t * b  # noqa: E731
-        return Pose(lerp(self.root_pos, to.root_pos), slerp(self.root_quat, to.root_quat, t), lerp(self.joint_pos, to.joint_pos),
-                    lerp(self.joint_vel, to.joint_vel), lerp(self.root_lin_vel_w, to.root_lin_vel_w),
-                    lerp(self.root_ang_vel_w, to.root_ang_vel_w))
+        return Pose(lerp(self.root_pos, to.root_pos), slerp_one(self.root_quat, to.root_quat, t),
+                    lerp(self.joint_pos, to.joint_pos), lerp(self.joint_vel, to.joint_vel),
+                    lerp(self.root_lin_vel_w, to.root_lin_vel_w), lerp(self.root_ang_vel_w, to.root_ang_vel_w))
 
 
 @dataclass
@@ -318,7 +287,7 @@ class ShowSession:
         """The stand turned to the robot's heading, at its position."""
         yaw, xy = self._robot_pose()
         s = self.stand_pose
-        turn = yaw_quat(yaw - yaw_of(s.root_quat))
+        turn = quat_from_yaw(yaw - yaw_of(s.root_quat))
         return Pose(np.array([xy[0], xy[1], s.root_pos[2]]), quat_mul(turn, s.root_quat), s.joint_pos.copy(),
                     s.joint_vel.copy(), s.root_lin_vel_w.copy(), s.root_ang_vel_w.copy())
 
@@ -499,11 +468,12 @@ class ShowSession:
     @property
     def smoothing_wait(self) -> int:
         """Frames of delay the smoothing adds: its kernel's future half (r + 1); in preview mode only what the
-        lookahead does not cover (the frame the robot tracks is always fully smoothed)."""
+        lookahead does not cover (the frame the policy reads as its target is always fully smoothed: it is read
+        K - 1 steps after it was appended, at the end of the step before)."""
         r = smoothing_radius(self.cfg.smoothing)
         if r == 0:
             return 0
-        return max(0, r + 1 - self.K) if self.deferred else r + 1
+        return max(0, r + 2 - self.K) if self.deferred else r + 1
 
     @property
     def reserve(self) -> int:
@@ -528,10 +498,17 @@ class ShowSession:
 
     def _finalize(self, force: bool = False) -> None:
         """Preview mode: re-smooth the appended frames whose kernel's future has arrived (``force``: all of them,
-        with what has arrived) and rewrite those the policy has not tracked yet."""
+        with what has arrived) and rewrite those not tracked yet. The frame the next observation reads as the target
+        (``a.frame + 1``: it is taken after this step) is re-smoothed with what has arrived even when its future has
+        not (a stall, the stream's end): the policy would else read it as appended, smoothed with less than the
+        buffer holds by now."""
         r = smoothing_radius(self.cfg.smoothing)
         t, a = self.track, self.agent
-        while self._pending and (force or self.newest is None or self._pending[0].seq + r + 1 <= self.newest):
+
+        def due(p: _Provisional) -> bool:
+            return force or self.newest is None or p.seq + r + 1 <= self.newest or p.index <= a.frame + 1
+
+        while self._pending and due(self._pending[0]):
             p = self._pending.popleft()
             if r == 0 or self._frame(p.seq) is None:  # smoothing off since, or its frames are gone
                 continue
@@ -581,8 +558,8 @@ class ShowSession:
         """The frame of ``seq``, or the nearest earlier one buffered (a dropped frame holds its predecessor)."""
         if seq in self._buf:
             return self._buf[seq]
-        earlier = [s for s in self._buf if s <= seq]
-        return self._buf[max(earlier)] if earlier else None
+        earlier = max((s for s in self._buf if s <= seq), default=None)
+        return None if earlier is None else self._buf[earlier]
 
     def _live_pose(self, frame, align=None) -> Pose:
         idx, fill = self._joint_map
@@ -591,7 +568,7 @@ class ShowSession:
         c, s = math.cos(yaw), math.sin(yaw)
         R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         pos = R @ (frame.root_pos_w - np.array([person_xy[0], person_xy[1], 0.0])) + np.array([robot_xy[0], robot_xy[1], 0.0])
-        quat = quat_mul(yaw_quat(yaw), frame.root_quat_w / np.linalg.norm(frame.root_quat_w))
+        quat = quat_mul(quat_from_yaw(yaw), frame.root_quat_w / np.linalg.norm(frame.root_quat_w))
         return Pose(pos, quat, q, qd, R @ frame.root_lin_vel_w, R @ frame.root_ang_vel_w)
 
     def _realign(self, frame) -> None:
@@ -723,8 +700,7 @@ class ShowSession:
                 self.stage.log("person lost or out of the zone: holding the last pose" if not frame.valid else "person found again",
                                "warning" if not frame.valid else "info")
         self.lost = not frame.valid
-        lag = (self.newest - self.played) if self.newest is not None and self.played is not None else 0
-        delay = (self.K + max(lag, 0)) * self.dt * 1000
+        lag, delay = self.lag, self.delay_ms
         stats = self.bridge.stats if self.bridge else {}
         latency = delay + float(frame.sample_age_ms or 0.0) + float(stats.get("capture_to_pose_ms") or 0.0)
         self.frame_info = {"seq": frame.seq, "epoch": frame.heading_epoch, "sample_age_ms": frame.sample_age_ms,
@@ -769,10 +745,6 @@ class ShowSession:
         if self.mode in ("entering", "live") and self.newest is not None and self._buf:
             self.played = max(self.newest - self.reserve, min(self._buf))
             self._blend_from_head(self.cfg.entry_blend_s)
-
-    def realign(self) -> None:
-        """Re-capture the heading / origin at the next frame (after a rezero, the bridge's epoch does this)."""
-        self._epoch = None
 
     # ------------------------------------------------------------------ state
 

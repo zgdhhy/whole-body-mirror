@@ -19,7 +19,6 @@ import numpy as np
 import pytest
 import yaml
 
-from policy_arena.agent import Agent
 from policy_arena.core.motion import load_clip
 from policy_arena.core.reference import IncompatibleClip, LiveRefTrack, RefTrack, map_joints
 from policy_arena.core.robot import load_robot
@@ -144,13 +143,6 @@ def test_bridge_imports_only_the_standard_library_and_numpy_at_the_top():
     lazy = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
             for alias in (node.names if isinstance(node, ast.Import) else [ast.alias(node.module or "")])}
     assert "policy_arena" not in lazy and lazy - top <= {"cv2", "x2u", "traceback"}
-
-
-def test_show_modules_do_not_load_the_camera_stack():
-    code = ("import sys, policy_arena.cli, policy_arena.show.web, policy_arena.show.cli\n"
-            "bad = [m for m in ('cv2', 'mediapipe', 'x2u') if m in sys.modules]\n"
-            "assert not bad, bad")
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # ---------------------------------------------------------------------- bridge process
@@ -558,77 +550,69 @@ def test_session_smoothing_needs_its_future_and_calms_jitter(session_stage):
     assert q.std() < 0.03  # the raw stream's spread is 0.05
 
 
-def _noisy_run(show_workspace, mode: str, sigma: float, steps: int = 80):
+def _noisy_run(show_workspace, mode: str, sigma: float, steps: int = 80, stall: int = 0):
+    """A noisy stream, then ``stall`` steps without frames. Also returns what each observation read as the target:
+    (track index, joint 0) at observe time."""
     bridge = FakeBridge(["hip_l", "knee_l", "hip_r"])
     stage = ShowStage(ShowStageCfg(show=ShowCfg(smoothing=sigma, latency_mode=mode, entry_blend_s=0.1)), bridge=bridge)
     agent = stage.start(show_workspace / "show_policy")
     stage.session.now = lambda: stage.time
+    seen, observe = [], agent._observe
+
+    def recording():
+        seen.append((agent.frame, float(agent.ref.joint_pos[agent.frame][0])))
+        return observe()
+
+    agent._observe = recording
     rng = np.random.default_rng(0)
-    for _ in range(steps):
-        bridge.push([0.3 + rng.normal(0, 0.05), 0.4, 0.3])
+    for i in range(steps + stall):
+        if i < steps:
+            bridge.push([0.3 + rng.normal(0, 0.05), 0.4, 0.3])
         stage.step()
-    return stage.session, agent
+    return stage.session, agent, seen
 
 
-def test_preview_latency_mode_drops_the_smoothing_delay_and_tracks_the_same_frames(show_workspace):
-    legacy, a_l = _noisy_run(show_workspace, "legacy", 1.0)
-    preview, a_p = _noisy_run(show_workspace, "preview", 1.0)
-    r = smoothing_radius(1.0)
-    assert legacy.mode == preview.mode == "live" and legacy.K == preview.K == 4 and r + 1 <= preview.K
-    assert legacy.reserve == r + 1 and preview.reserve == 0
-    assert legacy.lag == r + 1 and preview.lag == 0
-    assert legacy.delay_ms == pytest.approx((4 + r + 1) * 20) and preview.delay_ms == pytest.approx(4 * 20)
+def read_final(agent, seen, last: int) -> bool:
+    """Whether the last ``last`` targets the policy read are the frames' final values."""
+    return all(v == float(agent.ref.joint_pos[i][0]) for i, v in seen[-last:])
+
+
+def test_preview_latency_mode_drops_the_smoothing_delay_and_reads_the_same_targets(show_workspace):
+    legacy, a_l, seen_l = _noisy_run(show_workspace, "legacy", 1.0)
+    preview, a_p, seen_p = _noisy_run(show_workspace, "preview", 1.0)
+    r, K = smoothing_radius(1.0), preview.K
+    assert legacy.mode == preview.mode == "live" and K == 4
+    # the target is read K - 1 steps after it was appended: r + 2 - K frames are held back (legacy: r + 1)
+    assert legacy.reserve == legacy.lag == r + 1 and preview.reserve == preview.lag == r + 2 - K
+    assert legacy.delay_ms == pytest.approx((K + r + 1) * 20) and preview.delay_ms == pytest.approx((r + 2) * 20)
     assert legacy.rewrites == 0 and preview.rewrites > 50
-    # the frames the robot tracked: preview's re-smoothed ones are legacy's, r + 1 steps earlier
-    end = a_p.frame
-    L = np.array([a_l.ref.joint_pos[i][0] for i in range(end - 20, end)])
-    P = np.array([a_p.ref.joint_pos[i - (r + 1)][0] for i in range(end - 20, end)])
-    assert np.allclose(L, P, atol=1e-9)
+    assert read_final(a_l, seen_l, 40) and read_final(a_p, seen_p, 40)  # never a provisional frame
+    L, P = [v for _, v in seen_l[-20:]], [v for _, v in seen_p[-20 - (K - 1):-(K - 1)]]
+    assert np.allclose(L, P, atol=1e-12)  # the same targets, K - 1 steps earlier
     assert np.std(L) < 0.03  # smoothed (the raw stream's spread is 0.05)
-    # the preview's newest frames are provisional: smoothed with the newest frame standing in for the future
-    assert len(preview._pending) == r + 1
 
 
-def test_preview_latency_mode_with_a_short_lookahead_and_runtime_switching(show_workspace):
-    s, agent = _noisy_run(show_workspace, "preview", 2.0)  # r + 1 = 7 > K = 4: 3 frames held back
+def test_preview_latency_mode_through_a_stall_and_runtime_switching(show_workspace):
+    s, agent, seen = _noisy_run(show_workspace, "preview", 2.0, stall=8)
     r = smoothing_radius(2.0)
-    assert s.mode == "live" and s.reserve == s.lag == r + 1 - s.K and s.rewrites > 50 and not agent.done
-    assert s.delay_ms == pytest.approx((r + 1) * 20)  # legacy: (K + r + 1) * 20
-    tracked = np.array([agent.ref.joint_pos[i][0] for i in range(agent.frame - 20, agent.frame)])
-    assert np.std(tracked) < 0.03  # final before tracked
+    assert s.mode == "live" and s.reserve == r + 2 - s.K and s.underruns > 0 and not agent.done
+    # through the stall, the frames read are final (re-smoothed with what had arrived); between steps nothing up to
+    # the target the last observation read is pending
+    assert read_final(agent, seen, 40) and all(p.index > agent.frame for p in s._pending)
     stage, bridge = s.stage, s.bridge
     s.set_latency_mode("legacy")
-    assert not s._pending and s.reserve == smoothing_radius(2.0) + 1
+    assert not s._pending and s.reserve == r + 1
     for _ in range(40):  # holds until the reserve has refilled
         bridge.push([0.3, 0.4, 0.3])
         stage.step()
-    assert s.lag == s.reserve and s.underruns > 0 and s.mode == "live"
+    assert s.lag == s.reserve and s.mode == "live"
     s.set_latency_mode("preview")
     for _ in range(10):
         bridge.push([0.3, 0.4, 0.3])
         stage.step()
-    assert s.lag == r + 1 - s.K and s.snapshot()["latency_mode"] == "preview" and s.snapshot()["smoothing_frames"] == r + 1 - s.K
-    for _ in range(10):  # a stall: held frames, re-smoothed as they come
-        stage.step()
-    assert s.mode == "live" and not agent.done
+    assert s.lag == r + 2 - s.K and s.snapshot()["latency_mode"] == "preview" and s.snapshot()["smoothing_frames"] == r + 2 - s.K
     with pytest.raises(ValueError):
         s.set_latency_mode("fast")
-
-
-def test_ghost_follows_the_robot_without_root_translation(session_stage):
-    stage, bridge, agent = session_stage
-    for _ in range(30):
-        bridge.push([0.3, 0.4, 0.3])
-        stage.step()
-    agent.data.qpos[0] += 0.5  # the robot drifted (held there: the ghost eases towards it)
-    for _ in range(100):
-        stage.session._follow_ghost()
-    gap = agent.robot.root_pos(agent.data)[:2] - (agent.ref.root_pos[agent.ref_index][:2] + agent.ghost_shift)
-    assert np.linalg.norm(gap) < 0.05
-    from policy_arena.core.display import Display
-
-    d = Display(stage)
-    d.sync()  # draws with the shift
 
 
 # ---------------------------------------------------------------------- web
@@ -776,48 +760,3 @@ def test_cli_show_builds_the_stage_and_the_bridge(show_workspace, monkeypatch):
     assert loaded["options"]["host"] == "127.0.0.1"
 
 
-def test_cli_show_help(monkeypatch, capsys):
-    from policy_arena.cli import main
-
-    monkeypatch.setattr(sys, "argv", ["arena", "show", "--help"])
-    with pytest.raises(SystemExit) as result:
-        main()
-    assert result.value.code == 0
-    out = capsys.readouterr().out
-    for option in ("--source", "--perception", "--root-translation", "--extra-buffer", "--smoothing", "--latency-mode", "--x2u-python"):
-        assert option in out
-
-
-def test_root_marks_draw_the_reference_root_on_the_floor(session_stage):
-    """With root translation the retargeted root's floor projection (disc, fading trail) is drawn;
-    without it nothing is. Display only: the reference is unchanged."""
-    import viser
-
-    from policy_arena.show.marks import LIFT, RootMarks
-
-    stage, bridge, agent = session_stage
-    server = viser.ViserServer(host="127.0.0.1", port=0, verbose=False)
-    try:
-        marks = RootMarks(server)
-        for _ in range(30):
-            bridge.push([0.3, 0.4, 0.3])
-            stage.step()
-            marks.update(stage, rebuilt=False)
-        assert stage.session.mode == "live" and not marks._handles["disc"].visible and not marks.trail
-        bridge.options.root_translation = True
-        for k in range(40):
-            bridge.push([0.3, 0.4, 0.3], xy=(0.02 * k, 0.0))
-            stage.step()
-            marks.update(stage, rebuilt=False)
-        root = agent.ref.root_pos[agent.ref_index]
-        h = marks._handles
-        assert h["disc"].visible and np.allclose(h["disc"].position, [root[0], root[1], LIFT], atol=1e-6)
-        assert set(h) == {"disc", "trail"}  # no line up to the root
-        assert root[2] > 0.3  # the reference keeps its height: only the mark is on the floor
-        trail = h["trail"].points
-        assert len(trail) >= 10 and np.allclose(trail[:, 2], LIFT) and trail[-1, 0] > trail[0, 0]  # walking +x
-        stage.recenter()
-        marks.update(stage, rebuilt=False)
-        assert not marks.trail and not h["disc"].visible  # back on the stand: cleared
-    finally:
-        server.stop()

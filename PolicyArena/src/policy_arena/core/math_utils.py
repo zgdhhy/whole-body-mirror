@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 GRAVITY_DIR = np.array([0.0, 0.0, -1.0])
@@ -52,6 +54,49 @@ def yaw_quat(q: np.ndarray) -> np.ndarray:
     out[..., 0] = np.cos(yaw / 2)
     out[..., 3] = np.sin(yaw / 2)
     return out
+
+
+# Single quaternions (the live show's per-frame math).
+
+
+def yaw_of(q) -> float:
+    """Heading (rad) of one quaternion."""
+    w, x, y, z = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def quat_from_yaw(yaw: float) -> np.ndarray:
+    return np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
+
+
+def quat_from_rotvec(rv) -> np.ndarray:
+    a = float(np.linalg.norm(rv))
+    return np.array([1.0, 0, 0, 0]) if a < 1e-12 else np.concatenate([[math.cos(a / 2)], math.sin(a / 2) * rv / a])
+
+
+def rotvec(q) -> np.ndarray:
+    """Rotation vector of one unit quaternion."""
+    q = q if q[0] >= 0 else -q
+    n = float(np.linalg.norm(q[1:]))
+    return np.zeros(3) if n < 1e-12 else q[1:] / n * 2 * math.atan2(n, q[0])
+
+
+def quat_rotate(q, v) -> np.ndarray:
+    """v rotated by one quaternion as q v q* (quat_apply's arithmetic differs in the last bits)."""
+    return quat_mul(quat_mul(q, np.concatenate([[0.0], v])), quat_conj(q))[1:]
+
+
+def slerp_one(a: np.ndarray, b: np.ndarray, t: float) -> np.ndarray:
+    """Slerp between two quaternions (``slerp`` is row-wise)."""
+    d = float(np.dot(a, b))
+    if d < 0:
+        b, d = -b, -d
+    if d > 0.9995:
+        q = a + t * (b - a)
+    else:
+        th = math.acos(min(d, 1.0))
+        q = (math.sin((1 - t) * th) * a + math.sin(t * th) * b) / math.sin(th)
+    return q / np.linalg.norm(q)
 
 
 def projected_gravity(q: np.ndarray) -> np.ndarray:

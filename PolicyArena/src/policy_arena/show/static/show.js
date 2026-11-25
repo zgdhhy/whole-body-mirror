@@ -344,7 +344,8 @@
     if (id === 'smoothing') {
       const level = (state?.smoothing_levels || [0, 1, 2, 3])[v] ?? 0;
       const r1 = Math.ceil(3 * level) + 1;
-      const extra = state?.playback?.latency_mode === 'preview' ? Math.max(0, r1 - (state.playback.lookahead || 0)) : r1;
+      // preview: the target frame is read K - 1 steps after it was appended (session.smoothing_wait)
+      const extra = state?.playback?.latency_mode === 'preview' ? Math.max(0, r1 + 1 - (state.playback.lookahead || 0)) : r1;
       return t('smooth_' + level) + (level ? ' · +' + ms(extra * dt * 1000) : '');
     }
     return ms(v * dt * 1000);

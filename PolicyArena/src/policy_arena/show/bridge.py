@@ -65,8 +65,6 @@ MAX_PAYLOAD = 16 * 1024 * 1024
 
 HELLO, FRAME, CAMERA, STATS, EOS, ERROR, ZONE = 1, 2, 3, 4, 5, 6, 7
 COMMAND = 16
-TYPES = {HELLO: "hello", FRAME: "frame", CAMERA: "camera", STATS: "stats", EOS: "eos", ERROR: "error", ZONE: "zone",
-         COMMAND: "command"}
 
 OUTPUT_HZ = 50.0
 # A small grey JPEG (16 x 9): the replay source's camera image.
@@ -413,7 +411,8 @@ def run_x2u(args, link: Link) -> None:
                         zone_sent, zone_at = snap, now
                         link.send(pack_json(ZONE, snap))
                 latest = pipe.state.latest
-                valid = latest is not None and now - latest.stamp_s <= pipe.lost_after_s
+                # as reference_frame: fresh, and the person in the play zone (M6)
+                valid = latest is not None and now - latest.stamp_s <= pipe.lost_after_s and latest.inside
                 if args.camera_fps > 0 and now - camera_at >= 1.0 / args.camera_fps:
                     camera_at = now
                     img = vf.image_bgr

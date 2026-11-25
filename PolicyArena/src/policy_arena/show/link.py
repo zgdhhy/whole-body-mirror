@@ -27,7 +27,6 @@ from policy_arena.show import bridge as wire
 BRIDGE = Path(wire.__file__).resolve()
 HELLO_TIMEOUT = 120.0  # loading PEAR's weights onto the GPU takes a while
 STALL_AFTER = 3.0  # seconds without any message (STATS is a 1 Hz heartbeat)
-SOURCE_KINDS = ("webcam:", "ros", "video:", "replay:")
 ROS_TOPIC = "/x2u/camera/image_raw/compressed"  # x2u.live.sources.ROS_TOPIC (x2u.camera.node)
 
 

@@ -11,8 +11,9 @@ import mujoco
 import numpy as np
 import pytest
 
+from policy_arena.core.math_utils import quat_from_rotvec, quat_mul, quat_rotate
 from policy_arena.core.robot import Robot, load_robot_spec
-from policy_arena.show.footlock import FootLock, FootLockCfg, qmul, qrot, quat_of
+from policy_arena.show.footlock import FootLock, FootLockCfg
 from policy_arena.show.session import Pose, ShowSession
 
 X2 = Path(__file__).resolve().parents[1] / "assets" / "agibot-x2-ultra"
@@ -30,9 +31,9 @@ def leaned(lock: FootLock, stand: Pose, deg: float) -> Pose:
     """The stand turned forward by ``deg`` about its ankle midpoint (the X2 faces +x)."""
     feet, _ = lock._fk(stand.root_pos, stand.root_quat, stand.joint_pos)
     pivot = feet.mean(0)
-    q = quat_of(np.array([0.0, math.radians(deg), 0.0]))
+    q = quat_from_rotvec(np.array([0.0, math.radians(deg), 0.0]))
     z = np.zeros(3)
-    return Pose(pivot + qrot(q, stand.root_pos - pivot), qmul(q, stand.root_quat), stand.joint_pos.copy(),
+    return Pose(pivot + quat_rotate(q, stand.root_pos - pivot), quat_mul(q, stand.root_quat), stand.joint_pos.copy(),
                 np.zeros_like(stand.joint_pos), z, z.copy())
 
 

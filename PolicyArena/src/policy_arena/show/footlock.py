@@ -48,6 +48,16 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from policy_arena.core.math_utils import (
+    quat_conj,
+    quat_from_rotvec,
+    quat_from_yaw,
+    quat_mul,
+    quat_rotate,
+    rotvec,
+    yaw_of,
+)
+
 SIDES = ("left", "right")
 LEG = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
 
@@ -91,41 +101,6 @@ class FootLockCfg:
     max_drop: float = 0.12  # m
 
 
-def yaw_of(q) -> float:
-    w, x, y, z = q
-    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-
-
-def yaw_quat(yaw: float) -> np.ndarray:
-    return np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
-
-
-def qmul(a, b) -> np.ndarray:
-    aw, ax, ay, az = a
-    bw, bx, by, bz = b
-    return np.array([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
-                     aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw])
-
-
-def qconj(q) -> np.ndarray:
-    return q * np.array([1.0, -1.0, -1.0, -1.0])
-
-
-def quat_of(rv) -> np.ndarray:
-    a = float(np.linalg.norm(rv))
-    return np.array([1.0, 0, 0, 0]) if a < 1e-12 else np.concatenate([[math.cos(a / 2)], math.sin(a / 2) * rv / a])
-
-
-def qrot(q, v) -> np.ndarray:
-    return qmul(qmul(q, np.concatenate([[0.0], v])), qconj(q))[1:]
-
-
-def rotvec(q) -> np.ndarray:
-    q = q if q[0] >= 0 else -q
-    n = float(np.linalg.norm(q[1:]))
-    return np.zeros(3) if n < 1e-12 else q[1:] / n * 2 * math.atan2(n, q[0])
-
-
 def has_legs(robot) -> bool:
     """Whether the robot has the X2's leg joints and ankle bodies the lock works on."""
     names = set(robot.joint_names)
@@ -150,6 +125,7 @@ class _Foot:
         self.speed = 0.0
         self.release_left = 0  # frames of blending back to the raw leg
         self.release_from = None  # leg joints at the release
+        self.last_leg = None  # leg joints of the last locked frame (where a release starts)
 
 
 class FootLock:
@@ -168,7 +144,7 @@ class FootLock:
         # The stand: floor height of the foot frames and their flat orientation (heading removed).
         pos, quat = self._fk(stand_pose.root_pos, stand_pose.root_quat, stand_pose.joint_pos)
         self.floor_z = float(pos[:, 2].mean())
-        self.flat = [qmul(yaw_quat(-yaw_of(q)), q) for q in quat]
+        self.flat = [quat_mul(quat_from_yaw(-yaw_of(q)), q) for q in quat]
         self.feet_state = [_Foot(), _Foot()]
         self.shift = np.zeros(3)
         self.tilt = np.zeros(3)  # balance rotation (world rotation vector) about the locked feet
@@ -216,7 +192,7 @@ class FootLock:
         err = np.inf
         for _ in range(c.iters):
             self._set(root_pos, root_quat, q)
-            e = np.concatenate([target_pos - self.d.xpos[body], rotvec(qmul(target_quat, qconj(self.d.xquat[body])))])
+            e = np.concatenate([target_pos - self.d.xpos[body], rotvec(quat_mul(target_quat, quat_conj(self.d.xquat[body])))])
             err = float(np.linalg.norm(e[:3]))
             if err < 1e-4 and np.linalg.norm(e[3:]) < 1e-3:
                 break
@@ -261,7 +237,7 @@ class FootLock:
                     f.lock_base, f.sq, f.locked_at = f.lock_pos.copy(), np.zeros(3), self.stats["frames"]
                     f.raw_lp = xy.copy()
                     yaw = yaw_of(raw_quat[s])
-                    f.lock_quat = qmul(yaw_quat(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
+                    f.lock_quat = quat_mul(quat_from_yaw(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
                     f.release_left = 0
         locked = [s for s, f in enumerate(self.feet_state) if f.locked]
         if c.settle:
@@ -276,11 +252,11 @@ class FootLock:
         root_quat = pose.root_quat.copy()
         if c.balance and np.any(self.tilt):
             # The tilt turns the whole reference about the locked feet; the legs are re-solved below.
-            rq = quat_of(self.tilt)
+            rq = quat_from_rotvec(self.tilt)
             feet = [self.feet_state[s].lock_pos for s in locked] if locked else list(raw_pos + self.shift)
             pivot = np.mean(feet, axis=0)
-            root_pos = pivot + qrot(rq, root_pos - pivot)
-            root_quat = qmul(rq, root_quat)
+            root_pos = pivot + quat_rotate(rq, root_pos - pivot)
+            root_quat = quat_mul(rq, root_quat)
         if c.balance and np.any(self.sway):
             root_pos = root_pos + self.sway  # the body keeps its orientation; the legs are re-solved below
         q = pose.joint_pos.copy()
@@ -304,7 +280,7 @@ class FootLock:
         for s, f in enumerate(self.feet_state):
             if not f.locked and f.release_left > 0:
                 if f.release_from is None:
-                    f.release_from = getattr(f, "last_leg", q[self.legs[s]].copy())
+                    f.release_from = f.last_leg if f.last_leg is not None else q[self.legs[s]].copy()
                 n = max(1, round(c.release_s / self.dt))
                 t = 1 - f.release_left / n
                 q[self.legs[s]] = (1 - t) * f.release_from + t * q[self.legs[s]]
