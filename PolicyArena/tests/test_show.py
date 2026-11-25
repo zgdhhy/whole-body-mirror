@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -155,6 +156,35 @@ def wait(predicate, timeout=10.0):
             return True
         time.sleep(0.05)
     return False
+
+
+def test_camera_backpressure_keeps_reference_channel_and_latest_preview():
+    main_reader, main_writer = socket.socketpair()
+    camera_reader, camera_writer = socket.socketpair()
+    with main_reader, camera_reader:
+        main_reader.settimeout(2)
+        camera_reader.settimeout(2)
+        camera_writer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        link = wire.Link(main_writer, camera_writer)
+        try:
+            preview = wire.pack_camera(1, {}, b"x" * 65536)
+            link.send_camera(preview)
+            assert camera_reader.recv(1, socket.MSG_PEEK) == preview[:1]
+            link.send_camera(wire.pack_camera(2, {}, b"older"))
+            link.send_camera(wire.pack_camera(3, {}, b"latest"))
+
+            reference = wire.pack_frame(1, 1, True, 0, 0, [0], [0], [0, 0, 0], [1, 0, 0, 0],
+                                        [0, 0, 0], [0, 0, 0])
+            link.send(reference)
+            assert main_reader.recv(len(reference), socket.MSG_WAITALL) == reference
+
+            reader = wire.Reader()
+            messages = []
+            while len(messages) < 2:
+                messages.extend(reader.feed(camera_reader.recv(65536)))
+            assert [wire.unpack_camera(payload)[0] for kind, payload in messages if kind == wire.CAMERA] == [1, 3]
+        finally:
+            link.close()
 
 
 def test_bridge_process_streams_a_replay_clip(show_workspace):
@@ -514,7 +544,9 @@ def test_web_round_commands(show_workspace, session_stage):
         ShowController(stage, bridge).dispatch({"command": "round_start"})
     stage, bridge, agent = round_stage(show_workspace, trigger="button")
     controller = ShowController(stage, bridge)
+    controller.paused = True
     assert controller.dispatch({"command": "round_start"}) == {"ok": True, "message": "running", "changed": True}
+    assert not controller.paused
     assert controller.camera_request
     assert controller.dispatch({"command": "round_start"})["changed"] is False
     assert controller.dispatch({"command": "round_stop"}) == {"ok": True, "message": "idle", "changed": True}

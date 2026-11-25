@@ -71,7 +71,7 @@ class Show:
     """what starts a round of the show: zone (the page's start button, or a new person standing in the calibrated
     standing zone ~3.5 s; without a zone file: the button only) | button | auto (no rounds: follow whoever is seen,
     no time limit, a fall resets where the robot fell). A round ends after round_s or with the stop button"""
-    round_s: float = 100.0
+    round_s: float = 500.0
     """a round's length in seconds (0: until the stop button)"""
     zone_file: str = "default"
     """the standing zone (actor_zone.yaml, drawn with x2u-calib; default: x2ultra/config/actor_zone/actor_zone.yaml;

@@ -131,6 +131,7 @@ class BridgeProcess:
         self._camera_version = 0
         self._proc: subprocess.Popen | None = None
         self._sock: socket.socket | None = None
+        self._camera_sock: socket.socket | None = None
         self._threads: list[threading.Thread] = []
         self._last_rx = 0.0
         self._started_at = 0.0
@@ -184,23 +185,32 @@ class BridgeProcess:
             python = self.python
             if self.options.source.startswith("replay:"):
                 python = Path(sys.executable)  # the replay source needs numpy only
-            ours, theirs = socket.socketpair()
+            ours = camera_ours = None
             try:
-                self._proc = subprocess.Popen(
-                    [str(python), "-I", str(BRIDGE), "--fd", str(theirs.fileno()), *self.options.args()],
-                    pass_fds=(theirs.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE, start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+                ours, theirs = socket.socketpair()
+                with theirs:
+                    camera_ours, camera_theirs = socket.socketpair()
+                    with camera_theirs:
+                        fd, camera_fd = theirs.fileno(), camera_theirs.fileno()
+                        self._proc = subprocess.Popen(
+                            [str(python), "-I", str(BRIDGE), "--fd", str(fd), "--camera-fd", str(camera_fd),
+                             *self.options.args()], pass_fds=(fd, camera_fd), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
+                            env={**os.environ, "PYTHONUNBUFFERED": "1"})
             except OSError as e:
-                ours.close()
+                for sock in (ours, camera_ours):
+                    if sock is not None:
+                        sock.close()
                 self._state, self.error = "error", f"cannot start the bridge: {e}"
                 self.on_log(f"bridge: {self.error}", "error")
                 return
-            finally:
-                theirs.close()
             self._sock = ours
+            self._camera_sock = camera_ours
             self._state = "starting"
             generation = self.generation
             self._threads = [threading.Thread(target=self._read, args=(ours, generation), name="bridge-reader", daemon=True),
+                             threading.Thread(target=self._read_camera, args=(camera_ours, generation),
+                                              name="bridge-preview-reader", daemon=True),
                              threading.Thread(target=self._read_log, args=(self._proc,), name="bridge-log", daemon=True)]
             for t in self._threads:
                 t.start()
@@ -208,8 +218,8 @@ class BridgeProcess:
 
     def stop(self, timeout: float = 2.0) -> None:
         with self.lock:
-            proc, sock, threads = self._proc, self._sock, self._threads
-            self._proc, self._sock, self._threads = None, None, []
+            proc, sock, camera_sock, threads = self._proc, self._sock, self._camera_sock, self._threads
+            self._proc, self._sock, self._camera_sock, self._threads = None, None, None, []
             if proc is None:
                 return
             self._state = "stopped"
@@ -233,12 +243,13 @@ class BridgeProcess:
                     except subprocess.TimeoutExpired:
                         continue
         finally:
-            if sock is not None:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                sock.close()
+            for channel in (sock, camera_sock):
+                if channel is not None:
+                    try:
+                        channel.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    channel.close()
             for t in threads:
                 if t is not threading.current_thread():
                     t.join(timeout=1)
@@ -311,9 +322,6 @@ class BridgeProcess:
                         self._last_rx = now
                         if kind == wire.FRAME and names:
                             self._frames.append((generation, wire.unpack_frame(payload, len(names)), now))
-                        elif kind == wire.CAMERA:
-                            self._camera_version += 1
-                            self._camera = (self._camera_version, payload)
                         elif kind == wire.STATS:
                             self.stats = json.loads(payload)
                         elif kind == wire.HELLO:
@@ -342,6 +350,22 @@ class BridgeProcess:
                     self.error = f"bridge protocol: {e}"
         finally:
             self._ended(generation)
+
+    def _read_camera(self, sock: socket.socket, generation: int) -> None:
+        reader = wire.Reader()
+        try:
+            while data := sock.recv(1 << 20):
+                for kind, payload in reader.feed(data):
+                    if kind == wire.CAMERA:
+                        with self.lock:
+                            if generation != self.generation or sock is not self._camera_sock:
+                                return
+                            self._camera_version += 1
+                            self._camera = (self._camera_version, payload)
+        except (OSError, wire.ProtocolError):
+            pass
+        finally:
+            sock.close()
 
     def _read_log(self, proc: subprocess.Popen) -> None:
         last = 0.0

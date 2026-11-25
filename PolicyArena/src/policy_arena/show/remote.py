@@ -25,6 +25,7 @@ from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
 from policy_arena.show.marks import RootMarks, root_mark
+from policy_arena.show.recordings import save_recording
 from policy_arena.show.session import SMOOTHING
 from policy_arena.show.web import (
     MAX_EXTRA_BUFFER,
@@ -209,6 +210,8 @@ class RemoteController(StageController):
         result = self._forward(payload)
         if name in ('recenter', 'policy', 'round_start'):
             self.camera_request = True  # the robot is back at the origin
+        if name == 'round_start' and result and result.get('changed'):
+            self.paused = False
         return result
 
     def _forward(self, payload: dict):
@@ -297,7 +300,7 @@ class RemotePage(WebApp):
             release_memory()
 
     def routes(self) -> list:
-        return [web.get('/api/camera', self.camera_socket)]
+        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording)]
 
     async def camera_socket(self, request):
         return await stream_camera(request, lambda: self._camera, lambda: self.stopped)

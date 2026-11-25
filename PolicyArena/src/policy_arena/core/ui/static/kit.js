@@ -180,24 +180,51 @@
   }
 
   // ---------------------------------------------------------- dropdowns
-  function Dropdowns() {
+  function Dropdowns({ floating = false } = {}) {
     const entries = [];
     function sync(entry) {
-      const { select, button, wrap } = entry;
+      const { select, button, list, wrap } = entry;
       const option = select.options[select.selectedIndex];
-      text($('.dropdown-label', button), option ? option.textContent : '—');
+      const caption = option ? (floating ? option.label : option.textContent) : '';
+      text($('.dropdown-label', button), caption || '—');
       button.disabled = select.disabled;
       wrap.hidden = select.hidden;
       const label = $('label[for="' + select.id + '"]');
       const name = (label && ($('[data-i18n]', label) || label).textContent) || '';
-      button.setAttribute('aria-label', name ? name + ': ' + (option?.textContent || '') : option?.textContent || '');
+      button.setAttribute('aria-label', [name, caption].filter(Boolean).join(': '));
+      if (floating) {
+        button.title = caption;
+        list.setAttribute('aria-label', name);
+        if (button.disabled || wrap.hidden) close(entry);
+      }
+    }
+    function position(entry) {
+      const { button, list, wrap } = entry;
+      const rect = button.getBoundingClientRect();
+      const viewport = document.documentElement;
+      const margin = 10, gap = 6;
+      const width = Math.min(Math.max(rect.width, 192 * rootScale()), viewport.clientWidth - 2 * margin);
+      const left = wrap.classList.contains('right') ? rect.right - width : rect.left;
+      list.style.width = width + 'px';
+      list.style.left = Math.max(margin, Math.min(left, viewport.clientWidth - width - margin)) + 'px';
+      list.style.maxHeight = '';
+      const above = rect.top - gap - margin, below = viewport.clientHeight - rect.bottom - gap - margin;
+      const up = below < list.offsetHeight && above > below;
+      const room = up ? above : below;
+      list.style.maxHeight = Math.min(list.offsetHeight, Math.max(0, room)) + 'px';
+      list.style.top = (up ? rect.top - gap - list.offsetHeight : rect.bottom + gap) + 'px';
     }
     function open(entry) {
       entries.forEach((other) => other !== entry && close(other));
       const { select, button, list } = entry;
-      list.innerHTML = Array.from(select.options).map((option) => '<li role="option" tabindex="-1" data-value="' + escapeHTML(option.value) +
-        '" aria-selected="' + (option.value === select.value) + '">' + escapeHTML(option.textContent) + '</li>').join('');
+      list.innerHTML = Array.from(select.options).map((option) => {
+        const label = escapeHTML(option.textContent), detail = option.dataset.detail;
+        return '<li role="option" tabindex="-1" data-value="' + escapeHTML(option.value) +
+          '" aria-selected="' + (option.value === select.value) + '">' +
+          (floating && detail ? '<span>' + label + '</span><small>' + escapeHTML(detail) + '</small>' : label) + '</li>';
+      }).join('');
       list.hidden = false;
+      if (floating && document.documentElement.clientWidth) position(entry);
       button.setAttribute('aria-expanded', 'true');
       ($('[aria-selected="true"]', list) || $('[role="option"]', list))?.focus();
     }
@@ -228,10 +255,19 @@
         items[next]?.focus();
       }
     }
+    if (floating) {
+      document.addEventListener('scroll', (event) => {
+        entries.forEach((entry) => {
+          if (!entry.list.contains(event.target)) close(entry);
+        });
+      }, { capture: true, passive: true });
+      window.addEventListener('resize', () => entries.forEach((entry) => close(entry)));
+    }
     return {
       enhance(select, placement = 'down') {
         const wrap = document.createElement('div');
         wrap.className = 'dropdown ' + placement;
+        if (floating) wrap.classList.add('floating');
         select.parentNode.insertBefore(wrap, select);
         wrap.appendChild(select);
         select.classList.add('dropdown-native');

@@ -702,9 +702,11 @@ class ShowSession:
         self.lost = not frame.valid
         lag, delay = self.lag, self.delay_ms
         stats = self.bridge.stats if self.bridge else {}
-        latency = delay + float(frame.sample_age_ms or 0.0) + float(stats.get("capture_to_pose_ms") or 0.0)
+        # Use the arrival time: the frame has already waited in the playout buffer by now.
+        transport = max(0.0, (time.time_ns() - frame.stamp_ns) / 1e6 - (time.monotonic() - received) * 1000)
+        latency = delay + float(frame.sample_age_ms or 0.0) + float(stats.get("capture_to_pose_ms") or 0.0) + transport
         self.frame_info = {"seq": frame.seq, "epoch": frame.heading_epoch, "sample_age_ms": frame.sample_age_ms,
-                           "transport_ms": max(0.0, (time.time_ns() - frame.stamp_ns) / 1e6)}
+                           "transport_ms": transport}
         h = self.history
         h["time"].append(self.stage.time)
         h["delay_ms"].append(delay)

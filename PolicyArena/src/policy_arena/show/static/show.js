@@ -8,20 +8,31 @@
   const translations = {  // shared strings come from ArenaKit.translations
     brand: ['实时演示', 'Live Show'], export: ['导出诊断', 'Export diagnostics'], help: ['键盘与相机', 'Keyboard and camera'],
     toggle_camera: ['摄像头', 'Camera'], camera_head: ['摄像头', 'Camera'], camera_image: ['摄像头画面', 'Camera image'],
-    no_camera: ['没有画面', 'No image'], overlay: ['叠加显示', 'Overlay'], skeleton: ['骨架', 'Skeleton'], box: ['人物框', 'Box'], status: ['状态', 'Status'],
-    source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['跟随人的走动', 'Follow walking (root translation)'],
-    video_file: ['视频文件…', 'Video file…'], replay_clip: ['动作片段', 'Clip'], camera_n: ['摄像头 {n}', 'Camera {n}'],
+    camera_and_session: ['摄像头与会话状态', 'Camera and session status'], inspector_details: ['策略诊断', 'Policy diagnostics'],
+    no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], skeleton: ['骨架', 'Skeleton'], box: ['人物框', 'Person box'], status: ['状态', 'Status'],
+    record_camera: ['录制摄像头', 'Record camera'], recording: ['录像中', 'Recording'],
+    record_unavailable: ['当前浏览器不支持摄像头录像', 'Camera recording is unavailable in this browser'],
+    record_live_only: ['使用实时摄像头时可录像', 'Recording is available with a live camera'],
+    record_failed: ['摄像头录像失败', 'Camera recording failed'],
+    record_target: ['MP4 保存到 recordings 文件夹', 'Save MP4 files to the recordings folder'],
+    record_saving: ['正在保存 MP4…', 'Saving MP4…'], record_saved: ['MP4 已保存', 'MP4 saved'],
+    record_save_failed: ['录像保存失败', 'Could not save the recording'], record_retry: ['重试保存', 'Retry save'],
+    source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['机器人跟随人体移动', 'Robot follows the person’s movement'],
+    video_file: ['打开视频…', 'Open video…'], camera_n: ['摄像头 {n}', 'Camera {n}'],
     bridge_failed: ['重定向进程未运行', 'The retargeting process is not running'], retry: ['重新启动', 'Restart'],
-    session: ['会话', 'Session'], bridge_log: ['重定向日志', 'Retargeting log'],
-    ghost: ['重定向鬼影', 'Retarget ghost'], details: ['详细诊断', 'Details'],
+    session: ['会话状态', 'Session status'],
+    session_input: ['输入与重定向', 'Input and retargeting'], session_latency: ['跟踪时延', 'Tracking latency'],
+    session_calibration: ['姿态校准', 'Pose calibration'], session_diagnostics: ['运行诊断', 'Run diagnostics'],
+    ghost: ['重定向鬼影', 'Retarget ghost'], follow: ['相机跟随', 'Follow camera'], details: ['详细诊断', 'Details'],
     extra_buffer: ['抗抖缓冲', 'Jitter buffer'], smoothing: ['参考平滑', 'Smoothing'],
-    smoothing_title: ['参考平滑：抑制重定向的抖动，越强越稳、延迟越大', 'Smoothing: calms the retargeting jitter; stronger is steadier but later'],
+    smoothing_title: ['提高平滑档位可减少抖动。额外时延取决于平滑模式。', 'Higher levels reduce jitter. Added latency depends on the smoothing mode.'],
     smooth_0: ['不平滑', 'No smoothing'], smooth_1: ['轻度平滑', 'Light smoothing'], smooth_2: ['中度平滑', 'Medium smoothing'], smooth_3: ['强平滑', 'Strong smoothing'],
-    f_smoothing: ['参考平滑', 'Smoothing'],
-    latency_preview: ['预览尾部免平滑（新方案）', 'Unsmoothed preview tail (new)'],
-    latency_preview_title: ['新方案：最新帧立即进入策略预览（用已到帧平滑），未来帧到齐后原地重平滑，机器人执行前已是完整平滑，省掉平滑的 3σ+1 帧延迟；关：老方案，等平滑窗口到齐再给策略',
-      'New: the newest frame enters the preview at once (smoothed with what has arrived) and is re-smoothed in place once its future arrives, before the robot tracks it: no smoothing delay. Off: legacy, wait for the smoothing window'],
-    f_latency_mode: ['延迟方案', 'Latency mode'], mode_legacy: ['老方案（等平滑）', 'Legacy (wait)'], mode_preview: ['新方案（尾部免平滑）', 'Preview (re-smooth)'],
+    latency_preview: ['低时延平滑', 'Low-latency smoothing'],
+    latency_preview_title: ['先用已到帧平滑，后续帧到达后在执行前补算，减少等待时间。关闭时等待完整平滑窗口。',
+      'Smooth with the available frames and refine them before playback to reduce waiting. When off, wait for the full smoothing window.'],
+    smoothing_mode: ['平滑模式', 'Smoothing mode'], smoothing_standard: ['标准平滑', 'Standard smoothing'],
+    smoothing_rewrites: ['平滑重算帧数', 'Re-smoothed frames'],
+    event_smoothing_mode: ['已切换为{mode}，额外缓冲 {n} 帧', 'Switched to {mode} with {n} extra buffered frames'],
     f_level: ['重力校准', 'Gravity levelling'], f_floor: ['地面高度', 'Floor height'], f_balance: ['平衡倾转', 'Balance tilt'],
     lv_off: ['关闭', 'Off'], lv_waiting: ['等待站稳 {p}/{n}', 'Stand still {p}/{n}'], lv_calibrating: ['校准中 {p}/{n}', 'Calibrating {p}/{n}'],
     lv_done: ['前倾 {pitch} · 侧倾 {roll}', 'Lean {pitch} · roll {roll}'],
@@ -31,12 +42,14 @@
     bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'], bl_double: ['双脚 · 前 {pitch} · 侧 {roll}', 'Both feet · fwd {pitch} · side {roll}'],
     bl_single: ['单脚 · 前 {pitch} · 侧 {roll}', 'One foot · fwd {pitch} · side {roll}'],
     bl_stagger: ['前后差 {cm} cm', 'stagger {cm} cm'],
-    rezero: ['对齐朝向', 'Re-zero heading'],
-    rezero_title: ['对齐朝向：把人此刻的朝向设为机器人的前方', 'Re-zero heading: the way the person faces now becomes the robot forward'],
-    restart_stand: ['回到站姿', 'Back to the stand'], play_pause: ['暂停 / 继续', 'Pause / resume'],
+    play_pause: ['开始 / 暂停 / 继续', 'Start / pause / resume'],
+    fullscreen: ['全屏', 'Full screen'], exit_fullscreen: ['退出全屏', 'Exit full screen'], video_progress: ['视频进度', 'Video progress'],
     charts: ['曲线', 'Charts'], joint_diagnostics: ['关节', 'Joints'], episodes: ['运行记录', 'Runs'], joint_search: ['筛选关节', 'Filter joints'],
-    error_history: ['身体误差', 'Body error'], latency_history: ['端到端延迟', 'End-to-end latency'],
-    overview: ['概况', 'Overview'], latency_breakdown: ['延迟构成', 'Latency'], stability: ['距跌倒阈值', 'Fall margin'], runtime_params: ['运行参数', 'Runtime'],
+    error_history: ['身体误差', 'Body error'],
+    overview: ['概览', 'Overview'], latency_breakdown: ['时延构成', 'Latency breakdown'], stability: ['跌倒阈值', 'Fall thresholds'], runtime_params: ['运行参数', 'Runtime'],
+    mean_error: ['平均身体误差', 'Mean body error'], mean_error_title: ['身体误差的 1 秒移动平均', '1-second moving average of body error'],
+    mean_latency: ['平均总体时延', 'Mean total latency'], mean_latency_title: ['最近 6 秒的总体时延平均值', 'Mean total latency over the last 6 seconds'],
+    last_six_seconds: ['最近 6 秒', 'Last 6 seconds'],
     open_video: ['播放视频文件', 'Play a video file'], video_hint: ['.mp4、.avi、.mov、.mkv、.webm：按视频自身帧率播放，结束后循环', '.mp4, .avi, .mov, .mkv or .webm, played at its own rate and looped'],
     play_video: ['播放视频', 'Play video'], browse_video: ['选择视频', 'Choose a video'],
     m_waiting: ['等待重定向进程', 'Waiting for retargeting'], m_stand: ['等待画面中的人', 'Waiting for a person'],
@@ -49,17 +62,17 @@
     h_stand: ['机器人站立待命：走进画面，全身可见即开始跟踪', 'Standing by: step into the camera view, whole body visible'],
     h_lost: ['画面里的人丢失了：机器人保持最后的姿态', 'The person is lost: the robot holds the last pose'],
     h_fallen: ['机器人跌倒了，{s} 秒后回到站姿', 'The robot fell; back to the stand in {s} s'],
-    h_error: ['重定向进程出错，见左侧日志', 'The retargeting process failed; see the log on the left'],
-    h_paused: ['已暂停：继续后从实时画面接上', 'Paused: resuming joins the live stream again'],
+    h_error: ['重定向进程出错，可在左栏查看原因并重启', 'Retargeting failed. Check the error and restart from the left panel.'],
     tracking: ['跟踪中', 'Tracking'], lost: ['丢失', 'Lost'], no_person: ['未检测到人', 'No person'],
     f_mode: ['状态', 'State'], f_bridge: ['重定向进程', 'Retargeting'], f_camera_fps: ['相机帧率', 'Camera rate'],
-    f_accept: ['姿态接受率', 'Poses accepted'], f_retarget: ['捕获到姿态', 'Capture to pose'], f_ik: ['逆解耗时', 'IK time'],
-    f_frames: ['参考帧率', 'Reference rate'], f_lookahead: ['策略前瞻', 'Policy lookahead'], f_underruns: ['缓冲欠载', 'Buffer underruns'],
+    f_accept: ['姿态接受率', 'Poses accepted'], f_retarget: ['采集到姿态', 'Capture to pose'], f_ik: ['逆解耗时', 'IK time'],
+    f_frames: ['参考帧率', 'Reference rate'], f_underruns: ['缓冲欠载', 'Buffer underruns'],
+    total_latency: ['总体时延', 'Total latency'],
     f_falls: ['跌倒次数', 'Falls'], f_jumps: ['追帧跳转', 'Catch-up jumps'],
     b_starting: ['启动中', 'Starting'], b_running: ['运行中', 'Running'], b_stalled: ['无响应', 'Not responding'], b_exited: ['已退出', 'Exited'],
     b_error: ['出错', 'Failed'], b_stopped: ['已停止', 'Stopped'],
-    l_retarget: ['捕获到重定向', 'Capture to retarget'], l_transport: ['传输', 'Transport'], l_buffer: ['前瞻与缓冲', 'Lookahead and buffer'], l_total: ['合计 {v}', 'Total {v}'],
-    k_reward: ['近 1 秒奖励', 'Reward (1 s)'], k_body: ['身体误差', 'Body error'], k_anchor: ['躯干朝向误差', 'Torso orientation error'], k_joint: ['关节误差', 'Joint error'],
+    l_retarget: ['采集与重定向', 'Capture and retargeting'], l_transport: ['传输', 'Transport'], l_buffer: ['前瞻与缓冲', 'Lookahead and buffer'],
+    k_reward: ['近 1 秒奖励', '1-second reward'], k_anchor: ['躯干朝向误差', 'Torso orientation error'], k_joint: ['关节误差', 'Joint error'],
     s_height: ['高度偏差', 'Height deviation'], s_tilt: ['倾斜偏差', 'Tilt deviation'],
     r_kind: ['策略格式', 'Policy format'], r_control: ['控制周期', 'Control period'], r_physics: ['物理步长 × 抽取', 'Physics step × decimation'],
     r_inference: ['推理 p95', 'Inference p95'], measured_rtf: ['实际仿真倍率', 'Real-time factor'], render_rate: ['场景更新频率', 'Scene update rate'],
@@ -69,26 +82,24 @@
     w_joint_limit: ['{count} 个关节超出限位', '{count} joints beyond their range'], w_inference_budget: ['推理超出控制周期', 'Inference exceeds the control period'],
     ok: ['跟踪正常', 'Tracking normally'], idle: ['等待参考', 'Waiting for a reference'],
     position: ['位置', 'Position'], reference: ['参考', 'Reference'], error: ['误差', 'Error'], torque: ['力矩', 'Torque'], load: ['负载', 'Load'], velocity: ['速度', 'Velocity'],
-    episode: ['次', 'Run'], reason: ['结束原因', 'Ended'], steps: ['步数', 'Steps'], mean_reward: ['平均奖励', 'Mean reward'], body_err: ['身体误差', 'Body error'],
-    no_episodes: ['还没有结束的运行（跌倒或重置后记录）', 'No finished runs yet (recorded at a fall or reset)'],
+    episode: ['次', 'Run'], reason: ['结束原因', 'Ended'], steps: ['步数', 'Steps'], mean_reward: ['平均奖励', 'Mean reward'],
+    no_episodes: ['还没有运行记录。跌倒或重置后会生成记录。', 'Run records appear after a fall or reset.'],
     e_fell: ['跌倒', 'Fell'], e_reset: ['重置', 'Reset'], e_start: ['开始', 'Start'], e_error: ['错误', 'Error'],
-    help_rezero: ['对齐朝向', 'Re-zero heading'], ghost_key: ['重定向鬼影', 'Retarget ghost'], switching: ['正在切换到', 'Switching to'],
-    lookahead: ['前瞻', 'Preview'], lookahead_value: ['{n} 帧 · {ms}', '{n} fr · {ms}'], lookahead_full: ['全部 · {ms}', 'Full · {ms}'],
-    tracking_controls: ['跟踪控制', 'Tracking'], dock_lookahead: ['前瞻 {ms}', 'Preview {ms}'], dock_buffer: ['缓冲 {ms}', 'Buffer {ms}'],
-    extra_buffer_title: ['抗抖缓冲：在前瞻之外多等几帧，网络或重定向卡顿时更稳，延迟也更大', 'Jitter buffer: frames waited on top of the preview; steadier under stalls, but later'],
-    lookahead_title: ['前瞻：机器人等待这么多帧的真实未来参考，越少延迟越低；看不到的远端帧用最新一帧顶替', 'Preview: the robot waits for this many real future frames; fewer is faster, later frames repeat the newest one'],
+    switching: ['正在切换到', 'Switching to'],
+    lookahead: ['前瞻', 'Lookahead'], lookahead_value: ['{n} 帧 · {ms}', '{n} fr · {ms}'], lookahead_full: ['全部 · {ms}', 'Full · {ms}'],
+    tracking_controls: ['跟踪控制', 'Tracking controls'],
+    extra_buffer_title: ['在前瞻之外增加等待帧数，减少卡顿时的抖动。', 'Wait for extra frames beyond the lookahead to reduce jitter during stalls.'],
+    lookahead_title: ['等待未来参考帧的数量。尚未收到的远端帧用最新一帧填补。', 'Number of future reference frames to wait for. The latest frame fills in for frames still missing.'],
     recenter: ['重置到中心', 'Recenter'], recenter_title: ['重置到中心：机器人回到场景中心的站姿，重新入场', 'Recenter: the robot goes back to its stand at the centre of the scene and enters again'],
     policy_switch: ['切换策略', 'Policy'], loading_policy: ['正在加载策略', 'Loading policy'], policy_switched: ['已切换到策略', 'Switched to policy'],
-    zone: ['站位区域', 'Standing zone'], round_start: ['开始', 'Start'], round_stop: ['结束', 'Stop'], round_key: ['开始 / 结束一轮', 'Start / stop a round'],
-    r_idle: ['待机', 'Standing by'], r_running: ['表演中 · 第 {n} 轮', 'Round {n}'],
-    r_wait_zone: ['站进地上的区域约 3.5 秒自动开始，或点开始', 'Stand in the marked zone for about 3.5 s, or press Start'],
-    r_wait_button: ['点开始进入新的一轮', 'Press Start for a new round'],
-    r_uncalibrated: ['站位区域未标定：点开始进入新的一轮', 'The standing zone is not calibrated: press Start for a round'],
+    zone: ['站位区域', 'Standing zone'], round_start: ['开始表演', 'Start show'], round_stop: ['结束表演', 'End show'], round_key: ['开始 / 结束一轮', 'Start / end a round'],
+    r_running: ['表演中 · 第 {n} 轮', 'Playing · round {n}'], r_paused: ['继续表演', 'Resume show'], resume: ['继续', 'Resume'],
+    r_wait_zone: ['进入站位区后自动开始', 'Starts automatically in the standing zone'],
+    r_uncalibrated: ['站位区待标定', 'Standing zone needs calibration'],
     r_starting: ['正在确认站位…', 'Checking the stand…'], r_over_time: ['上一轮时间到', 'The last round ran out of time'],
     r_over_button: ['上一轮已结束', 'The last round was stopped'], r_respawns: ['复活 {n} 次', '{n} respawns'],
-    r_unlimited: ['不限时，点结束收尾', 'No time limit: press Stop to end'],
     calib: ['站位标定', 'Zone calibration'],
-    calib_title: ['x2u-calib：在相机画面上画站位区域（另开一页）', 'x2u-calib: draw the standing zone on the camera image (another page)'],
+    calib_title: ['打开站位标定页面', 'Open the zone calibration page'],
   };
   const CALIB_PORT = 8091;  // x2u-calib's page, on the machine of this page
   const POSE_CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10], [11, 12], [11, 13], [13, 15],
@@ -99,18 +110,26 @@
   let state = null;
   let sourceKey = '';
   let policyKey = '';
+  let smoothingKey = '';
 
   let errorChart = null, latencyChart = null;
   const overlay = { skeleton: storage.get('overlay-skeleton') !== 'off', box: storage.get('overlay-box') !== 'off', status: storage.get('overlay-status') !== 'off',
     zone: storage.get('overlay-zone') !== 'off' };
-  const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false };
+  const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false,
+    source: null, generation: null, drawn: false };
+  const cameraCanvas = $('#camera'), recordOption = $('#record-camera');
+  const recordingSupported = typeof MediaRecorder === 'function' && typeof cameraCanvas.captureStream === 'function';
+  let recording = null;
+  let savingRecordings = 0, savedRecordingPath = '';
+  const unsavedRecordings = [];
 
   kit.installChrome();
   const t = kit.translator(translations, () => language);
+  const smoothingMode = (mode) => t(mode === 'preview' ? 'latency_preview' : 'smoothing_standard');
   const format = (value, digits = 2, factor = 1) => kit.formatNumber(value, digits, factor, language);
   const partName = (name) => kit.partName(name, language);
-  const dropdowns = kit.Dropdowns();
-  const layout = kit.Panels({ store: storage, t, foldKey: 'folded', foldDefaults: ['runtime'], changed: panelChanged });
+  const dropdowns = kit.Dropdowns({ floating: true });
+  const layout = kit.Panels({ store: storage, t, foldKey: 'folded', foldDefaults: ['controls', 'latency', 'stability', 'runtime'], changed: panelChanged });
   const panels = layout.open;
   const live = kit.Live('/api/live', { schema: 1, message: receive, change: connectionStatus });
   const importer = kit.Importer({
@@ -119,7 +138,7 @@
   });
 
   // ---------------------------------------------------------------- helpers
-  const ms = (value, digits = 0) => format(value, digits) + ' ms';
+  const ms = (value, digits = 0) => Number.isFinite(value) ? format(value, digits) + ' ms' : '—';
   const deg = (value, digits = 1) => format(value, digits, 180 / Math.PI) + '°';
   const cm = (value, digits = 1) => format(value, digits, 100) + ' cm';
   function facts(entries) {
@@ -159,27 +178,30 @@
   }
   function sourceLabel(source) {
     if (!source) return '—';
+    if (source === 'ros' || source.startsWith('ros:')) return 'ROS2';
+    if (source === 'webcam') return t('camera_n', { n: 0 });
+    const value = source.slice(source.indexOf(':') + 1);
     if (source.startsWith('webcam:')) {
-      const found = (state?.cameras || []).find((item) => item.source === source);
-      return found ? found.name + ' (' + found.device + ')' : t('camera_n', { n: source.slice(7) });
+      const number = /^(?:\/dev\/video)?(\d+)$/.exec(value)?.[1];
+      return number === undefined ? t('camera_head') : t('camera_n', { n: number });
     }
-    if (source.startsWith('ros:')) return 'ROS2 (' + source.slice(4) + ')';
-    const name = source.slice(source.indexOf(':') + 1).split('/').pop();
-    return (source.startsWith('replay:') ? t('replay_clip') + ' · ' : '') + name;
+    return value.split('/').pop() || '—';
   }
 
   // ---------------------------------------------------------- language etc.
   function applyLanguage() {
     kit.applyI18n(t, language);
     $('#scene').title = t('brand');
-    html('#shortcuts', kit.shortcutList(t, [['Space', 'play_pause'], ['R', 'restart_stand'], ['H', 'help_rezero'], ['G', 'ghost_key'],
-      ['F', 'follow'], ['C', 'recenter'], ['V', 'reset_view'], ['S', 'round_key'], ['?', 'help_key']]));
+    html('#shortcuts', kit.shortcutList(t, [['Space', 'play_pause'], ['G', 'ghost'],
+      ['F', 'follow'], ['C', 'recenter'], ['V', 'reset_view'], ['S', 'round_key'], ['M', 'fullscreen'], ['?', 'help_key']]));
     sourceKey = '';
     policyKey = '';
 
-    $('#key-metrics').dataset.key = '';
     layout.apply();
+    renderFullscreen();
     if (state) render();
+    drawCamera();
+    renderRecordingFeedback();
     dropdowns.sync();
     connectionStatus();
   }
@@ -201,6 +223,7 @@
   function connectionStatus() {
     kit.showConnection(t, live.status(state?.runtime.busy));
     updateControls();
+    syncRecording();
   }
   function receive(incoming) {
     if (!state && !storage.get('language')) { language = incoming.config?.lang || 'zh'; applyLanguage(); }
@@ -213,12 +236,13 @@
     if (!state) return;
     document.body.dataset.phase = 'ready';
     renderMode();
-    renderRound();
     renderCameraPanel();
+    renderSession();
     renderDock();
     renderInspector();
     renderDetails();
     updateControls();
+    syncRecording();
   }
   function renderMode() {
     const m = state.split?.compute === 'disconnected' ? 'compute_lost' : state.playback.paused ? 'paused' : mode();
@@ -226,50 +250,44 @@
     pill.dataset.mode = m;
     text(pill, t('m_' + m));
     const hint = $('#stage-hint');
-    const s = state.session;
-    const between = s?.round && s.round.trigger !== 'auto' && s.round.state !== 'running';  // the round bar says what to do
-    const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', paused: 'h_paused', compute_lost: 'h_compute_lost' }[m];
+    const between = manualRound()?.state === 'idle';
+    const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', compute_lost: 'h_compute_lost' }[m];
     hint.hidden = !key;
     if (key) { text(hint, t(key, { s: '1' })); hint.title = hint.textContent; }
     hint.dataset.level = m === 'error' || m === 'fallen' || m === 'compute_lost' ? 'error' : m === 'lost' ? 'warning' : 'info';
-    if (s) document.body.dataset.mode = m;
+    document.body.dataset.mode = m;
   }
-  // a round of the show (not with --trigger auto): state, countdown, start / stop
-  function renderRound() {
-    const r = state.session?.round, bar = $('#round-bar');
-    bar.hidden = !r || r.trigger === 'auto';
-    if (bar.hidden) return;
-    const running = r.state === 'running';
-    const starting = !running && r.starting !== null && r.starting !== undefined;
-    bar.dataset.state = r.state;
-    text('#round-state', running ? t('r_running', { n: r.count }) : t('r_idle'));
-    let detail;
-    if (running) detail = [r.round_s ? '' : t('r_unlimited'), r.respawns ? t('r_respawns', { n: r.respawns }) : ''].filter(Boolean).join(' · ');
-    else if (starting) detail = t('r_starting');
-    else detail = [r.last_stop ? t(r.last_stop === 'time' ? 'r_over_time' : 'r_over_button') : '',
-      r.zone_trigger ? t('r_wait_zone') : r.trigger === 'zone' ? t('r_uncalibrated') : t('r_wait_button')].filter(Boolean).join(' · ');
-    text('#round-detail', detail);
-    const left = running && r.remaining !== null && r.remaining !== undefined ? Math.ceil(r.remaining) : null;
-    text('#round-time', left === null ? '' : Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
-    bar.dataset.ending = String(left !== null && left <= 10);
-    $('#round-start').hidden = running;
-    $('#round-stop').hidden = !running;
-    if (starting) {
-      bar.dataset.starting = '';
-      bar.style.setProperty('--starting', (r.starting * 100).toFixed(0) + '%');
-    } else delete bar.dataset.starting;
+  function manualRound() {
+    const round = state?.session?.round;
+    return round?.trigger && round.trigger !== 'auto' ? round : null;
+  }
+  function showPlaying() {
+    return state && !state.playback.paused && manualRound()?.state !== 'idle';
+  }
+  function isLiveCamera(source) {
+    return /^(webcam|ros)(:|$)/.test(source || '');
   }
   function renderCameraPanel() {
-    const b = state.bridge || {}, s = state.session || {};
+    const b = state.bridge || {};
     // sources: cameras, the current file, a video picker
     const current = b.options?.source || '';
-    const options = (state.cameras || []).map((item) => [item.source, item.name + ' (' + item.device + ')']);
-    if (current && !options.some(([value]) => value === current)) options.push([current, sourceLabel(current)]);
+    recordOption.disabled = !recordingSupported || !isLiveCamera(current);
+    recordOption.parentElement.title = t(!recordingSupported ? 'record_unavailable' : recordOption.disabled ? 'record_live_only' : 'record_target');
+    const options = (state.cameras || []).map(({ source, name, device }) => [
+      source, sourceLabel(source), source.startsWith('ros:') ? device : [name, device].filter(Boolean).join(' · '),
+    ]);
+    if (current && !options.some(([value]) => value === current)) {
+      options.push([current, sourceLabel(current), current.slice(current.indexOf(':') + 1)]);
+    }
     options.push(['__video__', t('video_file')]);
     const key = JSON.stringify([language, options, current]);
     if (key !== sourceKey) {
       sourceKey = key;
-      $('#source-select').replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+      $('#source-select').replaceChildren(...options.map(([value, label, detail]) => {
+        const option = new Option(label, value);
+        if (detail && detail !== label) option.dataset.detail = detail;
+        return option;
+      }));
       $('#source-select').value = current;
     }
     $$('[data-perception]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.perception === b.options?.perception)));
@@ -277,12 +295,14 @@
     const failed = b.state === 'error' || b.state === 'exited' || b.state === 'stalled';
     $('#bridge-error').hidden = !failed;
     text('#bridge-error-text', b.error || (b.state === 'stalled' ? t('b_stalled') : b.state === 'exited' ? t('b_exited') + (b.returncode !== null ? ' (' + b.returncode + ')' : '') : ''));
-    const log = $('#bridge-log');
-    const tail = (b.log_tail || []).join('\n');
-    if (log.textContent !== tail) { const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4; log.textContent = tail; if (atEnd) log.scrollTop = log.scrollHeight; }
+  }
+  function renderSession() {
+    const b = state.bridge || {}, s = state.session || {};
     const bridgeState = t('b_' + (b.state || 'stopped')) + (b.pid ? ' · pid ' + b.pid : '');
+    const failed = ['error', 'exited', 'stalled'].includes(b.state);
+    const frameMs = (s.control_dt || .02) * 1000;
     const m = mode();
-    html('#session-facts', facts([
+    html('#session-input', facts([
       ['f_mode', t('m_' + m), m === 'live' ? 'good' : m === 'lost' ? 'warn' : m === 'error' || m === 'fallen' ? 'bad' : ''],
       ['f_bridge', bridgeState, b.state === 'running' ? '' : failed ? 'bad' : 'warn'],
       ['f_camera_fps', format(s.camera_fps, 1) + ' fps'],
@@ -290,15 +310,20 @@
       ['f_retarget', s.capture_to_pose_ms === null || s.capture_to_pose_ms === undefined ? '—' : ms(s.capture_to_pose_ms)],
       ['f_ik', s.ik_ms === null || s.ik_ms === undefined ? '—' : ms(s.ik_ms, 1)],
       ['f_frames', format(s.frame_hz, 0) + ' Hz'],
-      ['f_lookahead', (s.lookahead ?? '—') + ' · ' + ms((s.lookahead || 0) * (s.control_dt || .02) * 1000)],
-      ['f_smoothing', s.smoothing ? t('smooth_' + s.smoothing) + ' · ' + ms((s.smoothing_frames || 0) * (s.control_dt || .02) * 1000) : t('smooth_0')],
-      ['f_latency_mode', t('mode_' + (s.latency_mode || 'legacy')) + (s.latency_mode === 'preview' ? ' · ' + (s.rewrites ?? 0) : '')],
-      levelFact(s.level),
-      floorFact(s.floor),
-      balanceFact(s.balance),
+    ]));
+    html('#session-latency', facts([
+      ['lookahead', Number.isFinite(s.lookahead) ? t('lookahead_value', { n: s.lookahead, ms: ms(s.lookahead * frameMs) }) : '—'],
+      ['smoothing', s.smoothing ? t('smooth_' + s.smoothing) + ' · ' + ms((s.smoothing_frames || 0) * frameMs) : t('smooth_0')],
+      ['extra_buffer', ms((s.extra_buffer || 0) * frameMs)],
+      ['total_latency', ms(s.total_ms)],
+      ['smoothing_mode', smoothingMode(s.latency_mode)],
+    ]));
+    html('#session-calibration', facts([levelFact(s.level), floorFact(s.floor), balanceFact(s.balance)]));
+    html('#session-diagnostics', facts([
       ['f_underruns', String(s.underruns ?? 0), s.underruns ? 'warn' : ''],
       ['f_jumps', String(s.jumps ?? 0)],
       ['f_falls', String(s.falls ?? 0), s.falls ? 'bad' : ''],
+      ...(s.latency_mode === 'preview' ? [['smoothing_rewrites', format(s.rewrites, 0)]] : []),
       ...splitFacts(),
     ]));
   }
@@ -311,28 +336,77 @@
       ['f_held', p.lockstep ? '—' : (p.held ?? 0) + ' / ' + (p.steps ?? 0), p.held ? 'warn' : '']];
   }
   function renderDock() {
-    const s = state.session || {}, a = state.agent;
-    const playing = !state.playback.paused;
-    $('#play').dataset.playing = String(playing);
-    $('#play').setAttribute('aria-label', t(playing ? 'pause' : 'play'));
-    text('#playback-state', t(playing ? 'playing' : 'paused'));
-    text('#dock-title', sourceLabel(state.bridge?.options?.source));
-    text('#dock-sub', (state.bridge?.options?.perception || '') === 'pear' ? 'PEAR' : 'MediaPipe');
-    text('#latency', s.total_ms === null || s.total_ms === undefined ? ms(s.buffer_ms) : ms(s.total_ms));
-    $('#latency').title = t('latency_history');
-    const dt = s.control_dt || .02, p = state.playback;
-    text('#dock-summary', [t('dock_lookahead', { ms: ms((p.lookahead || 0) * dt * 1000) }),
-      p.smoothing ? t('smooth_' + p.smoothing) : t('smooth_0'), t('dock_buffer', { ms: ms((p.extra_buffer || 0) * dt * 1000) })].join(' · '));
+    const r = manualRound(), p = state.playback, bridge = state.bridge;
+    const idle = r?.state === 'idle';
+    const running = r?.state === 'running';
+    const playing = showPlaying();
+    const action = idle ? 'round_start' : playing ? 'pause' : running ? 'r_paused' : 'resume';
+    const play = $('#play');
+    play.dataset.command = idle ? 'round_start' : 'play';
+    play.dataset.playing = String(playing);
+    play.setAttribute('aria-label', t(action));
+    play.title = t(action) + ' (Space)';
+    play.style.setProperty('--starting', (idle ? Math.round((r.starting || 0) * 100) : 0) + '%');
+    text('#play-label', running && playing ? t('r_running', { n: r.count }) : t(action));
+    $('#round-stop').hidden = !running;
+
+    const detail = r?.starting != null ? t('r_starting') :
+      idle ? (r.zone_trigger ? t('r_wait_zone') : r.trigger === 'zone' ? t('r_uncalibrated') : '') :
+      r?.respawns ? t('r_respawns', { n: r.respawns }) : '';
+    text('#round-detail', detail || (idle && r.last_stop ? t(r.last_stop === 'time' ? 'r_over_time' : 'r_over_button') : ''));
+    const countdown = $('#round-time');
+    const left = running && Number.isFinite(r.remaining) ? Math.ceil(r.remaining) : null;
+    text(countdown, left === null ? '' : Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
+    countdown.dataset.ending = String(left !== null && left <= 10);
+    const source = bridge?.options?.source;
+    const title = $('#dock-title');
+    text(title, sourceLabel(source));
+    title.title = title.textContent;
+    renderVideoProgress();
     renderControls();
-    $('#ghost').checked = state.playback.ghost;
-    if (!$('#latency-preview').dataset.pending) $('#latency-preview').checked = state.playback.latency_mode === 'preview';
-    $('#follow').checked = state.playback.follow;
-    void a;
+    $('#ghost').checked = p.ghost;
+    $('#follow').checked = p.follow;
+  }
+  function renderVideoProgress() {
+    const bridge = state?.bridge;
+    const source = bridge?.options?.source;
+    const progress = $('#video-progress');
+    const preview = camera.meta?.video_pid && camera.meta.video_pid === bridge?.pid && Date.now() - camera.receivedAt < 500;
+    const { video_frame, video_frames } = (preview ? camera.meta : bridge?.stats) || {};
+    progress.hidden = !(source?.startsWith('video:') && video_frames > 0 && Number.isFinite(video_frame));
+    if (!progress.hidden) {
+      progress.max = video_frames;
+      progress.value = bridge.eos?.reason === 'video_end' && !bridge.eos.looping ? video_frames : video_frame;
+    }
+  }
+  function renderFullscreen() {
+    const active = document.body.hasAttribute('data-stage-fullscreen');
+    const button = $('#fullscreen');
+    const key = active ? 'exit_fullscreen' : 'fullscreen';
+    button.setAttribute('aria-pressed', String(active));
+    button.setAttribute('aria-label', t(key));
+    button.title = t(key) + ' (M)';
+    $('use', button).setAttribute('href', active ? '#i-contract' : '#i-expand');
+  }
+  function setFullscreen(active) {
+    document.body.toggleAttribute('data-stage-fullscreen', active);
+    renderFullscreen();
+    if (state) render();
+  }
+  async function toggleFullscreen() {
+    if (document.fullscreenElement === document.documentElement) {
+      await document.exitFullscreen();
+    } else if (document.body.hasAttribute('data-stage-fullscreen')) {
+      setFullscreen(false);
+    } else {
+      setFullscreen(true);
+      // Keep the scene expanded when the browser cannot enter native full screen.
+      try { await document.documentElement.requestFullscreen?.(); } catch {}
+    }
   }
   // ------------------------------------------------------- tracking controls
   const CONTROLS = {
     lookahead: { max: () => state.session?.lookahead_max || 1, value: () => state.playback.lookahead || state.session?.lookahead_max || 1 },
-    smoothing: { max: () => (state.smoothing_levels || [0, 1, 2, 3]).length - 1, value: () => Math.max(0, (state.smoothing_levels || [0, 1, 2, 3]).indexOf(state.playback.smoothing)) },
     'extra-buffer': { max: () => state.max_extra_buffer || 25, value: () => state.playback.extra_buffer || 0 },
   };
   function controlLabel(id, v) {
@@ -341,19 +415,14 @@
       const max = state?.session?.lookahead_max || 0;
       return v >= max ? t('lookahead_full', { ms: ms(v * dt * 1000) }) : t('lookahead_value', { n: v, ms: ms(v * dt * 1000) });
     }
-    if (id === 'smoothing') {
-      const level = (state?.smoothing_levels || [0, 1, 2, 3])[v] ?? 0;
-      const r1 = Math.ceil(3 * level) + 1;
-      // preview: the target frame is read K - 1 steps after it was appended (session.smoothing_wait)
-      const extra = state?.playback?.latency_mode === 'preview' ? Math.max(0, r1 + 1 - (state.playback.lookahead || 0)) : r1;
-      return t('smooth_' + level) + (level ? ' · +' + ms(extra * dt * 1000) : '');
-    }
-    return ms(v * dt * 1000);
+    return t('lookahead_value', { n: v, ms: ms(v * dt * 1000) });
   }
   function controlFill(input) {
     const lo = Number(input.min), hi = Number(input.max);
     input.style.setProperty('--fill', ((Number(input.value) - lo) / Math.max(1, hi - lo) * 100).toFixed(1) + '%');
-    text('#' + input.id + '-value', controlLabel(input.id, Number(input.value)));
+    const label = controlLabel(input.id, Number(input.value));
+    text('#' + input.id + '-value', label);
+    input.setAttribute('aria-valuetext', label);
   }
   function renderControls() {
     for (const [id, c] of Object.entries(CONTROLS)) {
@@ -362,6 +431,21 @@
       if (document.activeElement !== input && !input.dataset.pending) input.value = String(c.value());
       controlFill(input);
     }
+    const levels = state.smoothing_levels || [0, 1, 2, 3];
+    const smoothing = $('#smoothing'), key = JSON.stringify([language, levels]);
+    if (key !== smoothingKey) {
+      smoothingKey = key;
+      smoothing.replaceChildren(...levels.map((level) => new Option(t('smooth_' + level), level)));
+    }
+    const p = state.playback;
+    if (!smoothing.dataset.pending) smoothing.value = String(p.smoothing);
+    const preview = $('#latency-preview');
+    if (!preview.dataset.pending) preview.checked = p.latency_mode === 'preview';
+    const level = Number(smoothing.value);
+    const radius = level > 0 ? Math.ceil(3 * level) + 1 : 0;
+    // preview: the target frame is read K - 1 steps after it was appended (session.smoothing_wait)
+    const delay = preview.checked ? Math.max(0, radius + 1 - (p.lookahead || 0)) : radius;
+    text('#smoothing-value', '+' + ms(delay * (state.session?.control_dt || .02) * 1000));
   }
   function updateControls() {
     const unavailable = controlsUnavailable();
@@ -372,18 +456,38 @@
       if (element && !element.dataset.pending) element.disabled = unavailable || (bridgeBusy && ['#source-select', '#root-translation', '#bridge-retry'].includes(selector));
     });
     $$('[data-perception]').forEach((button) => { button.disabled = unavailable || bridgeBusy; });
-    const rezero = $('[data-command="rezero"]');
-    if (rezero && !rezero.dataset.pending) rezero.disabled = unavailable || state?.bridge?.state !== 'running';
     dropdowns.sync();
   }
 
   // --------------------------------------------------------------- inspector
-  const KEY_METRICS = [
-    { key: 'reward', label: 'k_reward', history: 'reward', scale: 100, unit: '%', digits: 0, value: (a) => a.scores.recent },
-    { key: 'body', label: 'k_body', history: 'body_error', scale: 100, unit: 'cm', digits: 1, value: (a) => a.errors.body_pos_err },
-    { key: 'anchor', label: 'k_anchor', history: null, scale: 180 / Math.PI, unit: '°', digits: 1, value: (a) => a.errors.anchor_ori_err },
-    { key: 'joint', label: 'k_joint', history: 'joint_error', scale: 180 / Math.PI, unit: '°', digits: 1, value: (a) => a.errors.joint_pos_err },
-  ];
+  function renderOverview(a) {
+    const { time: xs = [], body_error: samples = [] } = a?.history || {};
+    const ys = [];
+    let first = 0, sum = 0, count = 0;
+    xs.forEach((x, index) => {
+      const sample = samples[index];
+      if (Number.isFinite(sample)) { sum += sample; count += 1; }
+      while (xs[first] < x - 1) {
+        const expired = samples[first++];
+        if (Number.isFinite(expired)) { sum -= expired; count -= 1; }
+      }
+      ys.push(count ? sum / count : null);
+    });
+    const latest = ys.at(-1);
+    text('#mean-error', Number.isFinite(latest) ? cm(latest) : '—');
+    const trendStart = xs.findIndex((x) => x >= xs.at(-1) - 6);
+    const trend = ys.slice(trendStart).map((v) => Number.isFinite(v) ? v * 100 : null);
+    kit.drawSpark($('#mean-error-chart'), { x: xs.slice(trendStart), y: trend, low: 0,
+      high: Math.max(1e-6, ...trend.filter(Number.isFinite)) }, a?.color || cssColor('--ink', '#1b1f24'));
+    const h = state.history || {};
+    const latency = (h.latency_ms || []).filter((value, index) => Number.isFinite(value) && h.time?.[index] >= state.time - 6);
+    text('#mean-latency', latency.length ? ms(latency.reduce((sum, value) => sum + value, 0) / latency.length) : '—');
+    html('#key-metrics', facts([
+      ['k_reward', Number.isFinite(a?.scores.recent) ? format(a.scores.recent, 0, 100) + ' %' : '—'],
+      ['k_anchor', Number.isFinite(a?.errors.anchor_ori_err) ? deg(a.errors.anchor_ori_err) : '—'],
+      ['k_joint', Number.isFinite(a?.errors.joint_pos_err) ? deg(a.errors.joint_pos_err) : '—'],
+    ]));
+  }
   function agentStatus(a) {
     if (!a) return 'idle';
     if (a.error) return 'error';
@@ -395,7 +499,11 @@
     const key = JSON.stringify([language, policies, current]);
     if (key === policyKey) return;
     policyKey = key;
-    $('#policy-select').replaceChildren(...policies.map((p) => Object.assign(new Option(p.name, p.path), { title: p.robot })));
+    $('#policy-select').replaceChildren(...policies.map((p) => {
+      const option = new Option(p.name, p.path);
+      if (p.robot) option.dataset.detail = p.robot;
+      return option;
+    }));
     $('#policy-select').value = current;
   }
   function renderInspector() {
@@ -415,28 +523,9 @@
     line.disabled = warnings.length < 2;
     if (warnings.length < 2) { $('#alerts').hidden = true; line.setAttribute('aria-expanded', 'false'); }
     html('#alerts', warnings.map((w) => '<p class="alert ' + (w.kind === 'error' ? 'error' : 'warning') + '">' + escapeHTML(w.text) + '</p>').join(''));
-    const metrics = $('#key-metrics');
-    if (metrics.dataset.key !== language) {
-      metrics.dataset.key = language;
-      html(metrics, KEY_METRICS.map((m) => '<div class="metric" data-metric="' + m.key + '"><dt>' + t(m.label) + '</dt>' +
-        '<canvas class="spark" aria-hidden="true"></canvas><dd><span class="metric-value"></span><small>' + m.unit + '</small></dd></div>').join(''));
-    }
-    for (const m of KEY_METRICS) {
-      const row = $('[data-metric="' + m.key + '"]', metrics);
-      const value = a ? m.value(a) : null;
-      text($('.metric-value', row), value === null || value === undefined ? '—' : format(value, m.digits, m.scale));
-      const series = m.history && a?.history?.time ? { x: a.history.time, y: (a.history[m.history] || []).map((v) => v * m.scale) } : null;
-      if (series) {
-        const ys = series.y.filter(Number.isFinite);
-        kit.drawSpark($('canvas', row), { ...series, low: m.key === 'reward' ? 0 : 0, high: m.key === 'reward' ? 100 : Math.max(1e-6, ...ys) }, a.color);
-      }
-    }
-    // latency
+    renderOverview(a);
     const s = state.session || {};
-    const retarget = (s.capture_to_pose_ms || 0) + (s.sample_age_ms || 0);
-    const parts = [['l_retarget', retarget, 'part-retarget'], ['l_transport', s.transport_ms || 0, 'part-transport'], ['l_buffer', s.buffer_ms || 0, 'part-buffer']];
-    const total = parts.reduce((sum, part) => sum + part[1], 0);
-    bars('#latency-bars', parts.map(([label, value, cls]) => ({ id: label, label: t(label), value: ms(value), ratio: total > 0 ? value / total : 0, kind: cls })));
+    renderLatency(s);
     // stability
     const st = a?.stability || {};
     bars('#stability', [
@@ -455,6 +544,18 @@
     ]));
     text('#updated-at', t('updated', { time: kit.clock(state.timestamp, language) }));
   }
+  function renderLatency(session) {
+    const parts = {
+      retarget: (session.capture_to_pose_ms || 0) + (session.sample_age_ms || 0),
+      transport: session.transport_ms || 0,
+      buffer: session.buffer_ms || 0,
+    };
+    const total = parts.retarget + parts.transport + parts.buffer;
+    for (const [name, value] of Object.entries(parts)) {
+      text('#latency-' + name, ms(value));
+      $('.latency-stack > .part-' + name).style.flexBasis = (total > 0 ? 100 * value / total : 0) + '%';
+    }
+  }
   function bars(selector, rows) {
     const node = $(selector);
     const key = rows.map((row) => row.id).join(',') + language;
@@ -472,9 +573,53 @@
     });
   }
 
+  // The event stream and exported report retain the original diagnostics.
+  const EVENT_LABELS_ZH = [
+    [/^added (.+) (?:agent|actor) '(.+)' on robot '(.+)'$/, (_, kind, name, robot) => '已加载策略 ' + name + '（' + kind + '），机器人 ' + robot],
+    [/^added (.+)$/, (_, actor) => '已加载 ' + actor],
+    [/^removed '(.+)'$/, (_, actor) => '已移除 ' + actor],
+    [/^bridge started \(pid (\d+)\): (.*), (.*)$/, (_, pid, source, model) => '重定向已启动（PID ' + pid + '）· ' + sourceLabel(source) + ' · ' + model],
+    [/^bridge ready: (\d+) joints, (.+)$/, (_, count, model) => '重定向已就绪 · ' + count + ' 个关节 · ' + model],
+    [/^bridge ended \((-?\d+)\)(.*)$/s, (_, code, detail) => '重定向已退出（代码 ' + code + '）' + detail.replace(/^: /, ' · ')],
+    [/^bridge: (?:\[x2u\] camera: )(.+)$/, (_, detail) => '相机配置 · ' + detail],
+    [/^bridge: (.+)$/s, (_, detail) => '重定向 · ' + detail],
+    [/^round (\d+) started \((button|zone)(?:, (.+) s)?\)$/, (_, n, source, seconds) =>
+      '第 ' + n + ' 轮开始 · ' + (source === 'zone' ? '站位触发' : '手动开始') + (seconds ? ' · ' + seconds + ' 秒' : '')],
+    [/^round (\d+) over: (time|button)$/, (_, n, reason) => '第 ' + n + ' 轮结束 · ' + (reason === 'time' ? '时间到' : '手动结束')],
+    [/^round over \((time|button)\): back to the stand$/, (_, reason) => (reason === 'time' ? '时间到' : '手动结束') + '，机器人回到站姿'],
+    [/^person detected: following the stream$/, () => '已检测到人体，开始跟踪'],
+    [/^person lost(?: or out of the zone)?: holding the last pose$/, () => '跟踪目标丢失，保持最后姿态'],
+    [/^person lost or out of the zone: back to the stand$/, () => '人体丢失或离开站位区，机器人回到站姿'],
+    [/^person found again$/, () => '重新检测到人体'],
+    [/^the bridge restarted: back to the stand$/, () => '重定向已重启，机器人回到站姿'],
+    [/^the bridge is (\w+): back to the stand$/, (_, status) => '重定向' + (status === 'gone' ? '已断开' : t('b_' + status)) + '，机器人回到站姿'],
+    [/^recentered: the robot is back on its stand at the centre$/, () => '机器人已回到场景中心'],
+    [/^heading re-zeroed$/, () => '朝向已重新校准'],
+    [/^lookahead (\d+) frames \((\d+) ms\)/, (_, frames, duration) => '前瞻设为 ' + frames + ' 帧（' + duration + ' ms）'],
+    [/^(\d+) frames behind the stream: jumping to it$/, (_, frames) => '落后 ' + frames + ' 帧，已跳转到最新进度'],
+    [/^the robot fell \(pelvis (.+) m, tilt (.+)°\): resetting in (.+) s$/, (_, height, tilt, seconds) =>
+      '机器人跌倒（骨盆 ' + height + ' m，倾斜 ' + tilt + '°），' + seconds + ' 秒后重置'],
+    [/^(.+): fall threshold exceeded at (.+)s in (.+)$/, (_, model, seconds, clip) =>
+      model + ' 在 ' + clip + ' 的第 ' + seconds + ' 秒超出跌倒阈值'],
+    [/^foot lock off: (.+) has no X2 legs$/, (_, robot) => robot + ' 缺少 X2 腿部配置，已关闭锁脚'],
+    [/^switching to (.+) failed: (.+)$/s, (_, name, detail) => '切换到 ' + name + ' 失败 · ' + detail],
+    [/^connected to the sim end \((.+), (.+) control\)$/, (_, robot, control) => '仿真端已连接（' + robot + '，' + control + '）'],
+    [/^the sim end refused the connection: (.+)$/s, (_, detail) => '仿真端拒绝连接 · ' + detail],
+    [/^the sim end was lost and is back: the robot starts again from the origin$/, () => '仿真端已重新连接，机器人从原点开始'],
+  ];
+  function eventLabel(event) {
+    const smoothing = /^latency mode (legacy|preview): (\d+) frames buffered past the lookahead$/.exec(event.message);
+    if (smoothing) return t('event_smoothing_mode', { mode: smoothingMode(smoothing[1]), n: smoothing[2] });
+    if (language !== 'zh') return event.message;
+    for (const [pattern, label] of EVENT_LABELS_ZH) {
+      const fields = pattern.exec(event.message);
+      if (fields) return label(...fields);
+    }
+    return ({ error: '运行错误', warning: '运行警告' }[event.kind] || '运行信息') + ' · ' + event.message;
+  }
   // ------------------------------------------------------------------ drawer
   function renderDetails() {
-    if (!panels.drawer) return;
+    if (!panels.drawer || document.body.hasAttribute('data-stage-fullscreen')) return;
     const tab = $('[data-tab][aria-selected="true"]')?.dataset.tab;
     const a = state.agent;
     if (tab === 'charts') { drawErrorChart(); drawLatencyChart(); }
@@ -491,7 +636,7 @@
           '<span class="mini-load"><i style="width:' + (Math.min(1, joint.load || 0) * 100).toFixed(0) + '%"></i></span></span></td></tr>';
       }).join('') : '<tr><td colspan="7" class="empty-note">' + t('no_data') + '</td></tr>');
     } else if (tab === 'episodes') {
-      html('#episodes-head', '<tr>' + ['episode', 'reason', 'steps', 'mean_reward', 'body_err'].map((key) => '<th scope="col">' + t(key) + '</th>').join('') + '</tr>');
+      html('#episodes-head', '<tr>' + ['episode', 'reason', 'steps', 'mean_reward', 'mean_error'].map((key) => '<th scope="col">' + t(key) + '</th>').join('') + '</tr>');
       const rows = state.episodes || [];
       html('#episodes-body', rows.length ? rows.map((row) => '<tr><td>' + row.episode + '</td><td>' + escapeHTML(t('e_' + row.reason) || row.reason) + '</td>' +
         '<td>' + row.steps + '</td><td>' + format(row.mean_reward, 0, 100) + ' %</td><td>' + (row.mean_body_pos_err === undefined ? '—' : cm(row.mean_body_pos_err)) + '</td></tr>').join('') :
@@ -499,7 +644,7 @@
     } else if (tab === 'events') {
       const events = state.events || [];
       html('#events', events.length ? [...events].reverse().map((event) => '<li class="' + (event.kind === 'warning' || event.kind === 'error' ? 'event-warning' : '') + '">' +
-        (event.timestamp ? '<time>' + kit.clock(event.timestamp, language) + '</time>' : '') + escapeHTML(event.message) + '</li>').join('') : '<li>' + t('no_events') + '</li>');
+        (event.timestamp ? '<time>' + kit.clock(event.timestamp, language) + '</time>' : '') + '<span>' + escapeHTML(eventLabel(event)) + '</span></li>').join('') : '<li>' + t('no_events') + '</li>');
     }
   }
   // A time series over the last 6 s: x (s) and y, in the robot's colour.
@@ -565,6 +710,77 @@
   }
 
   // ------------------------------------------------------------------ camera
+  function renderRecordingFeedback() {
+    const feedback = $('#record-feedback');
+    const key = savingRecordings ? 'record_saving' : unsavedRecordings.length ? 'record_save_failed' : savedRecordingPath ? 'record_saved' : '';
+    feedback.hidden = !key;
+    text(feedback, key ? t(key) : '');
+    feedback.title = key === 'record_saved' ? savedRecordingPath : '';
+    $('#record-retry').hidden = !unsavedRecordings.length;
+  }
+  async function saveRecording(clip) {
+    savingRecordings++;
+    renderRecordingFeedback();
+    try {
+      const params = new URLSearchParams({ started: clip.started });
+      const response = await fetch('/api/recordings?' + params, { method: 'POST', body: clip.blob });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || response.statusText);
+      savedRecordingPath = result.path;
+    } catch (error) {
+      unsavedRecordings.push(clip);
+      notify(t('record_save_failed') + ' · ' + error.message, 'error');
+    } finally {
+      savingRecordings--;
+      renderRecordingFeedback();
+    }
+  }
+  function syncRecording() {
+    const bridge = state?.bridge, source = bridge?.options?.source, generation = bridge?.generation;
+    const active = recordingSupported && recordOption.checked && !camera.closed && isLiveCamera(source) &&
+      showPlaying() && bridge.state === 'running' && !bridge.busy && state.split?.compute !== 'disconnected' && !live.unavailable();
+    if (recording && (!active || recording.source !== source || recording.generation !== generation)) stopRecording();
+    if (active && !recording && camera.drawn && camera.source === source && camera.generation === generation &&
+        Date.now() - camera.receivedAt < 1500) startRecording(source, generation);
+  }
+  function stopRecording() {
+    if (!recording) return;
+    const recorder = recording.recorder;
+    recording = null;
+    $('#recording-indicator').hidden = true;
+    if (recorder.state !== 'inactive') recorder.stop();
+  }
+  function startRecording(source, generation) {
+    let stream;
+    try {
+      stream = cameraCanvas.captureStream(30);
+      const recorder = new MediaRecorder(stream);
+      const chunks = [];
+      const started = new Date().toISOString();
+      recorder.addEventListener('dataavailable', (event) => { if (event.data.size) chunks.push(event.data); });
+      recorder.addEventListener('stop', () => {
+        if (recording?.recorder === recorder) stopRecording();
+        stream.getTracks().forEach((track) => track.stop());
+        if (camera.closed || !chunks.length) return;
+        const type = recorder.mimeType || chunks[0].type || 'video/webm';
+        saveRecording({ started, blob: new Blob(chunks, { type }) });
+      }, { once: true });
+      recorder.addEventListener('error', () => {
+        if (recording?.recorder === recorder) {
+          recordOption.checked = false;
+          stopRecording();
+        }
+        notify(t('record_failed'), 'error');
+      }, { once: true });
+      recorder.start(1000);
+      recording = { recorder, source, generation };
+      $('#recording-indicator').hidden = false;
+    } catch {
+      stream?.getTracks().forEach((track) => track.stop());
+      recordOption.checked = false;
+      notify(t('record_failed'), 'error');
+    }
+  }
   function connectCamera() {
     if (camera.closed || (camera.socket && camera.socket.readyState <= 1)) return;
     const socket = camera.socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/camera');
@@ -588,14 +804,19 @@
     try { parsed = parseCamera(buffer); } catch { return; }
     if (camera.decoding) return;  // the newest wins: skip while the previous image decodes
     camera.decoding = true;
+    const bridge = state?.bridge;
     try {
       const bitmap = typeof createImageBitmap === 'function' ? await createImageBitmap(new Blob([parsed.jpeg], { type: 'image/jpeg' })) : null;
       camera.image?.close?.();
       camera.image = bitmap;
       camera.meta = parsed.meta;
+      camera.source = bridge?.options?.source;
+      camera.generation = bridge?.generation;
+      camera.drawn = false;
       camera.receivedAt = Date.now();
       camera.frames = [...camera.frames.filter((time) => camera.receivedAt - time < 1000), camera.receivedAt];
       camera.fps = camera.frames.length;
+      renderVideoProgress();
       drawCamera();
     } catch { /* a broken image is skipped */ }
     finally { camera.decoding = false; }
@@ -608,7 +829,7 @@
     badge.dataset.state = !fresh ? '' : camera.meta.tracking ? 'tracking' : 'lost';
     text(badge, !fresh ? '' : camera.meta.tracking ? t('tracking') : camera.meta.valid ? t('lost') : t('no_person'));
     text('#camera-rate', fresh ? format(camera.fps, 0) + ' fps' : '');
-    const canvas = $('#camera');
+    const canvas = cameraCanvas;
     const context = canvas.getContext?.('2d');
     if (!fresh || !context || !camera.image) return;
     const { width, height } = camera.image;
@@ -616,14 +837,25 @@
       canvas.width = width; canvas.height = height;
       box.style.setProperty('--camera-aspect', String(width / height));  // the box follows the video's shape
     }
+    const mirror = isLiveCamera(camera.source);
+    if (mirror) {
+      context.save();
+      context.translate(width, 0);
+      context.scale(-1, 1);
+    }
     context.drawImage(camera.image, 0, 0);
     const meta = camera.meta;
     const accent = meta.tracking ? '#4cc38a' : '#e8a33a';
     const line = Math.max(1.5, width / 320);
-    if (overlay.zone) drawZone(context, width, height, line);
-    if (overlay.box && meta.bbox) {
-      const [x0, y0, x1, y1] = meta.bbox;
-      context.strokeStyle = accent; context.lineWidth = line * 1.4;
+    const zone = state?.bridge?.zone;
+    const zoneColor = zone?.state === 'LOCKED' ? '#4cc38a' : zone?.state === 'GRACE' ? '#e8a33a' : '';
+    if (overlay.zone && zone?.calibrated) drawZone(context, width, height, line, zone, zoneColor);
+    const lockedBox = zone?.calibrated && zone.present && zoneColor && zone.bbox;
+    const personBox = lockedBox || meta.bbox;
+    if (overlay.box && personBox) {
+      const [x0, y0, x1, y1] = personBox;
+      context.strokeStyle = lockedBox ? zoneColor : accent;
+      context.lineWidth = line * 1.4;
       context.strokeRect(x0 * width, y0 * height, (x1 - x0) * width, (y1 - y0) * height);
     }
     if (overlay.skeleton && meta.landmarks) {
@@ -643,13 +875,14 @@
         context.beginPath(); context.arc(p[0] * width, p[1] * height, line * 1.6, 0, Math.PI * 2); context.fill();
       }
     }
+    if (mirror) context.restore();
+    camera.drawn = true;
+    syncRecording();
   }
-  // the standing zone (x2u-calib): the two lines a person is searched between, the floor quad, the locked person
-  function drawZone(context, width, height, line) {
-    const zone = state?.bridge?.zone;
-    if (!zone?.calibrated || !zone.crop_x) return;
-    const color = { LOCKED: '#4cc38a', GRACE: '#e8a33a' }[zone.state] || '#ffffff';
-    const present = color !== '#ffffff';
+  // Standing zone: search limits and floor outline.
+  function drawZone(context, width, height, line, zone, zoneColor) {
+    if (!zone.crop_x) return;
+    const color = zoneColor || '#ffffff';
     context.save();
     context.setLineDash([line * 4, line * 3]);
     context.strokeStyle = 'rgba(255, 255, 255, .6)'; context.lineWidth = line;
@@ -661,16 +894,10 @@
       context.beginPath();
       zone.quad.forEach(([x, y], i) => (i ? context.lineTo(x * width, y * height) : context.moveTo(x * width, y * height)));
       context.closePath();
-      context.globalAlpha = present ? .22 : .1;
+      context.globalAlpha = zoneColor ? .22 : .1;
       context.fillStyle = color; context.fill();
       context.globalAlpha = 1;
       context.strokeStyle = color; context.lineWidth = line * 1.2; context.stroke();
-    }
-    if (present && zone.bbox) {
-      const [x0, y0, x1, y1] = zone.bbox, pad = line * 3;
-      context.setLineDash([line * 2, line * 2]);
-      context.strokeStyle = color; context.lineWidth = line;
-      context.strokeRect(x0 * width - pad, y0 * height - pad, (x1 - x0) * width + 2 * pad, (y1 - y0) * height + 2 * pad);
     }
     context.restore();
   }
@@ -692,12 +919,19 @@
     if (state) renderDetails();
   }
   function shortcut(event) {
+    if (event.key === 'Escape' && !document.fullscreenElement && document.body.hasAttribute('data-stage-fullscreen')) {
+      setFullscreen(false);
+      $('#fullscreen').focus({ preventScroll: true });
+      return;
+    }
     if (kit.ignoreShortcut(event)) return;
     if (event.key === '?') { event.preventDefault(); $('#help-dialog').showModal(); return; }
     if (!state) return;
-    const commands = { ' ': 'play', r: 'restart', h: 'rezero', g: 'ghost', f: 'follow', c: 'recenter', v: 'camera' };
-    const round = state.session?.round;
-    if (round && round.trigger !== 'auto') commands.s = round.state === 'running' ? 'round_stop' : 'round_start';
+    if (event.key.toLowerCase() === 'm') { event.preventDefault(); toggleFullscreen(); return; }
+    if (event.key === ' ') { event.preventDefault(); event.stopPropagation(); $('#play').click(); return; }
+    const commands = { g: 'ghost', f: 'follow', c: 'recenter', v: 'camera' };
+    const round = manualRound();
+    if (round) commands.s = round.state === 'running' ? 'round_stop' : 'round_start';
     const name = commands[event.key.toLowerCase()];
     if (name) { event.preventDefault(); event.stopPropagation(); command({ command: name }); }
   }
@@ -752,6 +986,8 @@
     else render();
   });
   $('#root-translation').addEventListener('change', (event) => restartBridge({ root_translation: event.target.checked }, event.target));
+  recordOption.addEventListener('change', syncRecording);
+  $('#record-retry').addEventListener('click', () => unsavedRecordings.splice(0).forEach(saveRecording));
   for (const id of ['ghost', 'follow']) {
     $('#' + id).addEventListener('change', (event) => command({ command: 'settings', [id]: event.target.checked }, event.target));
   }
@@ -761,8 +997,7 @@
     command({ command: 'settings', lookahead: n >= max ? 0 : n }, event.target);
   });
   $('#smoothing').addEventListener('change', (event) => {
-    const levels = state?.smoothing_levels || [0, 1, 2, 3];
-    command({ command: 'settings', smoothing: levels[Number(event.target.value)] ?? 0 }, event.target);
+    command({ command: 'settings', smoothing: Number(event.target.value) }, event.target);
   });
   $('#extra-buffer').addEventListener('change', (event) => command({ command: 'settings', extra_buffer: Number(event.target.value) }, event.target));
   $('#latency-preview').addEventListener('change', (event) => command({ command: 'settings', latency_mode: event.target.checked ? 'preview' : 'legacy' }, event.target));
@@ -773,6 +1008,10 @@
   }));
   $('#joint-search').addEventListener('input', () => state && renderDetails());
   $('#help-open').addEventListener('click', () => $('#help-dialog').showModal());
+  $('#fullscreen').addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.body.hasAttribute('data-stage-fullscreen')) setFullscreen(false);
+  });
   $('#export').addEventListener('click', async (event) => {
     event.currentTarget.disabled = true;
     try { kit.download('live-show-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json', await request('/api/report')); }
@@ -793,16 +1032,41 @@
     shortcut(event);
   });
   $('#scene').addEventListener('load', () => {
-    try { $('#scene').contentDocument.addEventListener('keydown', shortcut, true); } catch {}
+    try {
+      const sceneDocument = $('#scene').contentDocument;
+      sceneDocument.addEventListener('keydown', shortcut, true);
+      sceneDocument.addEventListener('pointerdown', dropdowns.closeAll, true);
+    } catch {}
   });
-  window.addEventListener('pagehide', () => { camera.closed = true; camera.socket?.close(); });
+  for (const rail of $$('[data-scroll-progress]')) {
+    const panel = $('#' + rail.dataset.scrollProgress);
+    const updateProgress = () => {
+      const range = panel.scrollHeight - panel.clientHeight;
+      rail.hidden = panel.clientHeight === 0 || range <= 0;
+      const ratio = rail.hidden ? 0 : Math.min(1, Math.max(0, panel.scrollTop / range));
+      rail.style.setProperty('--scroll-progress', (ratio * 100) + '%');
+    };
+    panel.addEventListener('scroll', updateProgress, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateProgress);
+      observer.observe(panel);
+      observer.observe(panel.firstElementChild);
+    }
+    updateProgress();
+  }
+  window.addEventListener('pagehide', () => {
+    camera.closed = true;
+    stopRecording();
+    camera.socket?.close();
+  });
   window.addEventListener('pageshow', (event) => { if (event.persisted) { camera.closed = false; connectCamera(); } });
   setInterval(drawCamera, 500);  // shows "no image" when the stream stops
 
   errorChart = kit.attachCanvas($('#error-chart'), () => state && drawErrorChart(), $('#error-chart').parentElement.querySelector('.chart-tip'));
   latencyChart = kit.attachCanvas($('#latency-chart'), () => state && drawLatencyChart(), $('#latency-chart').parentElement.querySelector('.chart-tip'));
   dropdowns.enhance($('#source-select'));
-  dropdowns.enhance($('#policy-select'));
+  dropdowns.enhance($('#policy-select'), 'right');
+  dropdowns.enhance($('#smoothing'), 'right');
   $('#calib-link').href = location.protocol + '//' + (location.hostname || '127.0.0.1') + ':' + CALIB_PORT + '/';
   applyLanguage();
   applyOverlay();

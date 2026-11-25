@@ -17,7 +17,10 @@
 <!-- icons, toast and the server file dialog are shared: ArenaKit.installChrome() inserts them -->
 <svg id="show-icons" width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-center" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.9" fill="currentColor"/><path d="M5.4 1.6 8 4.2l2.6-2.6M5.4 14.4 8 11.8l2.6 2.6M1.6 5.4 4.2 8l-2.6 2.6M14.4 5.4 11.8 8l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-heading" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 3.6 10.2 9.4 8 8.3 5.8 9.4Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></symbol>
+  <symbol id="i-front" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.75" fill="currentColor"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M6 2H2v4m8-4h4v4m0 4v4h-4m-4 0H2v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-contract" viewBox="0 0 16 16"><path d="M2 6h4V2m4 0v4h4m0 4h-4v4m-4 0v-4H2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-stop-square" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/></symbol>
 </svg>
 
 <header class="topbar">
@@ -34,7 +37,7 @@
       <button class="icon-button" data-panel-toggle="inspector" aria-pressed="true" aria-label="检查器" data-i18n-label="toggle_inspector" data-i18n-title="toggle_inspector"><svg><use href="#i-panel-right"/></svg></button>
     </div>
     <span class="divider" aria-hidden="true"></span>
-    <a id="calib-link" class="button quiet" target="_blank" rel="noopener" data-i18n-title="calib_title" title="x2u-calib：在相机画面上画站位区域（另开一页）"><span data-i18n="calib">站位标定</span></a>
+    <a id="calib-link" class="button quiet" target="_blank" rel="noopener" data-i18n-title="calib_title" title="打开站位标定页面"><span data-i18n="calib">站位标定</span></a>
     <button id="export" class="quiet" data-i18n-label="export"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="export">导出诊断</span></button>
     <button id="help-open" class="quiet" data-i18n-label="shortcuts"><kbd aria-hidden="true">?</kbd><span data-i18n="shortcuts">快捷键</span></button>
     <div class="segmented" role="group" aria-label="Language"><button data-language="zh" aria-pressed="true">中</button><button data-language="en" aria-pressed="false">EN</button></div>
@@ -43,42 +46,69 @@
 
 <div class="app">
   <nav class="library camera-panel" id="library" aria-label="摄像头" data-i18n-label="camera_head">
-    <div class="panel-head">
-      <h2 data-i18n="camera_head">摄像头</h2>
-      <span id="camera-rate" class="panel-count numeric" role="status"></span>
-      <button class="icon-button" data-panel-toggle="library" aria-label="隐藏面板" data-i18n-label="hide_panel" data-i18n-title="hide_panel"><svg><use href="#i-panel-left"/></svg></button>
-    </div>
-    <div class="camera-wrap">
-      <div class="camera-box" id="camera-box" data-state="none">
-        <canvas id="camera" role="img" aria-label="摄像头画面" data-i18n-label="camera_image"></canvas>
-        <p class="camera-empty" id="camera-empty" data-i18n="no_camera">没有画面</p>
-        <span class="camera-badge" id="camera-badge"></span>
-      </div>
-      <div class="overlay-toggles" role="group" aria-label="叠加显示" data-i18n-label="overlay">
-        <label class="toggle"><input type="checkbox" id="overlay-skeleton" data-overlay="skeleton" checked><span data-i18n="skeleton">骨架</span></label>
-        <label class="toggle"><input type="checkbox" id="overlay-box" data-overlay="box" checked><span data-i18n="box">人物框</span></label>
-        <label class="toggle"><input type="checkbox" id="overlay-status" data-overlay="status" checked><span data-i18n="status">状态</span></label>
-        <label class="toggle"><input type="checkbox" id="overlay-zone" data-overlay="zone" checked><span data-i18n="zone">站位区域</span></label>
-      </div>
-    </div>
+    <div id="camera-scroll" class="panel-scroll" tabindex="0" role="group" aria-label="摄像头与会话状态" data-i18n-label="camera_and_session">
+      <div>
+        <div class="panel-head">
+          <h2 data-i18n="camera_head">摄像头</h2>
+          <span id="camera-rate" class="panel-count numeric" role="status"></span>
+          <button class="icon-button" data-panel-toggle="library" aria-label="隐藏面板" data-i18n-label="hide_panel" data-i18n-title="hide_panel"><svg><use href="#i-panel-left"/></svg></button>
+        </div>
+        <div class="camera-wrap">
+          <div class="camera-box" id="camera-box" data-state="none">
+            <canvas id="camera" role="img" aria-label="摄像头画面" data-i18n-label="camera_image"></canvas>
+            <p class="camera-empty" id="camera-empty" data-i18n="no_camera">没有画面</p>
+            <span class="camera-badge" id="camera-badge"></span>
+          </div>
+          <details class="camera-overlays">
+            <summary data-i18n="overlay">画面叠加</summary>
+            <div class="overlay-toggles">
+              <label class="toggle"><input type="checkbox" id="overlay-skeleton" data-overlay="skeleton" checked><span data-i18n="skeleton">骨架</span></label>
+              <label class="toggle"><input type="checkbox" id="overlay-box" data-overlay="box" checked><span data-i18n="box">人物框</span></label>
+              <label class="toggle"><input type="checkbox" id="overlay-status" data-overlay="status" checked><span data-i18n="status">状态</span></label>
+              <label class="toggle"><input type="checkbox" id="overlay-zone" data-overlay="zone" checked><span data-i18n="zone">站位区域</span></label>
+            </div>
+          </details>
+          <div class="record-row">
+            <label class="check-row"><input type="checkbox" id="record-camera" autocomplete="off" disabled><span data-i18n="record_camera">录制摄像头</span></label>
+            <span id="record-feedback" role="status" hidden></span>
+            <button id="record-retry" type="button" class="small quiet" data-i18n="record_retry" hidden>重试保存</button>
+          </div>
+        </div>
 
-    <div class="source-tools">
-      <div class="field-row"><label for="source-select" data-i18n="source">输入源</label><select id="source-select"></select></div>
-      <div class="field-row"><span class="field-label" data-i18n="perception">姿态估计</span>
-        <div class="segmented" role="group" aria-label="姿态估计" data-i18n-label="perception" id="perception"><button data-perception="mediapipe" aria-pressed="true">MediaPipe</button><button data-perception="pear" aria-pressed="false">PEAR</button></div>
-      </div>
-      <label class="check-row"><input type="checkbox" id="root-translation"><span data-i18n="root_translation">跟随人的走动</span></label>
-      <div id="bridge-error" class="bridge-error" hidden>
-        <p><strong data-i18n="bridge_failed">重定向进程未运行</strong><span id="bridge-error-text"></span></p>
-        <button id="bridge-retry" class="small" data-i18n="retry">重新启动</button>
+        <div class="source-tools">
+          <div class="field-row"><label for="source-select" data-i18n="source">输入源</label><select id="source-select"></select></div>
+          <div class="field-row"><span class="field-label" data-i18n="perception">姿态估计</span>
+            <div class="segmented" role="group" aria-label="姿态估计" data-i18n-label="perception" id="perception"><button data-perception="mediapipe" aria-pressed="true">MediaPipe</button><button data-perception="pear" aria-pressed="false">PEAR</button></div>
+          </div>
+          <label class="check-row"><input type="checkbox" id="root-translation"><span data-i18n="root_translation">机器人跟随人体移动</span></label>
+          <div id="bridge-error" class="bridge-error" hidden>
+            <p><strong data-i18n="bridge_failed">重定向进程未运行</strong><span id="bridge-error-text"></span></p>
+            <button id="bridge-retry" class="small" data-i18n="retry">重新启动</button>
+          </div>
+        </div>
+
+        <section class="session" aria-labelledby="session-title">
+          <h2 id="session-title" data-i18n="session">会话状态</h2>
+          <details class="session-group">
+            <summary data-i18n="session_input">输入与重定向</summary>
+            <dl id="session-input" class="facts"></dl>
+          </details>
+          <details class="session-group">
+            <summary data-i18n="session_latency">跟踪时延</summary>
+            <dl id="session-latency" class="facts"></dl>
+          </details>
+          <details class="session-group">
+            <summary data-i18n="session_calibration">姿态校准</summary>
+            <dl id="session-calibration" class="facts"></dl>
+          </details>
+          <details class="session-group">
+            <summary data-i18n="session_diagnostics">运行诊断</summary>
+            <dl id="session-diagnostics" class="facts"></dl>
+          </details>
+        </section>
       </div>
     </div>
-
-    <section class="session" aria-labelledby="session-title">
-      <h3 id="session-title" data-i18n="session">会话</h3>
-      <dl id="session-facts" class="facts"></dl>
-      <details class="bridge-log"><summary data-i18n="bridge_log">重定向日志</summary><pre id="bridge-log"></pre></details>
-    </section>
+    <div id="camera-rail" class="scroll-progress" data-scroll-progress="camera-scroll" aria-hidden="true" hidden></div>
   </nav>
 
   <main class="viewer" id="main">
@@ -86,33 +116,31 @@
       <iframe id="scene" src="/scene/" title="MuJoCo 3D robot simulation" allow="fullscreen"></iframe>
       <p class="stage-hint" id="stage-hint" role="status" hidden></p>
 
-      <div class="round-bar" id="round-bar" data-state="idle" hidden>
-        <div class="round-text"><strong id="round-state" role="status"></strong><span id="round-detail"></span></div>
-        <span class="round-time numeric" id="round-time"></span>
-        <button id="round-start" class="round-button primary" data-command="round_start" title="S" data-i18n="round_start">开始</button>
-        <button id="round-stop" class="round-button" data-command="round_stop" title="S" data-i18n="round_stop">结束</button>
-      </div>
-
       <div class="scene-tools" role="group" aria-label="场景" data-i18n-label="scene">
-        <label class="chip" title="G"><input id="ghost" type="checkbox"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span data-i18n="ghost">重定向鬼影</span></label>
-        <label class="chip" title="F"><input id="follow" type="checkbox"><svg aria-hidden="true"><use href="#i-follow"/></svg><span data-i18n="follow">跟随</span></label>
-        <button class="chip" data-command="recenter" title="C" aria-label="重置到中心" data-i18n-label="recenter" data-i18n-title="recenter_title"><svg aria-hidden="true"><use href="#i-center"/></svg><span data-i18n="recenter">重置到中心</span></button>
-        <button class="chip" data-command="camera" title="V" aria-label="回正视角" data-i18n-label="reset_view"><svg aria-hidden="true"><use href="#i-view"/></svg><span data-i18n="reset_view">回正视角</span></button>
+        <label class="chip" data-i18n-title="ghost"><input id="ghost" type="checkbox" data-i18n-label="ghost"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span data-i18n="ghost">重定向鬼影</span></label>
+        <label class="chip" data-i18n-title="follow"><input id="follow" type="checkbox" data-i18n-label="follow"><svg aria-hidden="true"><use href="#i-follow"/></svg><span data-i18n="follow">相机跟随</span></label>
       </div>
 
       <div class="dock show-dock" id="dock">
-        <div class="playback">
-          <button data-command="play" id="play" class="play" aria-label="暂停或继续" title="Space" data-playing="true"><svg class="when-paused"><use href="#i-play"/></svg><svg class="when-playing"><use href="#i-pause"/></svg></button>
+        <div class="transport-row">
+          <button data-command="play" id="play" class="play show-play" aria-label="播放" data-playing="false">
+            <svg class="when-paused" aria-hidden="true"><use href="#i-play"/></svg><svg class="when-playing" aria-hidden="true"><use href="#i-pause"/></svg><span id="play-label" aria-hidden="true" data-i18n="play">播放</span>
+          </button>
+          <div class="dock-clip">
+            <div class="dock-title">
+              <span class="recording-indicator" id="recording-indicator" role="status" data-i18n-title="recording" hidden><span class="sr-only" data-i18n="recording">录像中</span></span>
+              <strong id="dock-title">—</strong><span id="round-time" class="numeric"></span>
+            </div>
+            <span id="round-detail" role="status"></span>
+          </div>
+          <div class="dock-tools">
+            <button id="round-stop" data-command="round_stop" class="icon-button" aria-label="结束表演" data-i18n-label="round_stop" data-i18n-title="round_stop" hidden><svg aria-hidden="true"><use href="#i-stop-square"/></svg></button>
+            <button data-command="recenter" class="icon-button" aria-label="重置到中心" data-i18n-label="recenter" data-i18n-title="recenter_title"><svg aria-hidden="true"><use href="#i-center"/></svg></button>
+            <button data-command="camera" class="icon-button" aria-label="回正视角" data-i18n-label="reset_view" data-i18n-title="reset_view"><svg aria-hidden="true"><use href="#i-front"/></svg></button>
+            <button id="fullscreen" class="icon-button" aria-label="全屏" aria-pressed="false" data-i18n-label="fullscreen" data-i18n-title="fullscreen"><svg aria-hidden="true"><use href="#i-expand"/></svg></button>
+          </div>
         </div>
-        <div class="dock-clip">
-          <div class="dock-title"><strong id="dock-title">—</strong><span id="dock-sub" class="numeric"></span><span id="playback-state" class="sr-only"></span></div>
-          <div class="dock-summary numeric" id="dock-summary"></div>
-        </div>
-        <span id="latency" class="clip-time numeric">— ms</span>
-        <div class="dock-tools">
-          <button data-command="rezero" class="icon-button" aria-label="对齐朝向" data-i18n-label="rezero" data-i18n-title="rezero_title" title="H"><svg><use href="#i-heading"/></svg></button>
-          <button data-command="restart" class="icon-button" aria-label="回到站姿" data-i18n-label="restart_stand" data-i18n-title="restart_stand" title="R"><svg><use href="#i-restart"/></svg></button>
-        </div>
+        <progress id="video-progress" aria-label="视频进度" data-i18n-label="video_progress" hidden></progress>
       </div>
     </div>
 
@@ -131,8 +159,8 @@
       </div>
       <div class="drawer-body" id="drawer-body">
         <div id="detail-charts" class="charts" role="tabpanel" aria-labelledby="tab-charts">
-          <figure class="chart"><figcaption><span data-i18n="error_history">身体误差</span><small>cm</small></figcaption><canvas id="error-chart" role="img" aria-label="身体误差 (cm)"></canvas><div class="chart-tip" hidden></div></figure>
-          <figure class="chart"><figcaption><span data-i18n="latency_history">端到端延迟</span><small>ms</small></figcaption><canvas id="latency-chart" role="img" aria-label="端到端延迟 (ms)"></canvas><div class="chart-tip" hidden></div></figure>
+          <figure class="chart"><figcaption><span data-i18n="error_history">身体误差</span><small>cm</small></figcaption><canvas id="error-chart" role="img" aria-label="身体误差" data-i18n-label="error_history"></canvas><div class="chart-tip" hidden></div></figure>
+          <figure class="chart"><figcaption><span data-i18n="total_latency">总体时延</span><small>ms</small></figcaption><canvas id="latency-chart" role="img" aria-label="总体时延" data-i18n-label="total_latency"></canvas><div class="chart-tip" hidden></div></figure>
         </div>
         <div id="detail-joints" role="tabpanel" aria-labelledby="tab-joints" hidden><table class="joints-table"><thead id="joints-head"></thead><tbody id="joints-body"></tbody></table></div>
         <div id="detail-episodes" role="tabpanel" aria-labelledby="tab-episodes" hidden><table><thead id="episodes-head"></thead><tbody id="episodes-body"></tbody></table></div>
@@ -142,42 +170,79 @@
   </main>
 
   <aside class="inspector" id="inspector" aria-label="策略" data-i18n-label="policy">
-    <div class="selected-bar first" id="selected-bar">
-      <i class="selected-key" aria-hidden="true"></i>
-      <div class="selected-text"><h2 id="selected-name">—</h2><p id="selected-model">—</p></div>
-      <span id="selected-state" class="state-tag"></span>
+    <div id="inspector-scroll" class="panel-scroll" tabindex="0" role="group" aria-label="策略诊断" data-i18n-label="inspector_details">
+      <div>
+        <div class="selected-bar first" id="selected-bar">
+          <i class="selected-key" aria-hidden="true"></i>
+          <div class="selected-text"><h2 id="selected-name">—</h2><p id="selected-model">—</p></div>
+          <span id="selected-state" class="state-tag"></span>
+        </div>
+        <div class="policy-switch field-row"><label for="policy-select" data-i18n="policy_switch">切换策略</label><select id="policy-select"></select></div>
+        <section class="fold" data-fold="overview">
+          <button class="fold-head" data-fold-toggle="overview" aria-expanded="true" aria-controls="overview-body"><span data-i18n="overview">概览</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+          <div class="fold-body" id="overview-body">
+            <button class="status-line" id="status-line" aria-expanded="false" aria-controls="alerts"><i aria-hidden="true"></i><span id="status-text"></span><b id="status-more"></b></button>
+            <div id="alerts" class="alerts" aria-live="polite" hidden></div>
+            <dl class="overview-metrics">
+              <div class="overview-metric">
+                <dt data-i18n="mean_error" data-i18n-title="mean_error_title">平均身体误差</dt>
+                <dd id="mean-error" class="numeric">—</dd>
+                <canvas id="mean-error-chart" role="img" aria-label="平均身体误差趋势" data-i18n-label="mean_error_title"></canvas>
+              </div>
+              <div class="overview-metric">
+                <dt data-i18n="mean_latency" data-i18n-title="mean_latency_title">平均总体时延</dt>
+                <dd id="mean-latency" class="numeric">—</dd>
+                <small data-i18n="last_six_seconds">最近 6 秒</small>
+              </div>
+            </dl>
+            <dl id="key-metrics" class="facts overview-facts"></dl>
+          </div>
+        </section>
+        <section class="fold" data-fold="controls" data-open="false">
+          <button class="fold-head" data-fold-toggle="controls" aria-expanded="false" aria-controls="controls-body"><span data-i18n="tracking_controls">跟踪控制</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+          <div class="fold-body control-rows" id="controls-body">
+            <div class="control-range" data-i18n-title="lookahead_title">
+              <label for="lookahead" data-i18n="lookahead">前瞻</label><output id="lookahead-value" for="lookahead" class="numeric"></output>
+              <input id="lookahead" class="range" type="range" min="1" max="46" step="1" value="11">
+            </div>
+            <div class="control-range" data-i18n-title="extra_buffer_title">
+              <label for="extra-buffer" data-i18n="extra_buffer">抗抖缓冲</label><output id="extra-buffer-value" for="extra-buffer" class="numeric"></output>
+              <input id="extra-buffer" class="range" type="range" min="0" max="25" step="1" value="0">
+            </div>
+            <div class="smoothing-controls">
+              <div class="smoothing-row" data-i18n-title="smoothing_title">
+                <div>
+                  <label for="smoothing" data-i18n="smoothing">参考平滑</label>
+                  <output id="smoothing-value" for="smoothing latency-preview lookahead" class="numeric"></output>
+                </div>
+                <select id="smoothing"></select>
+              </div>
+              <label class="check-row latency-switch" data-i18n-title="latency_preview_title"><span data-i18n="latency_preview">低时延平滑</span><input type="checkbox" id="latency-preview" role="switch"></label>
+            </div>
+          </div>
+        </section>
+        <section class="fold" data-fold="latency" data-open="false">
+          <button class="fold-head" data-fold-toggle="latency" aria-expanded="false" aria-controls="latency-body"><span data-i18n="latency_breakdown">时延构成</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+          <div class="fold-body" id="latency-body">
+            <div class="latency-stack" aria-hidden="true"><span class="part-retarget"></span><span class="part-transport"></span><span class="part-buffer"></span></div>
+            <dl class="facts latency-parts">
+              <dt class="part-retarget" data-i18n="l_retarget">采集与重定向</dt><dd id="latency-retarget">—</dd>
+              <dt class="part-transport" data-i18n="l_transport">传输</dt><dd id="latency-transport">—</dd>
+              <dt class="part-buffer" data-i18n="l_buffer">前瞻与缓冲</dt><dd id="latency-buffer">—</dd>
+            </dl>
+          </div>
+        </section>
+        <section class="fold" data-fold="stability" data-open="false">
+          <button class="fold-head" data-fold-toggle="stability" aria-expanded="false" aria-controls="stability"><span data-i18n="stability">跌倒阈值</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+          <div class="fold-body"><div id="stability" class="bars"></div></div>
+        </section>
+        <section class="fold" data-fold="runtime" data-open="false">
+          <button class="fold-head" data-fold-toggle="runtime" aria-expanded="false" aria-controls="runtime-body"><span data-i18n="runtime_params">运行参数</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+          <div class="fold-body" id="runtime-body"><dl id="selected-runtime" class="facts"></dl><dl id="runtime" class="facts"></dl><p id="updated-at" class="updated"></p></div>
+        </section>
+      </div>
     </div>
-    <div class="policy-switch field-row"><label for="policy-select" data-i18n="policy_switch">切换策略</label><select id="policy-select"></select></div>
-    <section class="fold" data-fold="controls">
-      <button class="fold-head" data-fold-toggle="controls" aria-expanded="true"><span data-i18n="tracking_controls">跟踪控制</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
-      <div class="fold-body control-rows">
-        <div class="control-row" data-i18n-title="lookahead_title"><label for="lookahead" data-i18n="lookahead">前瞻</label><input id="lookahead" class="range" type="range" min="1" max="46" step="1" value="11"><output id="lookahead-value" for="lookahead" class="numeric"></output></div>
-        <div class="control-row" data-i18n-title="smoothing_title"><label for="smoothing" data-i18n="smoothing">参考平滑</label><input id="smoothing" class="range" type="range" min="0" max="3" step="1" value="2"><output id="smoothing-value" for="smoothing" class="numeric"></output></div>
-        <div class="control-row" data-i18n-title="extra_buffer_title"><label for="extra-buffer" data-i18n="extra_buffer">抗抖缓冲</label><input id="extra-buffer" class="range" type="range" min="0" max="25" step="1" value="0"><output id="extra-buffer-value" for="extra-buffer" class="numeric"></output></div>
-        <label class="check-row" data-i18n-title="latency_preview_title"><input type="checkbox" id="latency-preview"><span data-i18n="latency_preview">预览尾部免平滑（新方案）</span></label>
-      </div>
-    </section>
-
-    <section class="fold" data-fold="overview">
-      <button class="fold-head" data-fold-toggle="overview" aria-expanded="true"><span data-i18n="overview">概况</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
-      <div class="fold-body">
-        <button class="status-line" id="status-line" aria-expanded="false" aria-controls="alerts"><i aria-hidden="true"></i><span id="status-text"></span><b id="status-more"></b></button>
-        <div id="alerts" class="alerts" aria-live="polite" hidden></div>
-        <dl id="key-metrics" class="metrics"></dl>
-      </div>
-    </section>
-    <section class="fold" data-fold="latency">
-      <button class="fold-head" data-fold-toggle="latency" aria-expanded="true"><span data-i18n="latency_breakdown">延迟构成</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
-      <div class="fold-body"><div id="latency-bars" class="bars"></div></div>
-    </section>
-    <section class="fold" data-fold="stability">
-      <button class="fold-head" data-fold-toggle="stability" aria-expanded="true"><span data-i18n="stability">距跌倒阈值</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
-      <div class="fold-body"><div id="stability" class="bars"></div></div>
-    </section>
-    <section class="fold" data-fold="runtime">
-      <button class="fold-head" data-fold-toggle="runtime" aria-expanded="true"><span data-i18n="runtime_params">运行参数</span><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
-      <div class="fold-body"><dl id="selected-runtime" class="facts"></dl><dl id="runtime" class="facts"></dl><p id="updated-at" class="updated"></p></div>
-    </section>
+    <div id="inspector-rail" class="scroll-progress" data-scroll-progress="inspector-scroll" aria-hidden="true" hidden></div>
   </aside>
 </div>
 

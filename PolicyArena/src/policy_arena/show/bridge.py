@@ -1,10 +1,10 @@
 """The x2ultra bridge of ``arena show``: camera / video -> x2ultra's real-time line -> reference frames and camera
-images over a local socket.
+images over separate local sockets.
 
 It runs in x2ultra's own environment (``.venv-live``: Python 3.10, x2u, MediaPipe, OpenCV, onnxruntime-gpu), which
 the arena's must not take on, as a child process of the arena (``show/link.py``)::
 
-    <x2ultra>/.venv-live/bin/python -I bridge.py --fd N --source webcam:0 --perception mediapipe
+    <x2ultra>/.venv-live/bin/python -I bridge.py --fd N --camera-fd M --source webcam:0 --perception mediapipe
 
 so this module imports only the standard library and numpy at the top: cv2 and x2u are imported by the x2u source
 when it starts, and the arena imports this same file for the protocol. Never import policy_arena here.
@@ -19,6 +19,7 @@ The bridge mirrors ``x2u.live.run.run_live``: a capture loop runs perception + I
   without a camera.
 
 Wire protocol (both directions): a header ``<4sHHI`` (magic, version, type, payload length) and the payload.
+CAMERA uses the preview socket when supplied. If it backs up, only the newest waiting image is kept.
 bridge -> arena:
 
 * HELLO   JSON: joint_names, source, perception, root_translation, heading, pid
@@ -27,9 +28,11 @@ bridge -> arena:
           the feet planted in the image 2 (left, right; M2)
 * CAMERA  CAMERA_HEAD (capture stamp_ns, meta length) + meta JSON + JPEG. meta: index, width, height, tracking,
           valid, perception, landmarks ([[x, y, visibility] * 33], normalised image coordinates, MediaPipe) or null,
-          bbox ([x0, y0, x1, y1] normalised, PEAR) or null, process_ms
+          bbox ([x0, y0, x1, y1] normalised, PEAR) or null, process_ms;
+          video_frame, video_frames and video_pid for a video with a known length
 * STATS   JSON, every second (also the heartbeat): camera_fps, accepted_ratio, ik_ms, capture_to_pose_ms, frames, and
-          from the live pipeline: still, level (M1 levelling state and angles), floor (floor calibration state)
+          from the live pipeline: still, level (M1 levelling state and angles), floor (floor calibration state);
+          video_frame (one-based) and video_frames for a video with a known length
 * EOS     JSON: reason, looping (a video ended)
 * ERROR   JSON: message, fatal
 * ZONE    JSON (with --zone-file): the standing zone (x2u.zone.tracker.ZoneTracker.snapshot: calibrated, error, state,
@@ -189,14 +192,22 @@ def in_ranges(seq: int, spans: list[tuple[int, int]]) -> bool:
 
 
 class Link:
-    """The bridge's end of the socket: thread-safe sends, a command reader thread."""
+    """Reference and command traffic on the main socket, with an independent preview writer."""
 
-    def __init__(self, sock: socket.socket):
+    def __init__(self, sock: socket.socket, camera_sock: socket.socket | None = None):
         self.sock = sock
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.rezero = threading.Event()
         self.round = "idle"  # the show's round (COMMAND round)
+        self.camera_sock = camera_sock
+        self._camera_ready = threading.Condition()
+        self._pending_camera: bytes | None = None
+        self._camera_thread = None
+        if camera_sock is not None:
+            self._camera_thread = threading.Thread(target=self._write_camera, args=(camera_sock,),
+                                                   name="bridge-preview", daemon=True)
+            self._camera_thread.start()
         threading.Thread(target=self._read, name="bridge-commands", daemon=True).start()
 
     def send(self, data: bytes) -> None:
@@ -207,6 +218,41 @@ class Link:
                 self.sock.sendall(data)
         except OSError:  # the arena is gone
             self.stop.set()
+
+    def send_camera(self, data: bytes) -> None:
+        if self.camera_sock is None:  # standalone bridge invocations without --camera-fd
+            self.send(data)
+            return
+        with self._camera_ready:
+            if not self.stop.is_set():
+                self._pending_camera = data
+                self._camera_ready.notify()
+
+    def _write_camera(self, sock: socket.socket) -> None:
+        try:
+            while True:
+                with self._camera_ready:
+                    self._camera_ready.wait_for(lambda: self.stop.is_set() or self._pending_camera is not None)
+                    if self.stop.is_set():
+                        return
+                    data, self._pending_camera = self._pending_camera, None
+                sock.sendall(data)
+        except OSError:
+            pass  # the preview is optional; keep sending reference frames
+
+    def close(self) -> None:
+        self.stop.set()
+        with self._camera_ready:
+            self._camera_ready.notify_all()
+        for sock in (self.sock, self.camera_sock):
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sock.close()
+        if self._camera_thread is not None:
+            self._camera_thread.join()
 
     def _read(self) -> None:
         reader = Reader()
@@ -285,9 +331,9 @@ def run_replay(args, link: Link) -> None:
                 camera_at = now
                 stats.camera += 1
                 stats.accepted += 1
-                link.send(pack_camera(time.time_ns(), {"index": seq, "width": 16, "height": 9, "tracking": True, "valid": True,
-                                                       "perception": "replay", "landmarks": None, "bbox": None,
-                                                       "process_ms": 0.0}, BLANK_JPEG))
+                link.send_camera(pack_camera(time.time_ns(), {"index": seq, "width": 16, "height": 9, "tracking": True,
+                                                              "valid": True, "perception": "replay", "landmarks": None,
+                                                              "bbox": None, "process_ms": 0.0}, BLANK_JPEG))
             if now - stats_at >= 1.0:
                 stats_at = now
                 link.send(pack_json(STATS, stats.report({"ik_ms": None, "capture_to_pose_ms": None, "seq": seq})))
@@ -363,8 +409,12 @@ def run_x2u(args, link: Link) -> None:
         else:
             link.send(pack_json(ZONE, {"calibrated": False, "error": "the standing zone needs PEAR"}))
     src = parse_source(args.source, realtime=True, capture=args.camera_capture)
+    is_video = args.source.startswith("video:")
+    frame_count = src.cap.get(cv2.CAP_PROP_FRAME_COUNT) if is_video else 0
+    video_frames = int(frame_count) if np.isfinite(frame_count) and frame_count > 0 else 0
+    pid = os.getpid()
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
-                                "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
+                                "root_translation": args.root_translation, "heading": args.heading, "pid": pid}))
     state = {"epoch": 0, "rezeroed": False}
     stats = Stats()
 
@@ -426,7 +476,9 @@ def run_x2u(args, link: Link) -> None:
                                 "valid": bool(valid), "perception": args.perception,
                                 "landmarks": overlay.landmarks if ok or overlay.landmarks else None,
                                 "bbox": overlay.bbox(w, h), "process_ms": round(process_ms, 2)}
-                        link.send(pack_camera(time.time_ns(), meta, jpeg.tobytes()))
+                        if video_frames:
+                            meta.update(video_frame=vf.index + 1, video_frames=video_frames, video_pid=pid)
+                        link.send_camera(pack_camera(time.time_ns(), meta, jpeg.tobytes()))
                 if now - stats_at >= 1.0:
                     stats_at = now
                     with pipe.lock:  # x2u keeps every sample's timing: keep the recent ones only
@@ -435,18 +487,20 @@ def run_x2u(args, link: Link) -> None:
                         st.latency_ms[:] = st.latency_ms[-200:]
                         ik = float(np.median(st.ik_ms[-50:])) if st.ik_ms else None
                         lat = float(np.median(st.latency_ms[-50:])) if st.latency_ms else None
-                    link.send(pack_json(STATS, stats.report({"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid),
-                                                             **pipe.status()})))
+                    extra = {"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid), **pipe.status()}
+                    if video_frames:
+                        extra.update(video_frame=vf.index + 1, video_frames=video_frames)
+                    link.send(pack_json(STATS, stats.report(extra)))
             else:
                 if link.stop.is_set():
                     break
-                looping = args.loop and args.source.startswith("video:")
-                link.send(pack_json(EOS, {"reason": "video_end" if args.source.startswith("video:") else "camera_closed",
-                                          "looping": looping}))
+                looping = args.loop and is_video
+                link.send(pack_json(EOS, {"reason": "video_end" if is_video else "camera_closed", "looping": looping}))
                 if not looping:
                     break
                 src.close()
                 src = parse_source(args.source, realtime=True, capture=args.camera_capture)
+                stats_at = 0.0  # report the first frame of the new loop immediately
     finally:
         link.stop.set()
         clock.join(timeout=1)
@@ -457,6 +511,7 @@ def run_x2u(args, link: Link) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="x2ultra bridge of arena show (run by the arena)")
     parser.add_argument("--fd", type=int, required=True, help="file descriptor of the socket to the arena")
+    parser.add_argument("--camera-fd", type=int, help="file descriptor of the preview socket to the arena")
     parser.add_argument("--source", default="webcam:0", help="webcam:N | ros[:TOPIC] | video:PATH | replay:NPZ")
     parser.add_argument("--camera-capture", default="1280x1024",
                         help="camera mode (MJPG WxH, scaled to 640 wide) or 'default' (driver mode, cropped)")
@@ -497,8 +552,8 @@ def main(argv=None) -> int:
 
         ensure_ros()  # may re-execute this process with ROS2's environment: before any thread starts
     os.dup2(2, 1)  # library prints go to the log (stderr), never anywhere else
-    sock = socket.socket(fileno=args.fd)
-    link = Link(sock)
+    camera_sock = socket.socket(fileno=args.camera_fd) if args.camera_fd is not None else None
+    link = Link(socket.socket(fileno=args.fd), camera_sock)
     signal.signal(signal.SIGTERM, lambda *_: link.stop.set())
     signal.signal(signal.SIGINT, lambda *_: link.stop.set())
     code = 0
@@ -514,12 +569,7 @@ def main(argv=None) -> int:
         link.send(pack_json(ERROR, {"message": f"{type(e).__name__}: {e}", "fatal": True}))
         code = 2
     finally:
-        link.stop.set()
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        sock.close()
+        link.close()
     return code
 
 

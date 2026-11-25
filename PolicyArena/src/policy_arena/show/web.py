@@ -2,6 +2,7 @@
 
 ``GET /api/live`` streams ``snapshot()`` (schema 1); ``GET /api/camera`` is a binary WebSocket with the newest camera
 image of the bridge (``bridge.CAMERA_HEAD`` + meta JSON + JPEG; the newest wins, a slow client skips images);
+``POST /api/recordings`` saves a browser camera recording as an MP4;
 ``POST /api/command`` takes play / pause / restart (back to the stand), ``recenter`` (back to the stand at the centre
 of the scene), ``rezero`` (re-zero the person's heading), ``round_start`` / ``round_stop`` (a round of the show: the
 start and stop buttons; not with ``--trigger auto``),
@@ -29,6 +30,7 @@ from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
 from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
+from policy_arena.show.recordings import save_recording
 from policy_arena.show.session import LATENCY_MODES, SMOOTHING
 from policy_arena.show.stage import ShowStage, find_policies
 
@@ -156,6 +158,7 @@ class ShowController(StageController):
             done = self.show.round_start() if name == 'round_start' else self.show.round_stop()
             if done and name == 'round_start':
                 self.camera_request = True  # the robot is back at the origin, as after recenter
+                self.paused = False
             return {'ok': True, 'message': session.round, 'changed': done}
         elif name == 'cameras':
             self.cameras = list_cameras()
@@ -289,7 +292,7 @@ class ShowWeb(WebApp):
         return ghost_on(self.show, self.controller)
 
     def routes(self) -> list:
-        return [web.get('/api/camera', self.camera_socket)]
+        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording)]
 
     async def camera_socket(self, request):
         return await stream_camera(request, self.bridge.camera, lambda: self.stopped)

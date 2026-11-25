@@ -13,7 +13,7 @@
 - **前端**：原生 MuJoCo 窗口（键盘）或浏览器（viser，可在运行时通过文件或目录路径导入）。
 - **指标**：SuperMimic / BeyondMimic 的跟踪奖励项、Appendix F 归一化回报、身体位置误差、跌倒时刻；`arena eval` 批量出对比表。
 - **动作回放**：`arena replay` 只要机器人和动作、不要策略，逐帧摆出参考动作，检查超关节限位、穿地和自碰撞（见[动作回放](#动作回放不需要策略)）。
-- **实时演示**：`arena show` 把摄像头（或视频）经 x2ultra 实时重定向到 X2 Ultra，由 MorphMimic 策略在仿真里实时跟踪，网页里同时显示摄像头画面和重定向鬼影（见[实时演示](#实时演示arena-show)）。
+- **实时演示**：`arena show` 把摄像头（或视频）经 x2ultra 实时重定向到 X2 Ultra，由 SuperMimic 或 MorphMimic 在仿真里跟踪，网页里同时显示摄像头画面和重定向鬼影（见[实时演示](#实时演示arena-show)）。
 
 ## 安装
 
@@ -145,22 +145,23 @@ MuJoCo 自带查看器已经占用了所有字母和数字键，所以主要用�
 
 ## 实时演示（arena show）
 
-`arena show` 把三个项目串起来：摄像头 / 视频 → **x2ultra** 的实时重定向（MediaPipe 或 PEAR → GMR 逆解 → 50 Hz 的 X2 参考帧）→ **MorphMimic** 训练的 X2 Ultra 跟踪策略在 MuJoCo 里控制机器人。网页和 `view` / `replay` 同一套布局：左栏是摄像头画面（可开关骨架、人物框、状态叠加）和会话状态，中间是场景（半透明鬼影是重定向得到的参考），右侧是策略诊断。
+`arena show` 将摄像头或视频送入 **x2ultra**，经 PEAR 或 MediaPipe 感知和 GMR 逆解，形成 50 Hz 的 X2 参考帧。**SuperMimic**（默认 `x2_gencoord_13k`）或 **MorphMimic** 跟踪参考，驱动 MuJoCo 中的机器人。左栏显示摄像头画面、输入设置和会话状态，中间的半透明鬼影显示参考，右栏显示策略诊断。
 
 ```bash
-uv run arena show                                       # 摄像头 0、MediaPipe，浏览器打开 http://localhost:8080
-uv run arena show --source webcam:2 --perception pear   # 另一个摄像头，PEAR（GPU）
-uv run arena show --source video:~/下载/dance.mp4        # 视频按自身帧率播放、循环，等同于摄像头
-uv run arena show --source replay:assets/agibot-x2-ultra/motions/test/jog_backward_loop_001__A040_M.npz   # 不要摄像头
+uv run arena show   # ROS2 Humble 相机输入、PEAR、站位触发，打开 http://localhost:8080
+uv run arena show --source webcam:0 --perception mediapipe --trigger auto   # 直连摄像头，CPU 感知
+uv run arena show --source "video:$HOME/下载/dance.mp4" --trigger auto     # 视频按自身帧率循环
+uv run arena show --source replay:assets/agibot-x2-ultra/motions/test/jog_backward_loop_001__A040_M.npz --trigger auto
 ```
 
-- **x2ultra 是子进程**：`show/bridge.py` 用 x2ultra 自己的环境运行（默认 `../x2ultra/.venv-live/bin/python`，或 `$X2U_PYTHON`、`--x2u-python`），本仓库不装 MediaPipe / onnxruntime-gpu。两边经本地 socket 传二进制消息（参考帧、JPEG 画面、统计），关掉 arena 时子进程随之退出。`replay:` 源只要 numpy，用于测试和无摄像头演示。
-- **整体延迟换真实的未来帧**：MorphMimic 每步要看后面 10 帧参考（t+1..t+10），实时流没有未来，所以机器人比真人晚 10 帧（200 ms）跟随，策略看到的未来帧都是真的。另有两项可调：「参考平滑」（x2ultra 摄像头重定向的关节抖动很大，居中高斯平滑让策略跟得更稳，σ = 1 / 2 / 3 帧分别多 80 / 140 / 200 ms，默认 2）和「抗抖缓冲」（0–25 帧），都在右栏「切换策略」下方的「跟踪控制」里用滑杆调，dock 第二行显示当前设置。画面上的总延迟 = 捕获到重定向 + 传输 + 前瞻与缓冲。
-- **入场与恢复**：启动时机器人站在 MorphMimic 遥操作用的中立站姿上；画面里出现人后对齐朝向（人此刻的朝向 = 机器人的前方），0.5 s 过渡到实时参考。人丢失时 x2ultra 保持最后的姿态，机器人继续跟踪并提示「丢失」。机器人跌倒（骨盆低于 0.3 m 或倾斜超过 60°）停 1 s 后回到站姿重新入场。「对齐朝向」（H）重新把人的朝向定为前方。
+- **x2ultra 子进程**使用 `../x2ultra/.venv-live/bin/python`，可用 `$X2U_PYTHON` 或 `--x2u-python` 覆盖。参考帧和统计走主 socket，JPEG 预览走独立 socket，拥塞时只保留最新的待发图片。退出 arena 会关闭子进程。`replay:` 源用 NumPy 读取已有参考轨迹，可用于无摄像头测试。
+- **参考平滑和抗抖缓冲**在右栏「跟踪控制」中可调。标准平滑使用 `legacy` 模式，默认高斯 σ=1。σ 为 0、1、2、3 时分别额外等待 0、80、140、200 ms。「低时延平滑」开启 `preview` 模式，使用已有的前瞻帧做平滑。抗抖缓冲可加 0–25 帧，左栏「会话状态」的「跟踪时延」显示设置与总体时延。
+- **入场与恢复**。默认通过 PEAR 的标定站位或播放栏开始一轮。进入时以人的当前朝向为前方，约 0.5 s 过渡到实时参考。丢失状态持续至 `--lost-stand-s`（默认 1 s）后回到站姿。跌倒后短暂停留，再回到站姿。
 - **根平移**默认关闭（单目深度噪声大，机器人原地跟动作）；`--root-translation` 或页面开关让机器人跟着人走动。开启根平移时，地面上会画出重定向根节点的投影：青绿色圆盘是当前投影点（和蓝色鬼影区分开），渐隐的点是最近 6 秒的投影轨迹。这些只用于显示，不改动参考动作。没有根平移时鬼影只在画面上跟随机器人的位置（策略的目标与位置无关）。
 - **前瞻**：机器人等待多少帧真实的未来参考（右栏「跟踪控制」里的滑杆，或 `--lookahead`，默认 11 帧 / 220 ms，0 = 策略的整个窗口）。帧数少于策略窗口时，看不到的远端帧用最新一帧顶替，相当于训练里动作片段结尾的情形。SuperMimic 窗口是 46 帧（920 ms），在 5 段测试动作上 11 帧的回报是 0.788，46 帧是 0.817，都没有摔倒。
-- **重置到中心**（场景工具栏按钮或 C）：机器人回到场景中心的站姿、朝向前方，视角同时回正，然后重新入场；开启根平移时，人此刻的位置就成为新的中心。
-- **运行时切换**：页面左栏可切换摄像头（列出 `/dev/video*`）、打开视频文件、切换 MediaPipe / PEAR、开关根平移，这些会重启 x2ultra 子进程；子进程出错时显示原因和日志，可一键重启。右栏「切换策略」列出 `assets/*/policies/` 下机器人能播放这路流的策略（关节对得上的 X2 包，G1 等不列出）：新策略在后台加载，演示不停，加载完换上后机器人回到站姿重新入场，平滑和抗抖缓冲保持不变。快捷键：空格暂停，R 回到站姿，C 重置到中心，H 对齐朝向，G 鬼影，F 跟随，V 回正视角。
+- **重置到中心**（播放栏按钮或 C）：机器人回到场景中心的站姿、朝向前方，视角同时回正，然后重新入场。开启根平移时，人此刻的位置就成为新的中心。
+- **运行时切换**：页面左栏可切换摄像头（列出 `/dev/video*`）、打开视频文件、切换 MediaPipe / PEAR、开关根平移，这些会重启 x2ultra 子进程。子进程出错时，左栏显示错误和重新启动按钮。右栏「切换策略」列出 `assets/*/policies/` 下机器人能播放这路流的策略。新策略在后台加载，换上后机器人回到站姿重新入场，平滑和抗抖缓冲保持不变。
+- **播放栏**：空格开始、暂停或继续，S 开始或结束一轮，V 回正视角，M 全屏。视频输入显示播放进度。场景右上角可切换鬼影（G）和相机跟随（F）。
 
 **机器人与策略**：`assets/agibot-x2-ultra-mm/` 是 MorphMimic 训练用的 X2 Ultra（模型 x2t2.5：29 个身体关节 + 头部两个关节，AgiBot 的 RL 执行器，物理步长 5 ms），关节名、轴和身体偏移与 x2ultra 的 `x2_ultra.xml` 相同，质量、力矩上限和部分限位不同，所以单独成包；`tests/test_morphmimic_x2.py` 检查这些。x2ultra 的参考只有 29 个关节，头部关节在 `robot.yaml` 的 `untracked_joints` 里，参考缺省时保持默认姿态。策略是 MorphMimic `deploy/export_onnx.py` 导出的 `policies/x2_all_A/{policy.onnx, x2.json}`（`logs/latest.pt`，6 万次迭代），由插件 `policies/morphmimic_policy.py` 构造观测（移植自 MorphMimic `deploy/sim2sim/obs.py`，测试逐项比对到 1e-5）；它也能在 `view` / `eval` 里跑普通动作片段：
 
@@ -181,7 +182,7 @@ UV_PROJECT_ENVIRONMENT=.venv-export uv run --frozen --group export python \
 
 场景导出只构建 MorphMimic 环境的场景（CPU，不需要训练数据），并用它自己的 `check_same_model` / `check_fk` 确认与训练模型一致。
 
-**SuperMimic 策略**：`assets/agibot-x2-ultra/policies/` 下是 supermimic_ws 训练的 `SuperMimic-GenCoord-X2` 两个检查点（8192 环境）：`x2_gencoord_12k`（运行 `2026-11-20_02-18-27`，约 1.2 万次迭代）和 `x2_gencoord_13k`（`2026-11-20_10-46-29/final`，从前者续训 1000 次迭代）。actor 看的是 gencoord 状态（`rep_state`：骨盆高度、重力、机体系线 / 角速度、q、qd）和 10 帧、间隔 5 帧的参考（`goal`：每帧 [q, qd]，再加 10 个相对机器人根部的参考根朝向 rot6d），`supermimic` 布局按输入名 `rep_state` / `goal` 认出来。参考窗口看到 t+45 帧，所以在 `show` 里机器人比真人晚 46 帧（920 ms）跟随，比 MorphMimic 的 200 ms 长得多：
+**SuperMimic 策略**：`assets/agibot-x2-ultra/policies/` 下是 supermimic_ws 训练的 `SuperMimic-GenCoord-X2` 两个检查点（8192 环境）：`x2_gencoord_12k`（运行 `2026-11-20_02-18-27`，约 1.2 万次迭代）和 `x2_gencoord_13k`（`2026-11-20_10-46-29/final`，从前者续训 1000 次迭代）。actor 看的是 gencoord 状态（`rep_state`：骨盆高度、重力、机体系线 / 角速度、q、qd）和 10 帧、间隔 5 帧的参考（`goal`：每帧 [q, qd]，再加 10 个相对机器人根部的参考根朝向 rot6d），`supermimic` 布局按输入名 `rep_state` / `goal` 认出来。参考窗口看到 t+45 帧，设置 `--lookahead 0` 时使用完整的 46 帧前瞻（920 ms）。
 
 ```bash
 uv run arena show --policy assets/agibot-x2-ultra/policies/x2_gencoord_13k
