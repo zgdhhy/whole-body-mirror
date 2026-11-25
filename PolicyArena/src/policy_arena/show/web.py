@@ -7,8 +7,8 @@ of the scene), ``rezero`` (re-zero the person's heading),
 ``ghost`` / ``follow`` / ``camera``, ``cameras`` (list the webcams), ``bridge`` {source?, perception?,
 root_translation?} (restart the bridge with these options), ``policy`` {path} (switch to one of the listed policies:
 the snapshot's ``policies``; loaded while the show keeps running, then swapped in on its stand), settings {follow,
-ghost, extra_buffer, smoothing, lookahead (frames; 0: the policy's whole window)} and the import of a video file
-(kind ``video``).
+ghost, extra_buffer, smoothing, lookahead (frames; 0: the policy's whole window), latency_mode (legacy | preview)} and
+the import of a video file (kind ``video``).
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
 from policy_arena.show.link import BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
-from policy_arena.show.session import SMOOTHING
+from policy_arena.show.session import LATENCY_MODES, SMOOTHING
 from policy_arena.show.stage import ShowStage, find_policies
 
 SCHEMA_VERSION = 1
@@ -69,7 +69,8 @@ class ShowController(StageController):
     SUFFIXES: ClassVar[dict[str, tuple[str, ...]]] = {'video': VIDEO_SUFFIXES}
     TITLE = 'Live Show'
     SETTINGS: ClassVar[dict[str, object]] = {'follow': bool, 'ghost': bool, 'extra_buffer': tuple(range(MAX_EXTRA_BUFFER + 1)),
-                                             'smoothing': SMOOTHING, 'lookahead': tuple(range(MAX_LOOKAHEAD + 1))}
+                                             'smoothing': SMOOTHING, 'lookahead': tuple(range(MAX_LOOKAHEAD + 1)),
+                                             'latency_mode': LATENCY_MODES}
 
     def __init__(self, stage: ShowStage, bridge: BridgeProcess, lang: str = 'zh', file_dialog: str = 'auto'):
         super().__init__(stage, lang, file_dialog, (1.0,))
@@ -128,7 +129,8 @@ class ShowController(StageController):
         session = self.show.session
         return {'paused': self.paused, 'follow': self.follow, 'ghost': self.ghost,
                 'extra_buffer': session.cfg.extra_buffer if session else 0, 'smoothing': session.cfg.smoothing if session else 0,
-                'lookahead': session.K if session else 0}
+                'lookahead': session.K if session else 0,
+                'latency_mode': session.cfg.latency_mode if session else self.show.cfg.show.latency_mode}
 
     def command(self, name, payload: dict) -> dict | None:
         if name in UNAVAILABLE:
@@ -178,6 +180,9 @@ class ShowController(StageController):
         elif key == 'lookahead':
             if self.show.session is not None:
                 self.show.session.set_lookahead(None if value == 0 else int(value))
+        elif key == 'latency_mode':
+            if self.show.session is not None:
+                self.show.session.set_latency_mode(value)
         elif key in ('extra_buffer', 'smoothing'):
             if self.show.session is not None:
                 setattr(self.show.session.cfg, key, int(value) if key == 'extra_buffer' else float(value))

@@ -10,7 +10,16 @@ What it appends depends on the mode:
 * ``entering``: the live stream blended in from the stand over ``entry_blend_s``;
 * ``live``: the live stream through a jitter buffer ``extra_buffer`` frames deep, optionally smoothed (a centred
   Gaussian of ``smoothing`` frames: x2ultra's camera retargeting jitters, a little smoothing makes the policy track
-  it better; it costs about 3 * smoothing + 1 more frames of delay);
+  it better). How the smoothing's need for future frames is met is ``latency_mode``:
+
+  - ``legacy``: a frame enters the track only once its kernel's future half has arrived, fully smoothed: the
+    smoothing costs r + 1 more frames of delay (r = ceil(3 * smoothing));
+  - ``preview``: a frame enters the track at once (it is the newest preview frame, the policy only plans with it),
+    smoothed over what has arrived (the newest frame stands in for the future ones), and is re-smoothed in place
+    (forward kinematics, foot lock) once its future has arrived, r + 1 steps later, before the robot tracks it
+    K steps after it was appended. The smoothing then costs no delay with K > r (else max(0, r + 1 - K) frames are
+    held back so that the tracked frame is final); the preview's newest frames are noisier. With the foot lock a
+    second lock follows the provisional frames, the session's lock the final ones;
 * ``fallen``: nothing (the robot lies still for ``fall_pause_s``), then the robot is reset onto the stand.
 
 The live frames are turned so that the person's heading where the robot entered (or the heading was re-zeroed)
@@ -42,6 +51,7 @@ GHOST_EASE_S = 0.5  # time constant of the ghost following the robot (without ro
 
 
 SMOOTHING = (0.0, 1.0, 2.0, 3.0)  # the smoothing levels offered (Gaussian sigma, frames)
+LATENCY_MODES = ("legacy", "preview")  # how the smoothing gets its future frames (module docstring)
 
 
 @dataclass
@@ -50,14 +60,18 @@ class ShowCfg:
     lookahead: int | None = None  # frames the stream is delayed for the policy's preview (None: the policy's whole window;
     # fewer: the window's later frames repeat the newest one, as at a clip's end in training)
     smoothing: float = 2.0  # sigma (frames) of the centred Gaussian over the live frames; 0: off
+    latency_mode: str = "legacy"  # legacy: wait for the smoothing's future (+r+1 frames); preview: re-smooth in place
     entry_blend_s: float = 0.5
     stand_blend_s: float = 1.0
     fall_pause_s: float = 1.0
     fall_height: float = 0.3  # pelvis below this height (m) is a fall
     fall_tilt_deg: float = 60.0  # or pelvis tilt above this
-    foot_lock: bool = True  # M4: lock planted reference feet (footlock.py)
+    foot_lock: bool = False  # M4: lock planted reference feet (footlock.py); the other foot_* options need it
     foot_balance: bool = True  # M4: with foot_lock, tilt the reference to keep its COM over the locked feet
-    foot_min_knee_deg: float = 50.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
+    foot_balance_single: bool = False  # M4: with foot_balance, also over the one locked foot in single support
+    foot_square: bool = True  # M4: with foot_lock, align a landing foot front-to-back with the standing one
+    foot_settle: bool = True  # M4: with foot_lock, locks creep to a raw stance that stays away from them
+    foot_min_knee_deg: float = 30.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
     lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
 
@@ -148,6 +162,19 @@ class Pose:
                     lerp(self.root_ang_vel_w, to.root_ang_vel_w))
 
 
+@dataclass
+class _Provisional:
+    """Preview mode: a live frame appended before its smoothing kernel's future had arrived, and how it was made."""
+
+    index: int  # track frame
+    seq: int  # stream frame smoothed around
+    frame: object  # that frame (stands in for frames of another heading epoch)
+    held: bool  # an underrun's hold (velocities zero)
+    align: tuple  # the heading / origin alignment it was turned with
+    contact: object  # the image's foot contact flags for the foot lock
+    blend: tuple[Pose, float] | None  # the blend it was appended with (from, weight)
+
+
 class ShowSession:
     def __init__(self, stage, agent, bridge, cfg: ShowCfg | None = None, now=time.monotonic):
         self.stage, self.agent, self.bridge = stage, agent, bridge
@@ -160,12 +187,16 @@ class ShowSession:
         self.track = LiveRefTrack(robot, 1.0 / self.dt, capacity=max(256, 4 * (self.K_policy + JUMP_FRAMES)))
         self.stand_pose = self._stand_pose()
         self.footlock = None
+        self._preview_lock = None  # preview mode: the foot lock of the provisional frames
         if self.cfg.foot_lock:
             from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
 
             if has_legs(robot):
-                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg)
+                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg,
+                                       balance_single=self.cfg.foot_balance_single, square=self.cfg.foot_square,
+                                       settle=self.cfg.foot_settle)
                 self.footlock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
+                self._preview_lock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
             else:
                 stage.log(f"foot lock off: {robot.name} has no X2 legs", "warning")
         self.mode = "waiting"
@@ -181,6 +212,8 @@ class ShowSession:
         self._align: tuple[float, np.ndarray, np.ndarray] | None = None  # (yaw, person origin xy, robot origin xy)
         self._epoch: int | None = None
         self._head: Pose | None = None  # the last appended frame
+        self._pending: deque[_Provisional] = deque()  # preview mode: appended frames still to be re-smoothed
+        self.rewrites = 0  # preview mode: frames re-smoothed in place
         self._stand_at: Pose | None = None  # the stand placed where the robot was when it entered the stand
         self._blend: tuple[Pose, int, int] | None = None  # (from, steps, done)
         self._entered_steps = 0
@@ -207,6 +240,7 @@ class ShowSession:
         a = self.agent
         if K < old and a.ref is self.track and self.track.last > a.frame + K:
             self.track.truncate(a.frame + K)
+            self._finalize(force=True)
             t, i = self.track, self.track.last
             self._head = Pose(t.root_pos[i].copy(), t.root_quat[i].copy(), t.joint_pos[i].copy(), t.joint_vel[i].copy(),
                               t.root_lin_vel_w[i].copy(), t.root_ang_vel_w[i].copy())
@@ -262,14 +296,19 @@ class ShowSession:
 
     # ------------------------------------------------------------------ track
 
-    def _append(self, pose: Pose) -> None:
+    def _append(self, pose: Pose) -> tuple[int, tuple[Pose, float] | None]:
+        """Append (blended); the track index and the blend applied (from, weight of ``pose``)."""
+        blend = None
         if self._blend is not None:
             start, steps, done = self._blend
             done += 1
-            pose = start.blend(pose, min(1.0, done / steps))
+            blend = (start, min(1.0, done / steps))
+            pose = start.blend(pose, blend[1])
             self._blend = None if done >= steps else (start, steps, done)
-        self.track.append(pose.root_pos, pose.root_quat, pose.joint_pos, pose.joint_vel, pose.root_lin_vel_w, pose.root_ang_vel_w)
+        index = self.track.append(pose.root_pos, pose.root_quat, pose.joint_pos, pose.joint_vel, pose.root_lin_vel_w,
+                                  pose.root_ang_vel_w)
         self._head = pose
+        return index, blend
 
     def _blend_from_head(self, seconds: float) -> None:
         if self._head is not None:
@@ -286,6 +325,7 @@ class ShowSession:
         else:
             self._stand_at = self.stand_pose
         self.track.clear()
+        self._pending.clear()
         self._blend, self._head, self._align, self._epoch = None, None, None, None
         self.played = None
         for _ in range(self.K + 1):
@@ -301,6 +341,7 @@ class ShowSession:
         """Leave the stream: blend from the current head to the stand (no reset)."""
         if self.mode in ("entering", "live"):
             self.stage.log(f"{reason}: back to the stand", "warning")
+            self._finalize(force=True)
             self._stand_at = self._placed_stand()
             self._blend_from_head(self.cfg.stand_blend_s)
         self.mode = "stand" if self._bridge_up() else "waiting"
@@ -317,6 +358,7 @@ class ShowSession:
             return
         if b.generation != self._generation:  # a new bridge process: new joint names, new sequence numbers
             self._generation = b.generation
+            self._pending.clear()  # their frames are gone: they stay as appended
             self._buf.clear()
             self._joint_map = None
             self.newest = None
@@ -329,19 +371,72 @@ class ShowSession:
             self.newest = frame.seq if self.newest is None else max(self.newest, frame.seq)
         if self._joint_map is None and b.hello:
             self._joint_map = map_joints(self.robot, list(b.hello["joint_names"]), "the x2ultra stream")
-        if self.played is not None:  # forget what was played
+        if self.played is not None:  # forget what was played (and re-smoothed)
             keep = smoothing_radius(self.cfg.smoothing) + 5
-            for seq in [s for s in self._buf if s < self.played - keep]:
+            oldest = min(self.played, self._pending[0].seq) if self._pending else self.played
+            for seq in [s for s in self._buf if s < oldest - keep]:
                 del self._buf[seq]
         elif len(self._buf) > 200:
             for seq in sorted(self._buf)[:-100]:
                 del self._buf[seq]
 
     @property
-    def reserve(self) -> int:
-        """Frames kept buffered past the one played: the jitter buffer and the smoothing kernel's future half."""
+    def deferred(self) -> bool:
+        """Preview mode with smoothing on: frames are appended provisional and re-smoothed in place later."""
+        return self.cfg.latency_mode == "preview" and smoothing_radius(self.cfg.smoothing) > 0
+
+    @property
+    def smoothing_wait(self) -> int:
+        """Frames of delay the smoothing adds: its kernel's future half (r + 1); in preview mode only what the
+        lookahead does not cover (the frame the robot tracks is always fully smoothed)."""
         r = smoothing_radius(self.cfg.smoothing)
-        return self.cfg.extra_buffer + (r + 1 if r else 0)
+        if r == 0:
+            return 0
+        return max(0, r + 1 - self.K) if self.deferred else r + 1
+
+    @property
+    def reserve(self) -> int:
+        """Frames kept buffered past the one played: the jitter buffer and the smoothing's wait."""
+        return self.cfg.extra_buffer + self.smoothing_wait
+
+    def set_latency_mode(self, mode: str) -> None:
+        """Switch between the legacy and the preview handling of the smoothing's future (module docstring). To
+        preview: the playout continues from the stream's present (blended); to legacy: it holds until the reserve
+        has refilled (underruns)."""
+        if mode not in LATENCY_MODES:
+            raise ValueError(f"latency mode must be one of {', '.join(LATENCY_MODES)}")
+        if mode == self.cfg.latency_mode:
+            return
+        self._finalize(force=True)
+        self.cfg.latency_mode = mode
+        if self._preview_lock is not None:
+            self._preview_lock.reset()
+        if mode == "preview":
+            self.resync()
+        self.stage.log(f"latency mode {mode}: {self.reserve} frames buffered past the lookahead", "info")
+
+    def _finalize(self, force: bool = False) -> None:
+        """Preview mode: re-smooth the appended frames whose kernel's future has arrived (``force``: all of them,
+        with what has arrived) and rewrite those the policy has not tracked yet."""
+        r = smoothing_radius(self.cfg.smoothing)
+        t, a = self.track, self.agent
+        while self._pending and (force or self.newest is None or self._pending[0].seq + r + 1 <= self.newest):
+            p = self._pending.popleft()
+            if r == 0 or self._frame(p.seq) is None:  # smoothing off since, or its frames are gone
+                continue
+            pose = self._live_pose(self._smoothed(p.seq, p.frame), p.align)
+            if self.footlock is not None:  # the final frames' lock: it sees each frame once, in order
+                pose = self.footlock(pose, p.contact)
+            if p.held:
+                pose = pose.still()
+            if p.blend is not None:
+                pose = p.blend[0].blend(pose, p.blend[1])
+            if max(t.first, a.frame) <= p.index <= t.last:
+                t.replace(p.index, pose.root_pos, pose.root_quat, pose.joint_pos, pose.joint_vel, pose.root_lin_vel_w,
+                          pose.root_ang_vel_w)
+                self.rewrites += 1
+                if p.index == t.last:
+                    self._head = pose
 
     def _smoothed(self, seq: int, frame) -> Sample:
         """The stream at ``seq`` smoothed with the centred Gaussian (frames of another heading epoch are left out:
@@ -378,10 +473,10 @@ class ShowSession:
         earlier = [s for s in self._buf if s <= seq]
         return self._buf[max(earlier)] if earlier else None
 
-    def _live_pose(self, frame) -> Pose:
+    def _live_pose(self, frame, align=None) -> Pose:
         idx, fill = self._joint_map
         q, qd = robot_joints(self.robot, idx, fill, frame.joint_pos, frame.joint_vel)
-        yaw, person_xy, robot_xy = self._align
+        yaw, person_xy, robot_xy = align or self._align
         c, s = math.cos(yaw), math.sin(yaw)
         R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         pos = R @ (frame.root_pos_w - np.array([person_xy[0], person_xy[1], 0.0])) + np.array([robot_xy[0], robot_xy[1], 0.0])
@@ -389,11 +484,13 @@ class ShowSession:
         return Pose(pos, quat, q, qd, R @ frame.root_lin_vel_w, R @ frame.root_ang_vel_w)
 
     def _realign(self, frame) -> None:
+        self._finalize(force=True)  # the frames of the previous heading, with its alignment and foot lock
         robot_yaw, robot_xy = self._robot_pose()
         self._align = (robot_yaw - yaw_of(frame.root_quat_w), frame.root_pos_w[:2].copy(), robot_xy)
         self._epoch = frame.heading_epoch
-        if self.footlock is not None:
-            self.footlock.reset()
+        for lock in (self.footlock, self._preview_lock):
+            if lock is not None:
+                lock.reset()
 
     def _enter(self, reason: str) -> None:
         self.played = max(self.newest - self.reserve, min(self._buf))
@@ -415,6 +512,7 @@ class ShowSession:
         if lag > JUMP_FRAMES + reserve:
             self.jumps += 1
             self.stage.log(f"{lag} frames behind the stream: jumping to it", "warning")
+            self._finalize(force=True)
             self.played = self.newest - reserve
             self._blend_from_head(self.cfg.entry_blend_s)
             self._behind_since = None
@@ -460,6 +558,7 @@ class ShowSession:
     def produce(self) -> None:
         """Append frames until the track holds the policy's lookahead past the frame the agent tracks next."""
         a = self.agent
+        self._finalize()
         while self.track.last < a.frame + self.K:
             if self.mode == "stand" and self._blend is None and self._ready():
                 self._enter("person detected")
@@ -473,10 +572,15 @@ class ShowSession:
                     self._realign(frame)
                     self._blend_from_head(self.cfg.entry_blend_s)
                     self.stage.log("heading re-zeroed", "info")
+                deferred = self.deferred
+                contact = getattr(frame, "contact", None) if self.cfg.foot_contact else None
+                lock = self._preview_lock if deferred else self.footlock
                 pose = self._live_pose(self._smoothed(self.played, frame))
-                if self.footlock is not None:
-                    pose = self.footlock(pose, getattr(frame, "contact", None) if self.cfg.foot_contact else None)
-                self._append(pose.still() if held else pose)
+                if lock is not None:
+                    pose = lock(pose, contact)
+                index, blend = self._append(pose.still() if held else pose)
+                if deferred:
+                    self._pending.append(_Provisional(index, self.played, frame, held, self._align, contact, blend))
                 self._note(frame, received)
                 if self._lost_too_long(frame):
                     self._go_stand("person lost or out of the zone")
@@ -487,6 +591,7 @@ class ShowSession:
                         self.mode = "live"
             else:
                 self._append(self._stand_at)
+        self._finalize()
 
     def _lost_too_long(self, frame) -> bool:
         if frame.valid or self.cfg.lost_stand_s <= 0:
@@ -577,10 +682,21 @@ class ShowSession:
         return {"mode": self.mode, "lost": self.lost and self.mode in ("entering", "live"), "valid": self.valid,
                 "falls": self.falls, "underruns": self.underruns, "jumps": self.jumps, "resets": self.resets,
                 "lookahead": self.K, "lookahead_max": self.K_policy, "extra_buffer": self.cfg.extra_buffer, "smoothing": self.cfg.smoothing,
-                "smoothing_frames": smoothing_radius(self.cfg.smoothing) + 1 if self.cfg.smoothing > 0 else 0,
+                "smoothing_frames": self.smoothing_wait,
+                "latency_mode": self.cfg.latency_mode, "rewrites": self.rewrites, "reserve": self.reserve,
                 "lag_frames": self.lag,
                 "buffer_ms": self.delay_ms, "capture_to_pose_ms": capture,
                 "sample_age_ms": info.get("sample_age_ms"), "transport_ms": info.get("transport_ms"), "total_ms": total,
                 "camera_fps": stats.get("camera_fps"), "accepted_ratio": stats.get("accepted_ratio"),
                 "ik_ms": stats.get("ik_ms"), "frame_hz": stats.get("frame_hz"), "seq": info.get("seq"),
-                "control_dt": self.dt}
+                "control_dt": self.dt, "still": stats.get("still"), "level": stats.get("level"), "floor": stats.get("floor"),
+                "balance": self._balance_snapshot()}
+
+    def _balance_snapshot(self):
+        """M4's balance tilt (degrees, + pitch: the reference turned forward) and which feet are locked; None: off."""
+        f = self.footlock
+        if f is None:
+            return None
+        return {"on": bool(f.cfg.balance), "single": bool(f.cfg.balance_single), "locked": list(f.locked),
+                "pitch_deg": round(f.pitch_deg, 1), "roll_deg": round(f.roll_deg, 1),
+                "square": bool(f.cfg.square), "stagger_cm": f.stagger_cm}

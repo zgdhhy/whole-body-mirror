@@ -17,7 +17,21 @@
     extra_buffer: ['抗抖缓冲', 'Jitter buffer'], smoothing: ['参考平滑', 'Smoothing'],
     smoothing_title: ['参考平滑：抑制重定向的抖动，越强越稳、延迟越大', 'Smoothing: calms the retargeting jitter; stronger is steadier but later'],
     smooth_0: ['不平滑', 'No smoothing'], smooth_1: ['轻度平滑', 'Light smoothing'], smooth_2: ['中度平滑', 'Medium smoothing'], smooth_3: ['强平滑', 'Strong smoothing'],
-    f_smoothing: ['参考平滑', 'Smoothing'], rezero: ['对齐朝向', 'Re-zero heading'],
+    f_smoothing: ['参考平滑', 'Smoothing'],
+    latency_preview: ['预览尾部免平滑（新方案）', 'Unsmoothed preview tail (new)'],
+    latency_preview_title: ['新方案：最新帧立即进入策略预览（用已到帧平滑），未来帧到齐后原地重平滑，机器人执行前已是完整平滑，省掉平滑的 3σ+1 帧延迟；关：老方案，等平滑窗口到齐再给策略',
+      'New: the newest frame enters the preview at once (smoothed with what has arrived) and is re-smoothed in place once its future arrives, before the robot tracks it: no smoothing delay. Off: legacy, wait for the smoothing window'],
+    f_latency_mode: ['延迟方案', 'Latency mode'], mode_legacy: ['老方案（等平滑）', 'Legacy (wait)'], mode_preview: ['新方案（尾部免平滑）', 'Preview (re-smooth)'],
+    f_level: ['重力校准', 'Gravity levelling'], f_floor: ['地面高度', 'Floor height'], f_balance: ['平衡倾转', 'Balance tilt'],
+    lv_off: ['关闭', 'Off'], lv_waiting: ['等待站稳 {p}/{n}', 'Stand still {p}/{n}'], lv_calibrating: ['校准中 {p}/{n}', 'Calibrating {p}/{n}'],
+    lv_done: ['前倾 {pitch} · 侧倾 {roll}', 'Lean {pitch} · roll {roll}'],
+    lv_tracking: ['持续微调 · 前倾 {pitch} · 侧倾 {roll}', 'Tracking · lean {pitch} · roll {roll}'],
+    fl_ankle: ['逐帧贴地', 'Lowest ankle on the floor'], fl_calibrating: ['标定中 {p}/{n}', 'Calibrating {p}/{n}'],
+    fl_done: ['已标定 · 腾空 {rise}', 'Calibrated · airborne {rise}'],
+    bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'], bl_double: ['双脚 · 前 {pitch} · 侧 {roll}', 'Both feet · fwd {pitch} · side {roll}'],
+    bl_single: ['单脚 · 前 {pitch} · 侧 {roll}', 'One foot · fwd {pitch} · side {roll}'],
+    bl_stagger: ['前后差 {cm} cm', 'stagger {cm} cm'],
+    rezero: ['对齐朝向', 'Re-zero heading'],
     rezero_title: ['对齐朝向：把人此刻的朝向设为机器人的前方', 'Re-zero heading: the way the person faces now becomes the robot forward'],
     restart_stand: ['回到站姿', 'Back to the stand'], play_pause: ['暂停 / 继续', 'Pause / resume'],
     charts: ['曲线', 'Charts'], joint_diagnostics: ['关节', 'Joints'], episodes: ['运行记录', 'Runs'], joint_search: ['筛选关节', 'Filter joints'],
@@ -96,6 +110,29 @@
   function facts(entries) {
     return entries.map(([key, value, cls]) => '<dt>' + escapeHTML(t(key)) + '</dt><dd' + (cls ? ' class="' + cls + '"' : '') + ' title="' +
       escapeHTML(value) + '">' + escapeHTML(value) + '</dd>').join('');
+  }
+  const degText = (value) => format(value, 1) + '°';
+  function levelFact(level) {
+    if (!level) return ['f_level', t('lv_off')];
+    const n = { p: level.progress ?? 0, n: level.frames ?? 0 };
+    if (level.state === 'done' || level.state === 'tracking') {
+      return ['f_level', t('lv_' + level.state, { pitch: degText(level.pitch_deg), roll: degText(level.roll_deg) }), 'good'];
+    }
+    return ['f_level', t(level.state === 'waiting' ? 'lv_waiting' : 'lv_calibrating', n), 'warn'];
+  }
+  function floorFact(floor) {
+    if (!floor) return ['f_floor', t('fl_ankle')];
+    if (floor.state === 'done') return ['f_floor', t('fl_done', { rise: format(floor.rise_cm, 1) + ' cm' }), 'good'];
+    return ['f_floor', t('fl_calibrating', { p: floor.progress ?? 0, n: floor.frames ?? 0 }), 'warn'];
+  }
+  function balanceFact(b) {
+    if (!b || !b.on) return ['f_balance', t('bl_off')];
+    const locked = (b.locked || []).filter(Boolean).length;
+    const v = { pitch: degText(b.pitch_deg), roll: degText(b.roll_deg) };
+    const text = locked === 2 ? t('bl_double', v) : locked === 1 ? t('bl_single', v) : t('bl_none');
+    const stagger = b.square && locked === 2 && b.stagger_cm !== null && b.stagger_cm !== undefined
+      ? ' · ' + t('bl_stagger', { cm: format(b.stagger_cm, 1) }) : '';
+    return ['f_balance', text + stagger];
   }
   function mode() {
     if (!state?.session) return 'waiting';
@@ -212,6 +249,10 @@
       ['f_frames', format(s.frame_hz, 0) + ' Hz'],
       ['f_lookahead', (s.lookahead ?? '—') + ' · ' + ms((s.lookahead || 0) * (s.control_dt || .02) * 1000)],
       ['f_smoothing', s.smoothing ? t('smooth_' + s.smoothing) + ' · ' + ms((s.smoothing_frames || 0) * (s.control_dt || .02) * 1000) : t('smooth_0')],
+      ['f_latency_mode', t('mode_' + (s.latency_mode || 'legacy')) + (s.latency_mode === 'preview' ? ' · ' + (s.rewrites ?? 0) : '')],
+      levelFact(s.level),
+      floorFact(s.floor),
+      balanceFact(s.balance),
       ['f_underruns', String(s.underruns ?? 0), s.underruns ? 'warn' : ''],
       ['f_jumps', String(s.jumps ?? 0)],
       ['f_falls', String(s.falls ?? 0), s.falls ? 'bad' : ''],
@@ -232,6 +273,7 @@
       p.smoothing ? t('smooth_' + p.smoothing) : t('smooth_0'), t('dock_buffer', { ms: ms((p.extra_buffer || 0) * dt * 1000) })].join(' · '));
     renderControls();
     $('#ghost').checked = state.playback.ghost;
+    if (!$('#latency-preview').dataset.pending) $('#latency-preview').checked = state.playback.latency_mode === 'preview';
     $('#follow').checked = state.playback.follow;
     void a;
   }
@@ -249,7 +291,9 @@
     }
     if (id === 'smoothing') {
       const level = (state?.smoothing_levels || [0, 1, 2, 3])[v] ?? 0;
-      return t('smooth_' + level) + (level ? ' · +' + ms((Math.ceil(3 * level) + 1) * dt * 1000) : '');
+      const r1 = Math.ceil(3 * level) + 1;
+      const extra = state?.playback?.latency_mode === 'preview' ? Math.max(0, r1 - (state.playback.lookahead || 0)) : r1;
+      return t('smooth_' + level) + (level ? ' · +' + ms(extra * dt * 1000) : '');
     }
     return ms(v * dt * 1000);
   }
@@ -270,7 +314,7 @@
     const unavailable = controlsUnavailable();
     $$('[data-command]').forEach((button) => { if (!button.dataset.pending) button.disabled = unavailable; });
     const bridgeBusy = !!state?.bridge?.busy;
-    ['#source-select', '#root-translation', '#extra-buffer', '#smoothing', '#ghost', '#follow', '#export', '#bridge-retry', '#policy-select', '#lookahead'].forEach((selector) => {
+    ['#source-select', '#root-translation', '#extra-buffer', '#smoothing', '#ghost', '#follow', '#export', '#bridge-retry', '#policy-select', '#lookahead', '#latency-preview'].forEach((selector) => {
       const element = $(selector);
       if (element && !element.dataset.pending) element.disabled = unavailable || (bridgeBusy && ['#source-select', '#root-translation', '#bridge-retry'].includes(selector));
     });
@@ -635,6 +679,7 @@
     command({ command: 'settings', smoothing: levels[Number(event.target.value)] ?? 0 }, event.target);
   });
   $('#extra-buffer').addEventListener('change', (event) => command({ command: 'settings', extra_buffer: Number(event.target.value) }, event.target));
+  $('#latency-preview').addEventListener('change', (event) => command({ command: 'settings', latency_mode: event.target.checked ? 'preview' : 'legacy' }, event.target));
   $$('[data-overlay]').forEach((input) => input.addEventListener('change', () => {
     overlay[input.dataset.overlay] = input.checked;
     storage.set('overlay-' + input.dataset.overlay, input.checked ? 'on' : 'off');

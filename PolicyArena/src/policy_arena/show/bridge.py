@@ -26,7 +26,8 @@ bridge -> arena:
 * CAMERA  CAMERA_HEAD (capture stamp_ns, meta length) + meta JSON + JPEG. meta: index, width, height, tracking,
           valid, perception, landmarks ([[x, y, visibility] * 33], normalised image coordinates, MediaPipe) or null,
           bbox ([x0, y0, x1, y1] normalised, PEAR) or null, process_ms
-* STATS   JSON, every second (also the heartbeat): camera_fps, accepted_ratio, ik_ms, capture_to_pose_ms, frames
+* STATS   JSON, every second (also the heartbeat): camera_fps, accepted_ratio, ik_ms, capture_to_pose_ms, frames, and
+          from the live pipeline: still, level (M1 levelling state and angles), floor (floor calibration state)
 * EOS     JSON: reason, looping (a video ended)
 * ERROR   JSON: message, fatal
 
@@ -329,13 +330,16 @@ def run_x2u(args, link: Link) -> None:
     from x2u.live.sources import parse_source
 
     robot = load_robot()
-    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg)
+    percep = make_perception(args.perception, args.camera_pitch_deg, args.allow_cpu, args.camera_hfov_deg,
+                             args.camera_roll_deg)
     overlay = Overlay(percep)
     # M2 and M6 need the camera-frame joints (PEAR)
     contact = args.contact if hasattr(percep, "last_obs") else "off"
     zone = args.zone if hasattr(percep, "last_obs") else "off"
     pipe = LivePipeline(robot, percep, heading=args.heading, smoothing=args.smoothing,
-                        root_translation=args.root_translation, level=args.level, contact=contact, zone=zone)
+                        root_translation=args.root_translation, level=args.level, contact=contact, zone=zone,
+                        level_still=args.level_still == "on", floor=args.floor if contact == "image" else "ankle",
+                        level_track_s=args.level_track_s, level_max_deg=args.level_max_deg)
     src = parse_source(args.source, realtime=True)
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": os.getpid()}))
@@ -401,7 +405,8 @@ def run_x2u(args, link: Link) -> None:
                         st.latency_ms[:] = st.latency_ms[-200:]
                         ik = float(np.median(st.ik_ms[-50:])) if st.ik_ms else None
                         lat = float(np.median(st.latency_ms[-50:])) if st.latency_ms else None
-                    link.send(pack_json(STATS, stats.report({"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid)})))
+                    link.send(pack_json(STATS, stats.report({"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid),
+                                                             **pipe.status()})))
             else:
                 if link.stop.is_set():
                     break
@@ -430,7 +435,15 @@ def main(argv=None) -> int:
     parser.add_argument("--level", default="off", choices=["off", "com"], help="M1: gravity levelling")
     parser.add_argument("--contact", default="off", choices=["off", "image"], help="M2: foot contact from the image")
     parser.add_argument("--zone", default="off", choices=["off", "feet"], help="M6: the play zone")
+    parser.add_argument("--level-still", default="on", choices=["off", "on"],
+                        help="M1: calibrate the levelling only while the person stands still")
+    parser.add_argument("--floor", default="ankle", choices=["ankle", "calib"],
+                        help="M1: pelvis height from the lowest ankle every frame, or from a floor calibrated at the start")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
+    parser.add_argument("--camera-roll-deg", type=float, default=0.0, help="camera turned about its axis, + = right side down")
+    parser.add_argument("--level-track-s", type=float, default=0.0,
+                        help="M1: after the calibration keep levelling on still frames with this time constant (0: hold)")
+    parser.add_argument("--level-max-deg", type=float, default=30.0, help="M1: bound of the levelling correction")
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
     parser.add_argument("--allow-cpu", action="store_true")
     parser.add_argument("--camera-width", type=int, default=640, help="long side of the sent camera images (px)")

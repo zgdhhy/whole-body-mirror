@@ -9,13 +9,27 @@ live frame (robot joint order, world frame, after the session's smoothing) is co
 * the root is shifted by the mean correction of the locked feet (the pelvis keeps its sway relative to the feet),
   and each locked leg's six joints are re-solved (damped least squares) to put its foot on the lock;
 * a foot that lifts or moves away from its lock is released and blended back to the raw leg over ``release_s``;
+* with ``settle``, in double support, when the raw stance (one foot relative to the other, low-passed over
+  ``settle_tau_s``) stays more than ``settle_dist`` from the locked one, the two locks creep (half each, at
+  ``settle_speed`` together) until within ``settle_done``: a foot can lock in passing (the person still settling
+  into their stance) and, held by the image's planted flag, keep that stale place for many seconds; the creep fixes
+  it without letting the centimetre jitter of a standing foot through. Only the relative stance counts: the root
+  shift already follows the feet's common offset;
 * with the image's contact flags (M2, x2ultra ``live/contact.py``), a foot the image shows moving is not locked, and a
   locked foot the image shows planted is only released by a large lift or slide (the 3D foot of a deep squat or a
   lean rises and wanders while the image foot stays put);
 * with ``min_knee_deg``, in double support the pelvis is lowered until both knees bend at least that much (people
   stand on straighter legs than the policies balance on); a free foot keeps where it was;
 * in double support the reference is tilted about the locked feet to keep its COM where the robot's stand has it
-  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that.
+  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that;
+* with ``square``, a foot that locks while the other one already stands is aligned with it front-to-back (along the
+  reference's heading), eased over ``square_tau_s``, when they are less than ``square_max`` apart that way: monocular
+  depth is the weakest axis and puts side-by-side feet a few to ~12 cm apart front-to-back. The standing foot never
+  moves; a deliberate split stance (wider than ``square_max``) is kept. The release checks keep comparing with where
+  the foot really landed;
+* with ``balance_single``, in single support (one foot locked) the same tilt turns the reference about the locked
+  foot until its COM is over that foot (``com_fwd`` ahead of its ankle), at most ``single_max_deg``: the weight is
+  shifted onto the support foot before the other one lifts ("single-foot gating", plan doc M4).
 
 Root position is not seen by SuperMimic GenCoord (joints + root orientation only); MorphMimic sees the torso path
 relative to the window start, which the shift keeps consistent with the feet. Joint velocities of corrected legs and
@@ -55,6 +69,16 @@ class FootLockCfg:
     balance_tau_s: float = 0.5  # the tilt follows the COM error with this time constant
     balance_decay_s: float = 2.0  # and eases back to zero outside double support
     balance_max_deg: float = 12.0
+    balance_single: bool = False  # also in single support: the COM over the one locked foot
+    settle: bool = True  # a lock the raw foot stays away from creeps to it (a foot locked in passing)
+    settle_tau_s: float = 1.0
+    settle_dist: float = 0.03  # m: low-passed stance error (one foot relative to the other) that starts the creep
+    settle_done: float = 0.005  # m: and stops it
+    settle_speed: float = 0.05  # m/s, of the relative stance
+    square: bool = False  # align a landing foot front-to-back with the standing one (arena show: on)
+    square_max: float = 0.12  # m: only stances less staggered than this (a wider split is meant)
+    square_tau_s: float = 1.5
+    single_max_deg: float = 8.0
     min_knee_deg: float = 0.0  # in double support, lower the pelvis until both knees bend this much (0: off)
     knee_tau_s: float = 0.3  # the pelvis drop follows with this time constant
     max_drop: float = 0.12  # m
@@ -108,7 +132,11 @@ class _Foot:
 
     def reset(self):
         self.locked = False
-        self.lock_pos = None  # world xy + floor z
+        self.lock_pos = None  # world xy + floor z (with ``square``: where the foot is held, base + sq)
+        self.lock_base = None  # where the foot landed (the release checks compare with this)
+        self.sq = np.zeros(3)  # squaring offset (world, horizontal)
+        self.locked_at = 0  # frame count when it locked
+        self.raw_lp = None  # low-passed raw foot position, world xy after the root shift (``settle``)
         self.lock_quat = None
         self.planted_frames = 0
         self.prev_xy = None
@@ -141,6 +169,10 @@ class FootLock:
         self.knees = [leg[LEG.index("knee")] for leg in self.legs]
         self.prev = None  # previous output (root pos, joints) for velocities
         self.stats = {"locked_frames": 0, "frames": 0, "ik_err_mm": 0.0, "tilt_deg_sum": 0.0}
+        self.pitch_deg = self.roll_deg = 0.0  # the balance tilt last frame, about the reference's heading (page)
+        self.settling = False  # ``settle``: the locks are creeping to the raw stance
+        self.settled_t = 0.0
+        self.stagger_cm = None  # with ``square``: the locked feet's front-to-back gap after squaring (page)
 
     def reset(self) -> None:
         for f in self.feet_state:
@@ -205,7 +237,7 @@ class FootLock:
             if img:
                 near = near or height < c.img_on_height
             if f.locked:
-                away = np.linalg.norm(xy - f.lock_pos[:2])
+                away = np.linalg.norm(xy - (f.lock_pos - f.sq)[:2])
                 off_h, off_d = (c.img_off_height, c.img_off_dist) if img else (c.off_height, c.off_dist)
                 if height > off_h or away > off_d:
                     f.locked, f.planted_frames = False, 0
@@ -217,12 +249,19 @@ class FootLock:
                 if f.planted_frames >= c.plant_frames:
                     f.locked = True
                     f.lock_pos = np.array([xy[0], xy[1], self.floor_z])
+                    f.lock_base, f.sq, f.locked_at = f.lock_pos.copy(), np.zeros(3), self.stats["frames"]
+                    f.raw_lp = xy.copy()
                     yaw = yaw_of(raw_quat[s])
                     f.lock_quat = qmul(yaw_quat(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
                     f.release_left = 0
         locked = [s for s, f in enumerate(self.feet_state) if f.locked]
+        if c.settle:
+            self._settle(locked, shifted)
+        if c.square and len(locked) == 2:
+            self._square(pose.root_quat)
         if locked:
-            target = np.mean([self.feet_state[s].lock_pos - raw_pos[s] for s in locked], axis=0)
+            # Where the feet landed (squaring excluded: it is done by the legs, the pelvis stays).
+            target = np.mean([self.feet_state[s].lock_pos - self.feet_state[s].sq - raw_pos[s] for s in locked], axis=0)
             self.shift = self.shift + (1 - math.exp(-self.dt / c.shift_tau_s)) * (target - self.shift)
         root_pos = pose.root_pos + self.shift
         root_quat = pose.root_quat.copy()
@@ -277,7 +316,46 @@ class FootLock:
         self.stats["frames"] += 1
         self.stats["locked_frames"] += bool(locked)
         self.stats["tilt_deg_sum"] += math.degrees(float(np.linalg.norm(self.tilt)))
+        yaw = yaw_of(root_quat)
+        fwd, left = np.array([math.cos(yaw), math.sin(yaw), 0.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+        self.pitch_deg, self.roll_deg = math.degrees(float(self.tilt @ left)), math.degrees(float(self.tilt @ fwd))
         return type(pose)(root_pos, root_quat, q, jv, lin, pose.root_ang_vel_w.copy())
+
+    def _settle(self, locked, shifted) -> None:
+        """Creep a lock to where its raw foot keeps standing (only a sustained offset: the low-pass keeps jitter out)."""
+        c = self.cfg
+        a = 1 - math.exp(-self.dt / c.settle_tau_s)
+        for s in locked:
+            f = self.feet_state[s]
+            f.raw_lp = shifted[s, :2].copy() if f.raw_lp is None else f.raw_lp + a * (shifted[s, :2] - f.raw_lp)
+        if len(locked) < 2:
+            self.settling, self.settled_t = False, 0.0
+            return
+        left, right = self.feet_state
+        err = (left.raw_lp - right.raw_lp) - ((left.lock_pos - left.sq) - (right.lock_pos - right.sq))[:2]
+        n = float(np.linalg.norm(err))
+        # Stops once the error stays within settle_done for settle_tau_s (the low-pass lags the creep).
+        self.settled_t = self.settled_t + self.dt if n <= c.settle_done else 0.0
+        self.settling = n > c.settle_dist or (self.settling and self.settled_t < c.settle_tau_s)
+        if self.settling and n > 1e-6:
+            step = err / n * min(c.settle_speed * self.dt, n) / 2
+            for f, sign in ((left, 1.0), (right, -1.0)):
+                f.lock_base[:2] += sign * step
+                f.lock_pos[:2] += sign * step
+            self.stats["settle_m"] = self.stats.get("settle_m", 0.0) + 2 * float(np.linalg.norm(step))
+
+    def _square(self, root_quat) -> None:
+        """Ease the later-locked foot's lock to the standing foot's front-to-back position (along the heading)."""
+        c = self.cfg
+        a, b = self.feet_state
+        stand, land = (a, b) if a.locked_at <= b.locked_at else (b, a)
+        yaw = yaw_of(root_quat)
+        fwd = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+        gap = float((land.lock_base - stand.lock_pos) @ fwd)
+        target = -gap * fwd if abs(gap) < c.square_max else np.zeros(3)
+        land.sq = land.sq + (1 - math.exp(-self.dt / c.square_tau_s)) * (target - land.sq)
+        land.lock_pos = land.lock_base + land.sq
+        self.stagger_cm = round(100 * float((land.lock_pos - stand.lock_pos) @ fwd), 1)
 
     def _knee_drop(self, locked, q) -> None:
         """Update the pelvis drop: the robot balances badly on the straight legs people stand on (its own stand bends
@@ -293,18 +371,19 @@ class FootLock:
         """Update the balance tilt: a standing person's COM is over their feet, so in double support the reference's
         COM is turned (about the feet) to where the robot's stand has it; a small turn w moves it by w x (h z)."""
         c = self.cfg
-        if len(locked) < 2:
+        single = len(locked) == 1 and c.balance_single
+        if len(locked) < 2 and not single:
             self.tilt *= math.exp(-self.dt / c.balance_decay_s)
             return
         self._set(root_pos, root_quat, q)
         mujoco.mj_comPos(self.m, self.d)
         com = self.d.subtree_com[self.robot.root_body_id]
-        mid = np.mean([f.lock_pos for f in self.feet_state], axis=0)
+        mid = np.mean([self.feet_state[s].lock_pos for s in locked], axis=0)
         yaw = yaw_of(root_quat)
         off = com[:2] - mid[:2] - c.com_fwd * np.array([math.cos(yaw), math.sin(yaw)])
         h = max(float(com[2] - mid[2]), 0.2)
         w = np.array([off[1], -off[0], 0.0]) / h  # z x (-off) / h
         tilt = self.tilt + (1 - math.exp(-self.dt / c.balance_tau_s)) * w
         n = float(np.linalg.norm(tilt))
-        lim = math.radians(c.balance_max_deg)
+        lim = math.radians(c.single_max_deg if single else c.balance_max_deg)
         self.tilt = tilt if n <= lim else tilt * lim / n

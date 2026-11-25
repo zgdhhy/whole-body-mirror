@@ -423,6 +423,63 @@ def test_session_smoothing_needs_its_future_and_calms_jitter(session_stage):
     assert q.std() < 0.03  # the raw stream's spread is 0.05
 
 
+def _noisy_run(show_workspace, mode: str, sigma: float, steps: int = 80):
+    bridge = FakeBridge(["hip_l", "knee_l", "hip_r"])
+    stage = ShowStage(ShowStageCfg(show=ShowCfg(smoothing=sigma, latency_mode=mode, entry_blend_s=0.1)), bridge=bridge)
+    agent = stage.start(show_workspace / "show_policy")
+    stage.session.now = lambda: stage.time
+    rng = np.random.default_rng(0)
+    for _ in range(steps):
+        bridge.push([0.3 + rng.normal(0, 0.05), 0.4, 0.3])
+        stage.step()
+    return stage.session, agent
+
+
+def test_preview_latency_mode_drops_the_smoothing_delay_and_tracks_the_same_frames(show_workspace):
+    legacy, a_l = _noisy_run(show_workspace, "legacy", 1.0)
+    preview, a_p = _noisy_run(show_workspace, "preview", 1.0)
+    r = smoothing_radius(1.0)
+    assert legacy.mode == preview.mode == "live" and legacy.K == preview.K == 4 and r + 1 <= preview.K
+    assert legacy.reserve == r + 1 and preview.reserve == 0
+    assert legacy.lag == r + 1 and preview.lag == 0
+    assert legacy.delay_ms == pytest.approx((4 + r + 1) * 20) and preview.delay_ms == pytest.approx(4 * 20)
+    assert legacy.rewrites == 0 and preview.rewrites > 50
+    # the frames the robot tracked: preview's re-smoothed ones are legacy's, r + 1 steps earlier
+    end = a_p.frame
+    L = np.array([a_l.ref.joint_pos[i][0] for i in range(end - 20, end)])
+    P = np.array([a_p.ref.joint_pos[i - (r + 1)][0] for i in range(end - 20, end)])
+    assert np.allclose(L, P, atol=1e-9)
+    assert np.std(L) < 0.03  # smoothed (the raw stream's spread is 0.05)
+    # the preview's newest frames are provisional: smoothed with the newest frame standing in for the future
+    assert len(preview._pending) == r + 1
+
+
+def test_preview_latency_mode_with_a_short_lookahead_and_runtime_switching(show_workspace):
+    s, agent = _noisy_run(show_workspace, "preview", 2.0)  # r + 1 = 7 > K = 4: 3 frames held back
+    r = smoothing_radius(2.0)
+    assert s.mode == "live" and s.reserve == s.lag == r + 1 - s.K and s.rewrites > 50 and not agent.done
+    assert s.delay_ms == pytest.approx((r + 1) * 20)  # legacy: (K + r + 1) * 20
+    tracked = np.array([agent.ref.joint_pos[i][0] for i in range(agent.frame - 20, agent.frame)])
+    assert np.std(tracked) < 0.03  # final before tracked
+    stage, bridge = s.stage, s.bridge
+    s.set_latency_mode("legacy")
+    assert not s._pending and s.reserve == smoothing_radius(2.0) + 1
+    for _ in range(40):  # holds until the reserve has refilled
+        bridge.push([0.3, 0.4, 0.3])
+        stage.step()
+    assert s.lag == s.reserve and s.underruns > 0 and s.mode == "live"
+    s.set_latency_mode("preview")
+    for _ in range(10):
+        bridge.push([0.3, 0.4, 0.3])
+        stage.step()
+    assert s.lag == r + 1 - s.K and s.snapshot()["latency_mode"] == "preview" and s.snapshot()["smoothing_frames"] == r + 1 - s.K
+    for _ in range(10):  # a stall: held frames, re-smoothed as they come
+        stage.step()
+    assert s.mode == "live" and not agent.done
+    with pytest.raises(ValueError):
+        s.set_latency_mode("fast")
+
+
 def test_ghost_follows_the_robot_without_root_translation(session_stage):
     stage, bridge, agent = session_stage
     for _ in range(30):
@@ -511,6 +568,8 @@ def test_show_web_page_api_and_camera_socket(show_workspace):
             assert state["bridge"]["state"] == "running" and state["agent"]["name"] == "hold"
             assert state["policy"] == str((show_workspace / "show_policy").resolve()) and state["policies"][0]["name"] == "hold"
             for payload, ok in (({"command": "settings", "extra_buffer": 3, "smoothing": 2}, True),
+                                ({"command": "settings", "latency_mode": "preview"}, True),
+                                ({"command": "settings", "latency_mode": "fast"}, False),
                                 ({"command": "settings", "extra_buffer": 99}, False),
                                 ({"command": "settings", "smoothing": 1.5}, False),
                                 ({"command": "slower"}, False), ({"command": "next"}, False),
@@ -523,6 +582,7 @@ def test_show_web_page_api_and_camera_socket(show_workspace):
             async with client.get(base + "/api/state") as response:
                 state = await response.json()
             assert state["playback"]["extra_buffer"] == 3 and state["playback"]["smoothing"] == 2 and not state["playback"]["ghost"]
+            assert state["playback"]["latency_mode"] == "preview" and state["session"]["latency_mode"] == "preview"
             async with client.ws_connect(base + "/api/camera") as socket:
                 message = await socket.receive(timeout=5)
                 stamp, meta, jpeg = wire.unpack_camera(message.data)
@@ -571,12 +631,13 @@ def test_cli_show_builds_the_stage_and_the_bridge(show_workspace, monkeypatch):
     monkeypatch.setattr(web, "ShowWeb", CaptureUI)
     monkeypatch.setattr(link, "BridgeProcess", CaptureBridge)
     monkeypatch.setattr(sys, "argv", ["arena", "show", "--policy", str(show_workspace / "show_policy"), "--source", "webcam:1",
-                                      "--perception", "pear", "--smoothing", "3"])
+                                      "--perception", "pear", "--smoothing", "3", "--latency-mode", "preview"])
     main()
     assert loaded["started"] and loaded["bridge_started"] and loaded["bridge_stopped"]
     o = loaded["bridge_options"]
     assert (o.source, o.perception, o.root_translation) == ("webcam:1", "pear", False)
     assert loaded["stage"].session.cfg.smoothing == 3.0 and loaded["stage"].session.mode == "waiting"
+    assert loaded["stage"].session.deferred
     assert loaded["options"]["host"] == "127.0.0.1"
 
 
@@ -588,7 +649,7 @@ def test_cli_show_help(monkeypatch, capsys):
         main()
     assert result.value.code == 0
     out = capsys.readouterr().out
-    for option in ("--source", "--perception", "--root-translation", "--extra-buffer", "--smoothing", "--x2u-python"):
+    for option in ("--source", "--perception", "--root-translation", "--extra-buffer", "--smoothing", "--latency-mode", "--x2u-python"):
         assert option in out
 
 

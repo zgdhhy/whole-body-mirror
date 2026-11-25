@@ -71,13 +71,21 @@ class BridgeOptions:
     level: str = "off"  # M1: gravity levelling (off | com)
     contact: str = "off"  # M2: foot contact from the image (off | image; PEAR only)
     zone: str = "off"  # M6: frames invalid while the person is out of the play zone (off | feet; PEAR only)
+    level_still: bool = True  # M1: calibrate the levelling only while the person stands still
+    floor: str = "ankle"  # M1: pelvis height from the lowest ankle (ankle) or a floor calibrated at the start (calib)
+    camera_roll_deg: float = 0.0  # camera turned about its optical axis, + = right side down
+    level_track_s: float = 0.0  # M1: keep levelling on still frames after the calibration (time constant; 0: hold)
+    level_max_deg: float = 30.0  # M1: bound of the levelling correction
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
         out = ["--source", self.source, "--perception", self.perception, "--heading", self.heading,
-               "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-hfov-deg", str(self.camera_hfov_deg),
+               "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-roll-deg", str(self.camera_roll_deg),
+               "--camera-hfov-deg", str(self.camera_hfov_deg),
                "--camera-width", str(self.camera_width), "--camera-fps", str(self.camera_fps),
-               "--level", self.level, "--contact", self.contact, "--zone", self.zone]
+               "--level", self.level, "--contact", self.contact, "--zone", self.zone,
+               "--level-still", "on" if self.level_still else "off", "--floor", self.floor,
+               "--level-track-s", str(self.level_track_s), "--level-max-deg", str(self.level_max_deg)]
         out += ["--root-translation"] * self.root_translation + ["--allow-cpu"] * self.allow_cpu + ["--loop"] * self.loop
         return out + list(self.extra)
 

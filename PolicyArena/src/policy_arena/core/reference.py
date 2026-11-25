@@ -247,17 +247,24 @@ class LiveRefTrack:
 
     def append(self, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w) -> int:
         """Add one frame (joint arrays in the robot's joint order); returns its absolute index."""
+        self._write(self.T % self.capacity, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w)
+        self.T += 1
+        return self.T - 1
+
+    def replace(self, index: int, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w) -> None:
+        """Rewrite the held frame ``index`` (its forward kinematics again)."""
+        self._write(self.slot(int(index)), root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w)
+
+    def _write(self, i: int, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w) -> None:
         qpos, qvel = self.fk.qpos_qvel(root_pos, root_quat, joint_pos, root_lin_vel_w, root_ang_vel_w, joint_vel)
         pos, quat, lin, ang, pen = self.fk(qpos, qvel)
-        i, b = self.T % self.capacity, self._bufs
+        b = self._bufs
         for k, v in (("root_pos", root_pos), ("root_quat", root_quat), ("root_lin_vel_w", root_lin_vel_w),
                      ("root_ang_vel_w", root_ang_vel_w), ("joint_pos", joint_pos), ("joint_vel", joint_vel),
                      ("qpos", qpos), ("qvel", qvel), ("body_pos_w", pos[:-1]), ("body_quat_w", quat[:-1]),
                      ("body_lin_vel_w", lin[:-1]), ("body_ang_vel_w", ang[:-1]), ("anchor_pos_w", pos[-1]),
                      ("anchor_quat_w", quat[-1]), ("ground_penetration", pen)):
             b[k][i] = v
-        self.T += 1
-        return self.T - 1
 
     def window(self, frame: int, k: int, step: int = 1) -> np.ndarray:
         """Frame indices frame, frame+step, ... (k of them), clamped at the last frame."""
