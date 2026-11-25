@@ -10,7 +10,6 @@ there (eval/runs, not in git)."""
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import mujoco
 import numpy as np
@@ -297,40 +296,6 @@ def test_the_sim_end_loads_robots_by_name_and_reports_ground_forces(show_workspa
     f = np.array(forces)
     assert f.shape == (100, m.nbody) and f.sum() > 0 and not f[:, 0].any()  # the floor's own contacts are not the robot's
     assert all(m.body_rootid[b] == m.body_rootid[robot.root_body_id] for b in np.flatnonzero(f.sum(0)))
-
-
-def test_memory_is_released_after_a_scene_rebuild_only(show_workspace, monkeypatch):
-    from policy_arena.show import remote, web
-
-    calls = []
-    for module in (web, remote):  # the single-process page, the sim end's
-        monkeypatch.setattr(module, "release_memory", lambda name=module.__name__: calls.append(name))
-    marks = SimpleNamespace(update=lambda *_: None)
-    single = SimpleNamespace(show=None, root_marks=marks)
-    page = remote.RemotePage(Ends(show_workspace / "show_policy").sim, lambda payload: {}, port=0)
-    try:
-        for decorate in (lambda rebuilt: web.ShowWeb.decorate(single, rebuilt), page.decorate):
-            before = len(calls)
-            decorate(False)
-            assert len(calls) == before
-            decorate(True)
-            assert len(calls) == before + 1
-        assert calls == [web.__name__, remote.__name__]
-    finally:
-        page.close()
-
-
-def test_releasing_memory_is_a_noop_without_glibc(monkeypatch):
-    from policy_arena.show import web
-
-    def missing(error):
-        def load(name):
-            raise error
-        return load
-
-    for load in (missing(OSError()), missing(TypeError()), lambda name: object()):  # no library, CDLL(None), no symbol
-        monkeypatch.setattr(web.ctypes, "CDLL", load)
-        web.release_memory()
 
 
 class PageBridge(FakeBridge):

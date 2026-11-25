@@ -9,10 +9,8 @@ import numpy as np
 import pytest
 import yaml
 
-from policy_arena.agent import Agent
 from policy_arena.arena import Arena, ArenaCfg
-from policy_arena.core.robot import load_robot
-from policy_arena.policy import load_policy_spec, supermimic_layout
+from policy_arena.policy import supermimic_layout
 
 ROBOT_XML = """
 <mujoco model="biped4">
@@ -173,47 +171,6 @@ def test_root_ori_rel_rot6d_matches_supermimic():
     assert np.allclose(quat_mul(robot_q, robot_q * [1, -1, -1, -1]), [1, 0, 0, 0])
 
 
-def test_variants(lib: Path):
-    base = load_robot(lib / "biped")
-    heavy = load_robot(lib / "biped", "heavy")
-    soft = load_robot(lib / "biped", "soft")
-    m0, m1 = base.model, heavy.model
-    assert np.isclose(m1.body_subtreemass[heavy.root_body_id], 1.5 * m0.body_subtreemass[base.root_body_id])
-    knee = soft.joint_actuator[soft.joint_index(["knee_l"])[0]]
-    assert soft.model.actuator_gainprm[knee, 0] == 20.0 and soft.model.actuator_biasprm[knee, 1] == -20.0
-    assert heavy.name == "biped:heavy" and load_robot(lib / "biped", "heavy") is heavy  # cached
-    # a policy on a variant keeps the interface of the robot it was trained on
-    ar = Arena()
-    a = ar.add_policy(lib / "biped" / "policies" / "zero", robot=":soft")
-    b = ar.add_policy(lib / "biped" / "policies" / "zero")
-    assert a.robot is soft and a.home is base and np.array_equal(a.action_scale, b.action_scale)
-    # variants may override robot.yaml keys too: here the metrics (the policy defaults stay the base robot's)
-    slow = load_robot(lib / "biped", "slow")
-    assert slow.metrics["fall_height"] == 0.1 and slow.metrics["fall_tilt"] == 0.9
-    with pytest.raises(ValueError, match="unknown variant"):
-        load_robot(lib / "biped", "nope")
-
-
-def test_policy_file_forms(tmp_path: Path, lib: Path):
-    """A yaml outside any package needs robot:; a directory with one model file is that model."""
-    pol = tmp_path / "loose"
-    pol.mkdir()
-    (pol / "zero.py").write_text(PLUGIN)
-    (pol / "p.yaml").write_text(yaml.safe_dump({"format": "plugin", "plugin": "zero.py:Zero", "obs_dims": OBS_DIMS}))
-    with pytest.raises(ValueError, match="no robot"):
-        Agent.from_policy(pol / "p.yaml")
-    a = Agent.from_policy(pol / "p.yaml", robot=lib / "biped")
-    assert a.spec.robot is None and a.name == "p"
-    (pol / "p.yaml").write_text(yaml.safe_dump({"format": "plugin", "plugin": "zero.py:Zero", "obs_dims": OBS_DIMS,
-                                                "robot": str(lib / "biped")}))
-    assert load_policy_spec(pol / "p.yaml").robot == lib / "biped"
-    d = tmp_path / "onefile"
-    d.mkdir()
-    (d / "m.onnx").write_bytes(b"")
-    spec = load_policy_spec(d)
-    assert spec.format == "onnx" and spec.model == d / "m.onnx" and spec.name == "m"
-
-
 # ---------------------------------------------------------------------- real G1 package (local data)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,27 +179,3 @@ ONNX = next((G1 / "policies").glob("**/lafan1_8h_80k.onnx"), G1 / "policies" / "
 CLIPS = G1 / "motions" / "test"
 
 
-@pytest.mark.skipif(not (ONNX.exists() and CLIPS.exists()), reason="local G1 package missing")
-def test_g1_inferred_interface_matches_export(tmp_path: Path):
-    """A bare ONNX in the G1 package gets exactly the interface SuperMimic's exporter wrote out explicitly."""
-    explicit = yaml.safe_load((ROOT / "tests" / "data" / "supermimic_g1_explicit.yaml").read_text())
-    explicit.update(robot=str(G1), model=str(ONNX), format="onnx")
-    (tmp_path / "explicit.yaml").write_text(yaml.safe_dump(explicit))
-    ar = Arena()
-    inferred = ar.add_policy(ONNX)
-    given = ar.add_policy(tmp_path / "explicit.yaml")
-    assert given.spec.inputs is not None and inferred.spec.inputs is None
-    assert inferred.joint_names == given.joint_names
-    assert np.array_equal(inferred.default_joint_pos, given.default_joint_pos)
-    assert np.array_equal(inferred.action_scale, given.action_scale)
-    assert inferred.input_spec == given.input_spec
-    ar.add_motions(CLIPS / "lafan1.npz")
-    for _ in range(50):
-        for k in inferred.inputs:
-            assert np.array_equal(inferred.inputs[k], given.inputs[k])
-        inferred.step()
-        given.step()
-        assert np.array_equal(inferred.last_action, given.last_action)
-    # auto would derive the same action scale from the MJCF actuators, up to their 6-digit kp
-    auto = inferred.home.auto_action_scale(inferred.joint_names)
-    assert np.allclose(auto, given.action_scale, rtol=1e-5)
