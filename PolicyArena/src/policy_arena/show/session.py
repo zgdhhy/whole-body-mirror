@@ -83,15 +83,16 @@ class ShowCfg:
     fall_pause_s: float = 1.0
     fall_height: float = 0.3  # pelvis below this height (m) is a fall
     fall_tilt_deg: float = 60.0  # or pelvis tilt above this
-    foot_lock: bool = False  # M4: lock planted reference feet (footlock.py); the other foot_* options need it
-    foot_balance: bool = True  # M4: with foot_lock, tilt the reference to keep its COM over the locked feet
-    foot_balance_single: bool = False  # M4: with foot_balance, also over the one locked foot in single support
+    foot_lock: bool = True  # M4: lock planted reference feet and place the COM (footlock.py); the other foot_* need it
+    foot_balance: bool = True  # M4: with foot_lock, move the COM over the feet by shifting the pelvis (and gate lifts)
+    foot_gate: bool = True  # M4: with foot_balance, a lifting foot waits until the COM is over the other one
+    foot_swing_gain: float = 1.3  # M4: on one foot, the free hip's flexion is scaled by this (the policy undershoots)
+    foot_retract_h: float = 0.12  # M4: on one foot, below this (m) the free foot is drawn back toward its home (0: off)
+    foot_home_radius: float = 0.20  # M4: a foot landing this near (m) where it last stood locks there (0: off)
     foot_square: bool = True  # M4: with foot_lock, align a landing foot front-to-back with the standing one
     foot_settle: bool = True  # M4: with foot_lock, locks creep to a raw stance that stays away from them
     foot_min_knee_deg: float = 30.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
-    foot_com_fwd: float | None = None  # M4 balance experiment (F2): its COM target ahead of the ankles, m (None: 0.031)
-    foot_com_fwd_max: float | None = None  # M4 balance experiment (F2): the COM may be anywhere up to this far ahead
-    foot_balance_shift: bool = False  # M4 balance experiment (F2): shift the pelvis to move the COM instead of tilting
+    foot_com_fwd: float | None = None  # M4: the COM's place ahead of the ankles, m (None: the stand's, 0.031)
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
     lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
     trigger: str = "auto"  # what starts a round: auto (always on) | button | zone (button, or a new person in the zone)
@@ -176,10 +177,10 @@ class ShowSession:
             from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
 
             if has_legs(robot):
-                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, min_knee_deg=self.cfg.foot_min_knee_deg,
-                                       balance_single=self.cfg.foot_balance_single, square=self.cfg.foot_square,
-                                       settle=self.cfg.foot_settle,
-                                       com_fwd_max=self.cfg.foot_com_fwd_max, balance_shift=self.cfg.foot_balance_shift)
+                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, gate=self.cfg.foot_gate,
+                                       swing_gain=self.cfg.foot_swing_gain, retract_h=self.cfg.foot_retract_h,
+                                       home_radius=self.cfg.foot_home_radius, min_knee_deg=self.cfg.foot_min_knee_deg,
+                                       square=self.cfg.foot_square, settle=self.cfg.foot_settle)
                 if self.cfg.foot_com_fwd is not None:
                     lock_cfg.com_fwd = self.cfg.foot_com_fwd
                 self.footlock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
@@ -779,11 +780,14 @@ class ShowSession:
                 "balance": self._balance_snapshot(), "round": self.round_snapshot()}
 
     def _balance_snapshot(self):
-        """M4's balance tilt (degrees, + pitch: the reference turned forward) and which feet are locked; None: off."""
+        """M4's balance: the phase (double | gate | single | none), which feet are locked, the pelvis shift (cm, along /
+        across the heading) and the lean about the support (deg, + pitch: forward, + roll: to the right) placing the
+        COM; None: off."""
         f = self.footlock
         if f is None:
             return None
-        return {"on": bool(f.cfg.balance), "single": bool(f.cfg.balance_single), "locked": list(f.locked),
+        return {"on": bool(f.cfg.balance), "phase": f.phase, "locked": list(f.locked),
+                "fwd_cm": round(f.fwd_cm, 1), "side_cm": round(f.side_cm, 1),
                 "pitch_deg": round(f.pitch_deg, 1), "roll_deg": round(f.roll_deg, 1),
                 "square": bool(f.cfg.square), "stagger_cm": f.stagger_cm}
 

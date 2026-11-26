@@ -24,6 +24,8 @@ from aiohttp import web
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
+from policy_arena.show.calibration import CalibrationService
+from policy_arena.show.link import default_x2u_python
 from policy_arena.show.marks import RootMarks, root_mark
 from policy_arena.show.recordings import save_recording
 from policy_arena.show.session import SMOOTHING
@@ -260,6 +262,7 @@ class RemotePage(WebApp):
         self._compute: dict | None = None
         self._compute_at: float | None = None
         self._camera: tuple[int, bytes] | None = None
+        self.calibration = CalibrationService(host, default_x2u_python())
         super().__init__(self.remote, host, port, PAGE / 'show.html', STATIC, 'live-show-report.json',
                          'Live Show Scene')
         self.root_marks = RootMarks(self.server)
@@ -300,7 +303,13 @@ class RemotePage(WebApp):
             release_memory()
 
     def routes(self) -> list:
-        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording)]
+        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording),
+                web.post('/api/calibration', self.open_calibration)]
+
+    async def open_calibration(self, _request):
+        with self._state_lock:
+            options = ((self._compute or {}).get('bridge') or {}).get('options') or {}
+        return web.json_response(await self.calibration.ensure(self.port, options, remote=True))
 
     async def camera_socket(self, request):
         return await stream_camera(request, lambda: self._camera, lambda: self.stopped)
@@ -314,3 +323,9 @@ class RemotePage(WebApp):
         snap['runtime'] = dict(self._runtime)
         snap['split'] = {**snap.get('split', {}), 'compute': status, **self.stats()}
         return finite(snap)
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.calibration.close()

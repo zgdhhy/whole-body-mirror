@@ -1,43 +1,45 @@
-"""M4: support-foot lock on the live reference (plan doc, M4).
+"""M4: support-foot lock and balance on the live reference (plan doc, M4).
 
-Monocular retargeting makes the reference feet slide a few cm/s while the person stands still, and the two feet slide
-independently: the stance the tracking policy is asked to hold keeps changing, so it shuffles to follow. Here every
-live frame (robot joint order, world frame, after the session's smoothing) is corrected in robot space:
+The monocular reference cannot be followed as is by a tracking policy trained on optical mocap:
 
-* each reference foot is *planted* while it is near the floor and slow; a planted foot is locked to where it landed
-  (horizontal position and heading; flat as in the robot's stand, on the stand's floor height);
-* the root is shifted by the mean correction of the locked feet (the pelvis keeps its sway relative to the feet),
-  and each locked leg's six joints are re-solved (damped least squares) to put its foot on the lock;
-* a foot that lifts or moves away from its lock is released and blended back to the raw leg over ``release_s``;
-* with ``settle``, in double support, when the raw stance (one foot relative to the other, low-passed over
-  ``settle_tau_s``) stays more than ``settle_dist`` from the locked one, the two locks creep (half each, at
-  ``settle_speed`` together) until within ``settle_done``: a foot can lock in passing (the person still settling
-  into their stance) and, held by the image's planted flag, keep that stale place for many seconds; the creep fixes
-  it without letting the centimetre jitter of a standing foot through. Only the relative stance counts: the root
-  shift already follows the feet's common offset;
-* with the image's contact flags (M2, x2ultra ``live/contact.py``), a foot the image shows moving is not locked, and a
-  locked foot the image shows planted is only released by a large lift or slide (the 3D foot of a deep squat or a
-  lean rises and wanders while the image foot stays put);
-* with ``min_knee_deg``, in double support the pelvis is lowered until both knees bend at least that much (people
-  stand on straighter legs than the policies balance on); a free foot keeps where it was;
-* in double support the reference is tilted about the locked feet to keep its COM where the robot's stand has it
-  (``balance``): a standing person's COM is over their feet, a monocular lean and the retargeting break that. With
-  ``com_fwd_max`` (experiment), anywhere from the stand's COM to that far ahead of the ankles is left alone: with a
-  camera calibration the upright person's reference has its COM ~8 cm ahead (F2 handoff, section 7). With
-  ``balance_shift`` (experiment) the COM is moved by shifting the pelvis instead, the body keeping its orientation;
-* with ``square``, a foot that locks while the other one already stands is aligned with it front-to-back (along the
-  reference's heading), eased over ``square_tau_s``, when they are less than ``square_max`` apart that way: monocular
-  depth is the weakest axis and puts side-by-side feet a few to ~12 cm apart front-to-back. The standing foot never
-  moves; a deliberate split stance (wider than ``square_max``) is kept. The release checks keep comparing with where
-  the foot really landed;
-* with ``balance_single``, in single support (one foot locked) the same tilt turns the reference about the locked
-  foot until its COM is over that foot (``com_fwd`` ahead of its ankle), at most ``single_max_deg``: the weight is
-  shifted onto the support foot before the other one lifts ("single-foot gating", plan doc M4). With
-  ``balance_shift`` it shifts the pelvis instead (at most ``balance_max_shift``).
+* the feet slide a few cm/s while the person stands still, each on its own, so the stance the policy holds keeps
+  changing and it shuffles to follow;
+* the legs' front-to-back direction is the camera's depth, its weakest axis: a person standing straight is seen with
+  bent knees and the shins leaning forward, the pelvis 15-20 cm ahead of the feet (real recordings, calibrated camera),
+  a stance nobody stands in, and the policy walks forward to catch it;
+* before a kick a person moves the weight over the standing foot, but the perceived shift is partial (the trunk ~60-75 %
+  of the way at the kick's top on a real recording): the reference stands on one foot with its COM 5-9 cm off it, the
+  policy keeps the foot down or turns the kick into a step;
+* even on a clean reference the policy reaches ~75 % of the asked hip flexion (synthetic kicks at 45/60/80 deg), and
+  a leg that comes down straight lands ~35 cm ahead (the policy lags, the foot meets the floor before it is back).
 
-Root position is not seen by SuperMimic GenCoord (joints + root orientation only); MorphMimic sees the torso path
-relative to the window start, which the shift keeps consistent with the feet. Joint velocities of corrected legs and
-the root's linear velocity are finite differences of the corrected path.
+Every live frame (robot joint order, world frame, after the session's smoothing) is corrected in robot space:
+
+* **locks**: a foot near the floor and slow (or planted in the image, M2) is locked where it landed (horizontal
+  position and heading; flat as in the robot's stand, on the stand's floor). The root follows the locked feet's mean
+  correction (the pelvis keeps its sway relative to them); each locked leg's six joints are re-solved (damped least
+  squares) to put its foot on the lock. ``settle`` lets locks creep to a raw stance that stays away from them;
+  ``square`` aligns a landing foot front-to-back with the standing one (monocular depth staggers side-by-side feet);
+* **home**: a foot that lands within ``home_radius`` of where it last stood is locked there again: the person does not
+  walk during the show, a kick or a lifted foot comes back to its place;
+* **balance**: in double support the COM is moved to where the robot's stand has it (``com_fwd`` ahead of the ankle
+  midpoint, centred sideways), which takes out the legs' depth error; on one foot (and while a lift is gated) over
+  that foot (fast, ``single_tau_s``). The correction is made by shifting the pelvis as far as the locked legs reach
+  (``shift_max_fwd`` / ``shift_max_side``: the X2's hip adducts only 4.5 deg, so sideways ~4 cm) and turning the whole
+  reference about the support for the rest (``tilt_max_deg``), as a person leans over the standing leg;
+* **lift gate**: when the reference lifts a locked foot while the other one stands, the foot is held down and the
+  pelvis moves the COM over the standing foot first; the foot is released once the COM is there (``gate_tol``) or after
+  ``gate_max_s`` (shifts of 0.2-0.8 s lift the same on synthetic kicks: the gate costs little time);
+* **swing**: on one foot the free leg's hip flexion beyond where it was released is scaled by ``swing_gain`` (the
+  policy's undershoot), and below ``retract_h`` the free foot is drawn back toward its home, so the policy sees the
+  foot come back under the body before it touches down;
+* a released foot blends back to the shaped leg over ``release_s``;
+* ``min_knee_deg``: in double support the pelvis is lowered until both knees bend at least that much (people stand on
+  straighter legs than the policies balance on); a free foot keeps where it is.
+
+Root position is not seen by SuperMimic GenCoord (joints + root orientation only); the pelvis shifts reach it through
+the re-solved legs. Joint velocities of corrected legs and the root's linear velocity are finite differences of the
+corrected path.
 """
 
 from __future__ import annotations
@@ -70,23 +72,40 @@ class FootLockCfg:
     off_dist: float = 0.10  # or whose raw position (after the root shift) leaves the lock by this much
     plant_frames: int = 3  # consecutive planted frames before locking
     img_on_height: float = 0.04  # with the image showing the foot planted: it locks this high
-    img_off_height: float = 0.10  # and is released only this high
+    img_off_height: float = 0.10  # and is released only this high (or rising fast, ``gate_vz``)
     img_off_dist: float = 0.20  # or this far
     release_s: float = 0.15
     shift_tau_s: float = 0.1  # the root shift eases to the locked feet's mean correction
-    speed_tau_s: float = 0.06  # low-pass of the foot speed estimate
+    speed_tau_s: float = 0.06  # low-pass of the foot speed estimates
     iters: int = 8
     damping: float = 1e-3
     flat: bool = True  # locked feet flat (the stand's foot orientation, the lock's heading)
-    balance: bool = True  # tilt the reference about the locked feet to keep its COM over them (double support)
-    com_fwd: float = 0.031  # where the stand has its COM: this far ahead of the ankle midpoint, centred sideways
-    com_fwd_max: float | None = None  # experiment (F2): a forward band [com_fwd, com_fwd_max] the COM may be anywhere in
-    balance_shift: bool = False  # experiment (F2): move the COM by shifting the pelvis (legs re-solved), not tilting
-    balance_max_shift: float = 0.10  # m
-    balance_tau_s: float = 0.5  # the tilt follows the COM error with this time constant
-    balance_decay_s: float = 2.0  # and eases back to zero outside double support
-    balance_max_deg: float = 12.0
-    balance_single: bool = False  # also in single support: the COM over the one locked foot
+    balance: bool = True  # move the COM (pelvis shift) over the locked feet, and gate lifts on it
+    com_fwd: float = 0.031  # where the stand has its COM: this far ahead of the ankle midpoint (and of one ankle)
+    side_band: float = 0.0  # double support: the COM may sit within +-side_band x the feet's distance of the middle (0:
+    # centred; the gate moves it over the standing foot before a lift, a sideways lean held while standing makes steps)
+    balance_tau_s: float = 0.3  # double support: the shift follows the COM error with this time constant
+    single_tau_s: float = 0.08  # one foot (or the gate): faster
+    shift_max_fwd: float = 0.20  # m: the pelvis shift's reach along the heading (the legs re-solve; X2 reaches +-0.2)
+    shift_max_side: float = 0.04  # m: and across it (X2's hip adducts only 4.5 deg); beyond, the body tilts
+    tilt_max_deg: float = 12.0  # the rest of the COM correction: the whole reference turned about the support
+    balance_decay_s: float = 1.0  # no foot locked: the shift eases back to none
+    gate: bool = True  # a lifting foot waits until the COM is over the other one
+    gate_height: float = 0.03  # m: a locked foot's raw height above the floor that asks to lift (image: + gate_vz)
+    gate_vz: float = 0.25  # m/s: rising this fast while the image still shows it planted also asks
+    gate_tol: float = 0.025  # m: the COM this near its place over the standing foot releases the lifting one
+    gate_hold_s: float = 0.1  # the COM in place this long first: the robot's own COM lags the reference's
+    gate_max_s: float = 0.4  # and released after this whatever the COM
+    swing_gain: float = 1.3  # one foot: the free hip's flexion beyond its release value is scaled by this (1: off)
+    swing_gain_s: float = 0.15  # the gain eases in over this after the release
+    retract_h: float = 0.12  # m: below this the free foot is drawn toward its home (0: off)
+    retract_low_h: float = 0.04  # m: and is over its home from this height down (it lands straight down)
+    home_radius: float = 0.20  # m: a foot landing this near where it last stood locks there (0: off)
+    land_vz: float = 0.2  # m/s: a foot back near the floor next to a standing one, this slow vertically, has landed
+    stance_min_width: float = 0.18  # m: a foot locking next to a locked one: sideways at least this far from it
+    stance_max_width: float = 0.34  # m: at most this far (the X2 stands 0.27 wide; wider, its COM cannot get over a foot)
+    stance_max_stagger: float = 0.15  # m: and at most this far ahead or behind it
+    stance_tau_s: float = 0.5  # two locks outside that stance (both made in passing) ease into it
     settle: bool = True  # a lock the raw foot stays away from creeps to it (a foot locked in passing)
     settle_tau_s: float = 1.0
     settle_dist: float = 0.03  # m: low-passed stance error (one foot relative to the other) that starts the creep
@@ -95,7 +114,6 @@ class FootLockCfg:
     square: bool = False  # align a landing foot front-to-back with the standing one (arena show: on)
     square_max: float = 0.12  # m: only stances less staggered than this (a wider split is meant)
     square_tau_s: float = 1.5
-    single_max_deg: float = 8.0
     min_knee_deg: float = 0.0  # in double support, lower the pelvis until both knees bend this much (0: off)
     knee_tau_s: float = 0.3  # the pelvis drop follows with this time constant
     max_drop: float = 0.12  # m
@@ -110,6 +128,7 @@ def has_legs(robot) -> bool:
 
 class _Foot:
     def __init__(self):
+        self.home = None  # where the foot last stood (world, lock height): a landing near it locks there
         self.reset()
 
     def reset(self):
@@ -119,13 +138,22 @@ class _Foot:
         self.sq = np.zeros(3)  # squaring offset (world, horizontal)
         self.locked_at = 0  # frame count when it locked
         self.raw_lp = None  # low-passed raw foot position, world xy after the root shift (``settle``)
+        self.land_xy = None  # the raw foot where it locked (a slide is measured from here)
         self.lock_quat = None
         self.planted_frames = 0
         self.prev_xy = None
+        self.prev_z = None
         self.speed = 0.0
+        self.vz = 0.0  # low-passed raw vertical speed (m/s)
+        self.gating = False  # asked to lift, held down until the COM is over the other foot
+        self.gate_t = 0.0
+        self.gate_ok_t = 0.0  # seconds the COM has been in place while gated
+        self.swing_t = 0.0  # seconds free while the other foot stands
+        self.hip0 = None  # hip pitch when released (the swing gain's zero)
         self.release_left = 0  # frames of blending back to the raw leg
         self.release_from = None  # leg joints at the release
         self.last_leg = None  # leg joints of the last locked frame (where a release starts)
+        self.held = False  # locked last frame too (``last_leg`` is a warm start)
 
 
 class FootLock:
@@ -138,6 +166,8 @@ class FootLock:
         P = r.prefix
         self.feet = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{P}{s}_ankle_roll_link") for s in SIDES]
         self.legs = [np.array([r.joint_names.index(f"{s}_{j}_joint") for j in LEG]) for s in SIDES]
+        self.hips = [leg[LEG.index("hip_pitch")] for leg in self.legs]
+        self.knees = [leg[LEG.index("knee")] for leg in self.legs]
         self.lo, self.hi = r.soft_joint_range[:, 0], r.soft_joint_range[:, 1]
         self.jacp = np.zeros((3, self.m.nv))
         self.jacr = np.zeros((3, self.m.nv))
@@ -147,13 +177,18 @@ class FootLock:
         self.flat = [quat_mul(quat_from_yaw(-yaw_of(q)), q) for q in quat]
         self.feet_state = [_Foot(), _Foot()]
         self.shift = np.zeros(3)
-        self.tilt = np.zeros(3)  # balance rotation (world rotation vector) about the locked feet
-        self.sway = np.zeros(3)  # or balance shift of the root (balance_shift)
+        self.com_fix = np.zeros(2)  # balance: the COM correction asked for (world xy), made by ``sway`` and ``tilt``
+        self.sway = np.zeros(3)  # horizontal pelvis shift
+        self.tilt = np.zeros(3)  # rotation vector of the whole reference about the support
+        self.pivot = None  # the support point the tilt turns about
         self.drop = 0.0  # pelvis lowered by this (m) for the knee bend
-        self.knees = [leg[LEG.index("knee")] for leg in self.legs]
+        self.gate_err = math.inf  # last frame: the COM's distance to its place over the standing foot (gate)
+        self.phase = "none"  # double | gate | single | none (page)
         self.prev = None  # previous output (root pos, joints) for velocities
-        self.stats = {"locked_frames": 0, "frames": 0, "ik_err_mm": 0.0, "tilt_deg_sum": 0.0}
-        self.pitch_deg = self.roll_deg = 0.0  # the balance tilt last frame, about the reference's heading (page)
+        self.stats = {"locked_frames": 0, "frames": 0, "ik_err_mm": 0.0, "gates": 0, "gate_frames": 0,
+                      "gate_timeouts": 0, "single_frames": 0, "sway_cm_sum": 0.0}
+        self.fwd_cm = self.side_cm = 0.0  # the balance shift last frame along / across the heading (page)
+        self.pitch_deg = self.roll_deg = 0.0  # the balance tilt last frame (+ pitch: turned forward) (page)
         self.settling = False  # ``settle``: the locks are creeping to the raw stance
         self.settled_t = 0.0
         self.stagger_cm = None  # with ``square``: the locked feet's front-to-back gap after squaring (page)
@@ -161,10 +196,15 @@ class FootLock:
     def reset(self) -> None:
         for f in self.feet_state:
             f.reset()
+            f.home = None
         self.shift = np.zeros(3)
-        self.tilt = np.zeros(3)
+        self.com_fix = np.zeros(2)
         self.sway = np.zeros(3)
+        self.tilt = np.zeros(3)
+        self.pivot = None
         self.drop = 0.0
+        self.gate_err = math.inf
+        self.phase = "none"
         self.prev = None
 
     @property
@@ -182,6 +222,11 @@ class FootLock:
         self._set(root_pos, root_quat, q)
         return self.d.xpos[self.feet].copy(), self.d.xquat[self.feet].copy()
 
+    def _com(self, root_pos, root_quat, q) -> np.ndarray:
+        self._set(root_pos, root_quat, q)
+        mujoco.mj_comPos(self.m, self.d)
+        return self.d.subtree_com[self.robot.root_body_id].copy()
+
     def _solve_leg(self, side: int, root_pos, root_quat, q, target_pos, target_quat) -> tuple[np.ndarray, float]:
         """Leg joints of ``side`` putting its foot at the target (damped least squares, joint limits clamped)."""
         c, r = self.cfg, self.robot
@@ -190,7 +235,9 @@ class FootLock:
         q = q.copy()
         body = self.feet[side]
         err = np.inf
-        for _ in range(c.iters):
+        for it in range(3 * c.iters):
+            if it >= c.iters and err < 2e-3:
+                break  # more iterations only for a far start
             self._set(root_pos, root_quat, q)
             e = np.concatenate([target_pos - self.d.xpos[body], rotvec(quat_mul(target_quat, quat_conj(self.d.xquat[body])))])
             err = float(np.linalg.norm(e[:3]))
@@ -203,80 +250,63 @@ class FootLock:
             q[idx] = np.clip(q[idx] + dq, self.lo[idx], self.hi[idx])
         return q, err
 
+    # -- the per-frame correction ------------------------------------------------------------------------------------
+
     def __call__(self, pose, contact=None):
         """The corrected pose (a new Pose of the same class); ``contact``: the image's (left, right) planted flags."""
         c = self.cfg
         raw_pos, raw_quat = self._fk(pose.root_pos, pose.root_quat, pose.joint_pos)
         low = raw_pos[:, 2].min()
         alpha = 1 - math.exp(-self.dt / c.speed_tau_s)
-        # Raw foot positions after the current shift: what the lock compares against.
-        shifted = raw_pos + self.shift
+        shifted = raw_pos + self.shift  # raw feet after the current root shift: what the locks compare against
         for s, f in enumerate(self.feet_state):
-            xy = shifted[s, :2]
+            xy, z = shifted[s, :2], float(raw_pos[s, 2])
             v = 0.0 if f.prev_xy is None else float(np.linalg.norm(xy - f.prev_xy)) / self.dt
-            f.prev_xy = xy.copy()
+            vz = 0.0 if f.prev_z is None else (z - f.prev_z) / self.dt
+            f.prev_xy, f.prev_z = xy.copy(), z
             f.speed += alpha * (v - f.speed)
-            height = raw_pos[s, 2] - self.floor_z
-            img = None if contact is None else bool(contact[s] > 0.5)
-            near = raw_pos[s, 2] - low < c.on_height and height < c.on_height + 0.01
-            if img:
-                near = near or height < c.img_on_height
-            if f.locked:
-                away = np.linalg.norm(xy - (f.lock_pos - f.sq)[:2])
-                off_h, off_d = (c.img_off_height, c.img_off_dist) if img else (c.off_height, c.off_dist)
-                if height > off_h or away > off_d:
-                    f.locked, f.planted_frames = False, 0
-                    f.release_left = max(1, round(c.release_s / self.dt))
-                    f.release_from = None  # filled below with the last locked leg
-            else:
-                slow = f.speed < c.on_speed or img  # the image's planted foot is slow whatever the 3D foot does
-                f.planted_frames = f.planted_frames + 1 if near and slow and img is not False else 0
-                if f.planted_frames >= c.plant_frames:
-                    f.locked = True
-                    f.lock_pos = np.array([xy[0], xy[1], self.floor_z])
-                    f.lock_base, f.sq, f.locked_at = f.lock_pos.copy(), np.zeros(3), self.stats["frames"]
-                    f.raw_lp = xy.copy()
-                    yaw = yaw_of(raw_quat[s])
-                    f.lock_quat = quat_mul(quat_from_yaw(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
-                    f.release_left = 0
+            f.vz += alpha * (vz - f.vz)
+        for s, f in enumerate(self.feet_state):
+            self._update_foot(s, f, shifted, raw_pos, raw_quat, low, contact)
         locked = [s for s, f in enumerate(self.feet_state) if f.locked]
-        if c.settle:
+        gating = [s for s in locked if self.feet_state[s].gating]
+        if c.settle and not gating:
             self._settle(locked, shifted)
         if c.square and len(locked) == 2:
             self._square(pose.root_quat)
-        if locked:
-            # Where the feet landed (squaring excluded: it is done by the legs, the pelvis stays).
-            target = np.mean([self.feet_state[s].lock_pos - self.feet_state[s].sq - raw_pos[s] for s in locked], axis=0)
+        if len(locked) == 2 and not gating:
+            self._keep_stance()
+        anchors = [s for s in locked if s not in gating] or locked
+        if anchors:
+            # Where the feet landed (squaring excluded: it is done by the legs, the pelvis stays). A gated foot is on its
+            # way up in the raw stream: it would drag the pelvis along.
+            target = np.mean([self.feet_state[s].lock_pos - self.feet_state[s].sq - raw_pos[s] for s in anchors], axis=0)
             self.shift = self.shift + (1 - math.exp(-self.dt / c.shift_tau_s)) * (target - self.shift)
-        root_pos = pose.root_pos + self.shift
         root_quat = pose.root_quat.copy()
-        if c.balance and np.any(self.tilt):
-            # The tilt turns the whole reference about the locked feet; the legs are re-solved below.
-            rq = quat_from_rotvec(self.tilt)
-            feet = [self.feet_state[s].lock_pos for s in locked] if locked else list(raw_pos + self.shift)
-            pivot = np.mean(feet, axis=0)
-            root_pos = pivot + quat_rotate(rq, root_pos - pivot)
-            root_quat = quat_mul(rq, root_quat)
-        if c.balance and np.any(self.sway):
-            root_pos = root_pos + self.sway  # the body keeps its orientation; the legs are re-solved below
+        root_up = pose.root_pos + self.shift
+        if c.balance:
+            root_up = root_up + self.sway
+            if self.pivot is not None and np.any(self.tilt):
+                rq = quat_from_rotvec(self.tilt)
+                root_up = self.pivot + quat_rotate(rq, root_up - self.pivot)
+                root_quat = quat_mul(rq, root_quat)
+        root_pos = root_up - np.array([0.0, 0.0, self.drop])  # root_up: before the knee drop
         q = pose.joint_pos.copy()
-        free_targets = {}
-        if self.drop > 1e-4:
-            # The free feet keep where they are (not below the floor) while the pelvis is lowered.
-            pos, quat = self._fk(root_pos, root_quat, q)
-            for s in range(2):
-                if not self.feet_state[s].locked:
-                    free_targets[s] = (np.array([*pos[s, :2], max(pos[s, 2], self.floor_z)]), quat[s].copy())
-            root_pos = root_pos - np.array([0.0, 0.0, self.drop])
         for s in locked:
             f = self.feet_state[s]
+            if f.last_leg is not None and f.held:
+                q[self.legs[s]] = f.last_leg  # warm start: the raw leg may be far (a foot held down by the gate)
             q_new, err = self._solve_leg(s, root_pos, root_quat, q, f.lock_pos, f.lock_quat)
             q[self.legs[s]] = q_new[self.legs[s]]
-            f.last_leg = q[self.legs[s]].copy()
+            f.last_leg, f.held = q[self.legs[s]].copy(), True
             self.stats["ik_err_mm"] = max(self.stats["ik_err_mm"], 1000 * err)
-        for s, (tp, tq) in free_targets.items():
-            q_new, _ = self._solve_leg(s, root_pos, root_quat, q, tp, tq)
-            q[self.legs[s]] = q_new[self.legs[s]]
+        for s, f in enumerate(self.feet_state):
+            if not f.locked:
+                f.held = False
+        single = len(locked) == 1
+        for s, f in enumerate(self.feet_state):
+            if not f.locked:
+                self._shape_free(s, f, single, root_up, root_pos, root_quat, q)
         for s, f in enumerate(self.feet_state):
             if not f.locked and f.release_left > 0:
                 if f.release_from is None:
@@ -285,8 +315,9 @@ class FootLock:
                 t = 1 - f.release_left / n
                 q[self.legs[s]] = (1 - t) * f.release_from + t * q[self.legs[s]]
                 f.release_left -= 1
+        self.phase = "gate" if gating else "double" if len(locked) == 2 else "single" if single else "none"
         if c.balance:
-            self._balance(locked, root_pos, root_quat, q)
+            self._balance(locked, gating, root_pos, root_quat, q)
         if c.min_knee_deg > 0:
             self._knee_drop(locked, q)
         # Velocities of the corrected path (legs and root translation).
@@ -296,17 +327,144 @@ class FootLock:
             prev_root, prev_q = self.prev
             for s in range(2):
                 idx = self.legs[s]
-                if self.feet_state[s].locked or self.feet_state[s].release_left > 0 or s in free_targets:
+                if not np.allclose(q[idx], pose.joint_pos[idx]):
                     jv[idx] = (q[idx] - prev_q[idx]) / self.dt
             lin = (root_pos - prev_root) / self.dt
         self.prev = (root_pos.copy(), q.copy())
-        self.stats["frames"] += 1
-        self.stats["locked_frames"] += bool(locked)
-        self.stats["tilt_deg_sum"] += math.degrees(float(np.linalg.norm(self.tilt)))
+        st = self.stats
+        st["frames"] += 1
+        st["locked_frames"] += bool(locked)
+        st["gate_frames"] += bool(gating)
+        st["single_frames"] += single
+        st["sway_cm_sum"] += 100 * float(np.linalg.norm(self.sway[:2]))
         yaw = yaw_of(root_quat)
         fwd, left = np.array([math.cos(yaw), math.sin(yaw), 0.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+        self.fwd_cm, self.side_cm = 100 * float(self.sway @ fwd), 100 * float(self.sway @ left)
         self.pitch_deg, self.roll_deg = math.degrees(float(self.tilt @ left)), math.degrees(float(self.tilt @ fwd))
         return type(pose)(root_pos, root_quat, q, jv, lin, pose.root_ang_vel_w.copy())
+
+    def _update_foot(self, s, f, shifted, raw_pos, raw_quat, low, contact) -> None:
+        """Lock / gate / release one foot."""
+        c = self.cfg
+        xy = shifted[s, :2]
+        height = raw_pos[s, 2] - self.floor_z
+        img = None if contact is None else bool(contact[s] > 0.5)
+        other = self.feet_state[1 - s]
+        if f.locked:
+            if not other.locked:
+                # The only standing foot: kept unless it clearly leaves the floor (the person does not hop; a kick
+                # shakes the perceived stance foot by 10 cm and more).
+                if height > c.img_off_height:
+                    self._release(f)
+                return
+            away = float(np.linalg.norm(xy - f.land_xy))  # the raw foot from where it landed (the lock may be home)
+            off_h, off_d = (c.img_off_height, c.img_off_dist) if img else (c.off_height, c.off_dist)
+            lifting = height > c.gate_height and (img is not True or f.vz > c.gate_vz)
+            # A slide only counts when the image shows the foot moving too: the 3D foot jumps 10-40 cm for a frame
+            # during fast moves, which would release and re-land a standing foot over and over.
+            sliding = away > off_d and img is not True
+            wants = lifting or height > off_h or sliding
+            if not wants:
+                f.gating, f.gate_t, f.gate_ok_t = False, 0.0, 0.0  # a false start (noise, a squat's rising foot): stays down
+                return
+            if c.gate and c.balance and other.locked and not other.gating:
+                if not f.gating:
+                    f.gating, f.gate_t, f.gate_ok_t = True, 0.0, 0.0
+                    self.stats["gates"] += 1
+                else:
+                    f.gate_t += self.dt
+                f.gate_ok_t = f.gate_ok_t + self.dt if self.gate_err <= c.gate_tol else 0.0
+                done = f.gate_ok_t >= c.gate_hold_s
+                if not done and f.gate_t < c.gate_max_s:
+                    return  # held down while the pelvis moves the COM over the other foot
+                self.stats["gate_timeouts"] += not done
+            self._release(f)
+            return
+        near = raw_pos[s, 2] - low < c.on_height and height < c.on_height + 0.01
+        if img:
+            near = near or height < c.img_on_height
+        slow = f.speed < c.on_speed or img  # the image's planted foot is slow whatever the 3D foot does
+        # A foot coming back down next to the standing one (after a kick, a raised foot) lands on its height and its
+        # vertical speed alone: the image's flag lags a moving foot by 0.3-0.6 s and the 3D foot's horizontal
+        # speed is noise near the floor; where it lands is its home anyway.
+        landing = (f.home is not None and other.locked and height < c.on_height + 0.01 and abs(f.vz) < c.land_vz
+                   and float(np.linalg.norm(xy - f.home[:2])) < c.home_radius)
+        f.planted_frames = f.planted_frames + 1 if (near and slow and img is not False) or landing else 0
+        if f.planted_frames < c.plant_frames:
+            return
+        pos = np.array([xy[0], xy[1], self.floor_z])
+        if c.home_radius > 0 and f.home is not None and np.linalg.norm(pos[:2] - f.home[:2]) < c.home_radius:
+            pos = f.home.copy()  # back where it stood (the person does not walk: a kick, a raised foot)
+        if other.locked:
+            pos = self._feasible_stance(s, pos, other)
+        f.locked = True
+        f.lock_pos = pos
+        f.lock_base, f.sq, f.locked_at = pos.copy(), np.zeros(3), self.stats["frames"]
+        f.raw_lp = xy.copy()
+        f.land_xy = xy.copy()
+        yaw = yaw_of(raw_quat[s])
+        f.lock_quat = quat_mul(quat_from_yaw(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
+        f.release_left, f.gating, f.gate_t, f.swing_t, f.hip0 = 0, False, 0.0, 0.0, None
+
+    def _feasible_stance(self, s, pos, other) -> np.ndarray:
+        """A lock for foot ``s`` next to the locked ``other`` foot, kept inside a stance the legs can hold while the COM
+        moves over either foot: sideways ``stance_min_width``..``stance_max_width`` on its own side, front-to-back within
+        ``stance_max_stagger`` (a lock made in passing, while the person walks in or bends, can be anywhere)."""
+        c = self.cfg
+        yaw = yaw_of(other.lock_quat)
+        fwd, left = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
+        rel = pos[:2] - other.lock_pos[:2]
+        a = min(max(float(rel @ fwd), -c.stance_max_stagger), c.stance_max_stagger)
+        side = 1.0 if s == 0 else -1.0  # the left foot (0) is on the left (+)
+        b = min(max(side * float(rel @ left), c.stance_min_width), c.stance_max_width)
+        out = pos.copy()
+        out[:2] = other.lock_pos[:2] + a * fwd + side * b * left
+        return out
+
+    def _keep_stance(self) -> None:
+        """Ease the later-locked foot into the feasible stance next to the other (both locked)."""
+        a, b = self.feet_state
+        stand, land = (a, b) if a.locked_at <= b.locked_at else (b, a)
+        s = 0 if land is a else 1
+        target = self._feasible_stance(s, land.lock_pos, stand)
+        d = target - land.lock_pos
+        if float(np.linalg.norm(d[:2])) > 1e-4:
+            step = (1 - math.exp(-self.dt / self.cfg.stance_tau_s)) * d
+            land.lock_pos = land.lock_pos + step
+            land.lock_base = land.lock_base + step
+
+    def _release(self, f) -> None:
+        f.locked, f.planted_frames, f.gating, f.gate_t = False, 0, False, 0.0
+        f.home = f.lock_pos.copy()
+        f.release_left = max(1, round(self.cfg.release_s / self.dt))
+        f.release_from = None  # filled with the last locked leg
+        f.swing_t, f.hip0 = 0.0, None
+
+    def _shape_free(self, s, f, single, root_up, root_pos, root_quat, q) -> None:
+        """A free leg: the swing gain and the retraction on one foot; kept where it is when the pelvis is lowered."""
+        c = self.cfg
+        idx = self.legs[s]
+        if single:
+            f.swing_t += self.dt
+            h = self.hips[s]
+            if f.hip0 is None:
+                f.hip0 = float(f.last_leg[0]) if f.last_leg is not None else float(q[h])
+            if c.swing_gain != 1.0 and q[h] < f.hip0:  # flexion is negative hip pitch
+                g = 1 + (c.swing_gain - 1) * min(f.swing_t / max(c.swing_gain_s, 1e-6), 1.0)
+                q[h] = max(f.hip0 + g * (q[h] - f.hip0), self.lo[h])
+        retract = single and c.retract_h > 0 and f.home is not None
+        if self.drop <= 1e-4 and not retract:
+            return
+        pos, quat = self._fk(root_up, root_quat, q)  # where the reference means the foot (pelvis not lowered)
+        target = pos[s].copy()
+        target[2] = max(target[2], self.floor_z)
+        if retract:
+            k = min(max((pos[s, 2] - self.floor_z - c.retract_low_h) / max(c.retract_h - c.retract_low_h, 1e-3), 0.0), 1.0)
+            target[:2] = f.home[:2] + k * (pos[s, :2] - f.home[:2])
+        if self.drop <= 1e-4 and np.linalg.norm(target - pos[s]) < 1e-3:
+            return
+        q_new, _ = self._solve_leg(s, root_pos, root_quat, q, target, quat[s])
+        q[idx] = q_new[idx]
 
     def _settle(self, locked, shifted) -> None:
         """Creep a lock to where its raw foot keeps standing (only a sustained offset: the low-pass keeps jitter out)."""
@@ -354,39 +512,50 @@ class FootLock:
         # Lowering the pelvis by dz bends a straight knee by about dz / 0.1 rad near the bends that matter.
         self.drop = float(np.clip(self.drop + (1 - math.exp(-self.dt / c.knee_tau_s)) * 0.1 * err, 0.0, c.max_drop))
 
-    def _balance(self, locked, root_pos, root_quat, q) -> None:
-        """Update the balance tilt: a standing person's COM is over their feet, so in double support the reference's
-        COM is turned (about the feet) to where the robot's stand has it; a small turn w moves it by w x (h z)."""
+    def _balance(self, locked, gating, root_pos, root_quat, q) -> None:
+        """Update the COM correction (for the next frame): over the stance in double support (``com_fwd`` ahead of the
+        ankle midpoint, centred sideways), over the one standing foot on one foot or while a lift is gated. Split into
+        the pelvis shift the legs reach and a tilt about the support for the rest."""
         c = self.cfg
-        single = len(locked) == 1 and c.balance_single
-        if len(locked) < 2 and not single:
-            self.tilt *= math.exp(-self.dt / c.balance_decay_s)
-            self.sway *= math.exp(-self.dt / c.balance_decay_s)
+        if not locked:
+            k = math.exp(-self.dt / c.balance_decay_s)
+            self.com_fix *= k
+            self.sway *= k
+            self.tilt *= k
+            self.gate_err = math.inf
             return
-        self._set(root_pos, root_quat, q)
-        mujoco.mj_comPos(self.m, self.d)
-        com = self.d.subtree_com[self.robot.root_body_id]
-        mid = np.mean([self.feet_state[s].lock_pos for s in locked], axis=0)
+        com = self._com(root_pos, root_quat, q)
         yaw = yaw_of(root_quat)
-        h = max(float(com[2] - mid[2]), 0.2)
-        if c.com_fwd_max is None:
-            off = com[:2] - mid[:2] - c.com_fwd * np.array([math.cos(yaw), math.sin(yaw)])
-            w = np.array([off[1], -off[0], 0.0]) / h  # z x (-off) / h
+        fwd, left = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
+        if len(locked) == 2 and not gating:
+            feet = [self.feet_state[s].lock_pos for s in locked]
+            pivot = (feet[0] + feet[1]) / 2
+            off = com[:2] - pivot[:2]
+            band = c.side_band * float(abs((feet[0][:2] - feet[1][:2]) @ left))
+            side = float(off @ left)
+            delta = (c.com_fwd - float(off @ fwd)) * fwd + (min(max(side, -band), band) - side) * left
+            tau = c.balance_tau_s
+            self.gate_err = math.inf
         else:
-            # The band: the untilted reference's COM (the tilt t moved it by h (t_y, -t_x)) is moved only as far as
-            # into the band, and the tilt eases to that turn (inside it, back to none).
-            fwd = np.array([math.cos(yaw), math.sin(yaw)])
-            raw = com[:2] - mid[:2] - h * np.array([self.tilt[1], -self.tilt[0]])
-            a = float(raw @ fwd)
-            off = raw - min(max(a, c.com_fwd), c.com_fwd_max) * fwd
-            w = np.array([off[1], -off[0], 0.0]) / h - self.tilt
-        if c.balance_shift:
-            # The pelvis is shifted against the COM error (the locked legs stay, so the COM follows part of it).
-            sway = self.sway + (1 - math.exp(-self.dt / c.balance_tau_s)) * np.array([-off[0], -off[1], 0.0])
-            n = float(np.linalg.norm(sway))
-            self.sway = sway if n <= c.balance_max_shift else sway * c.balance_max_shift / n
-            return
-        tilt = self.tilt + (1 - math.exp(-self.dt / c.balance_tau_s)) * w
-        n = float(np.linalg.norm(tilt))
-        lim = math.radians(c.single_max_deg if single else c.balance_max_deg)
-        self.tilt = tilt if n <= lim else tilt * lim / n
+            stance = (1 - gating[0]) if gating else locked[0]
+            pivot = self.feet_state[stance].lock_pos.copy()
+            delta = pivot[:2] + c.com_fwd * fwd - com[:2]
+            tau = c.single_tau_s
+            self.gate_err = float(np.linalg.norm(delta))
+        self.com_fix = self.com_fix + (1 - math.exp(-self.dt / tau)) * delta
+        # The pelvis shift where the legs reach it, the rest by turning the body about the support.
+        a, b = float(self.com_fix @ fwd), float(self.com_fix @ left)
+        sa = min(max(a, -c.shift_max_fwd), c.shift_max_fwd)
+        sb = min(max(b, -c.shift_max_side), c.shift_max_side)
+        sway = sa * fwd + sb * left
+        rest = self.com_fix - sway
+        h = max(float(com[2] - pivot[2]), 0.2)
+        w = np.array([-rest[1], rest[0], 0.0]) / h  # a turn w about the support moves the COM by w x (h z)
+        n = float(np.linalg.norm(w))
+        lim = math.radians(c.tilt_max_deg)
+        if n > lim:
+            w *= lim / n
+            self.com_fix = sway + h * np.array([w[1], -w[0]])  # no wind-up past the reach
+        self.sway = np.array([sway[0], sway[1], 0.0])
+        self.tilt = w
+        self.pivot = pivot

@@ -28,8 +28,7 @@
     <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="11" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.5 10.5 4-2.5v8l-4-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="8" cy="12" r="2.6" fill="currentColor"/><circle cx="20.5" cy="12" r="1.6" fill="currentColor"/></svg>
     <h1 data-i18n="brand">实时演示</h1>
   </div>
-  <span class="connection" id="connection" role="status" data-status="connecting">正在连接…</span>
-  <span class="mode-pill" id="mode-pill" data-mode="waiting" role="status"></span>
+  <span class="header-status" id="mode-pill" data-mode="waiting" data-status="connecting" role="status">连接中</span>
   <div class="topbar-tools">
     <div class="panel-toggles" role="group" aria-label="面板" data-i18n-label="panels">
       <button class="icon-button" data-panel-toggle="library" aria-pressed="true" aria-label="摄像头" data-i18n-label="toggle_camera" data-i18n-title="toggle_camera"><svg><use href="#i-panel-left"/></svg></button>
@@ -37,7 +36,7 @@
       <button class="icon-button" data-panel-toggle="inspector" aria-pressed="true" aria-label="检查器" data-i18n-label="toggle_inspector" data-i18n-title="toggle_inspector"><svg><use href="#i-panel-right"/></svg></button>
     </div>
     <span class="divider" aria-hidden="true"></span>
-    <a id="calib-link" class="button quiet" target="_blank" rel="noopener" data-i18n-title="calib_title" title="打开站位标定页面"><span data-i18n="calib">站位标定</span></a>
+    <button id="calib-link" type="button" class="quiet" data-i18n-title="calib_title" title="打开站位标定页面"><span data-i18n="calib">站位标定</span></button>
     <button id="export" class="quiet" data-i18n-label="export"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="export">导出诊断</span></button>
     <button id="help-open" class="quiet" data-i18n-label="shortcuts"><kbd aria-hidden="true">?</kbd><span data-i18n="shortcuts">快捷键</span></button>
     <div class="segmented" role="group" aria-label="Language"><button data-language="zh" aria-pressed="true">中</button><button data-language="en" aria-pressed="false">EN</button></div>
@@ -59,19 +58,11 @@
             <p class="camera-empty" id="camera-empty" data-i18n="no_camera">没有画面</p>
             <span class="camera-badge" id="camera-badge"></span>
           </div>
-          <details class="camera-overlays">
-            <summary data-i18n="overlay">画面叠加</summary>
-            <div class="overlay-toggles">
-              <label class="toggle"><input type="checkbox" id="overlay-skeleton" data-overlay="skeleton" checked><span data-i18n="skeleton">骨架</span></label>
-              <label class="toggle"><input type="checkbox" id="overlay-box" data-overlay="box" checked><span data-i18n="box">人物框</span></label>
-              <label class="toggle"><input type="checkbox" id="overlay-status" data-overlay="status" checked><span data-i18n="status">状态</span></label>
-              <label class="toggle"><input type="checkbox" id="overlay-zone" data-overlay="zone" checked><span data-i18n="zone">站位区域</span></label>
-            </div>
-          </details>
-          <div class="record-row">
-            <label class="check-row"><input type="checkbox" id="record-camera" autocomplete="off" disabled><span data-i18n="record_camera">录制摄像头</span></label>
-            <span id="record-feedback" role="status" hidden></span>
-            <button id="record-retry" type="button" class="small quiet" data-i18n="record_retry" hidden>重试保存</button>
+          <div class="overlay-toggles" role="group" aria-label="画面叠加" data-i18n-label="overlay">
+            <label class="toggle"><input type="checkbox" id="overlay-skeleton" data-overlay="skeleton" checked><span data-i18n="skeleton">骨架</span></label>
+            <label class="toggle"><input type="checkbox" id="overlay-box" data-overlay="box" checked><span data-i18n="box">人物框</span></label>
+            <label class="toggle"><input type="checkbox" id="overlay-status" data-overlay="status" checked><span data-i18n="status">状态</span></label>
+            <label class="toggle"><input type="checkbox" id="overlay-zone" data-overlay="zone" checked><span data-i18n="zone">站位区域</span></label>
           </div>
         </div>
 
@@ -80,15 +71,24 @@
           <div class="field-row"><span class="field-label" data-i18n="perception">姿态估计</span>
             <div class="segmented" role="group" aria-label="姿态估计" data-i18n-label="perception" id="perception"><button data-perception="mediapipe" aria-pressed="true">MediaPipe</button><button data-perception="pear" aria-pressed="false">PEAR</button></div>
           </div>
-          <label class="check-row"><input type="checkbox" id="root-translation"><span data-i18n="root_translation">机器人跟随人体移动</span></label>
           <div id="bridge-error" class="bridge-error" hidden>
             <p><strong data-i18n="bridge_failed">重定向进程未运行</strong><span id="bridge-error-text"></span></p>
             <button id="bridge-retry" class="small" data-i18n="retry">重新启动</button>
           </div>
         </div>
 
-        <section class="session" aria-labelledby="session-title">
-          <h2 id="session-title" data-i18n="session">会话状态</h2>
+        <section class="session" aria-label="控制与会话状态" data-i18n-label="session">
+          <details class="session-group" id="camera-options">
+            <summary data-i18n="camera_options">控制选项</summary>
+            <div class="camera-option-list">
+              <label class="switch-row"><span data-i18n="root_translation">解锁根节点</span><input type="checkbox" id="root-translation" role="switch"></label>
+              <div class="record-row">
+                <label class="switch-row"><span data-i18n="record_camera">摄像头录制</span><input type="checkbox" id="record-camera" role="switch" autocomplete="off" disabled></label>
+                <span id="record-feedback" role="status" hidden></span>
+                <button id="record-retry" type="button" class="small quiet" data-i18n="record_retry" hidden>重试保存</button>
+              </div>
+            </div>
+          </details>
           <details class="session-group">
             <summary data-i18n="session_input">输入与重定向</summary>
             <dl id="session-input" class="facts"></dl>
@@ -217,7 +217,7 @@
                 </div>
                 <select id="smoothing"></select>
               </div>
-              <label class="check-row latency-switch" data-i18n-title="latency_preview_title"><span data-i18n="latency_preview">低时延平滑</span><input type="checkbox" id="latency-preview" role="switch"></label>
+              <label class="switch-row" data-i18n-title="latency_preview_title"><span data-i18n="latency_preview">低时延平滑</span><input type="checkbox" id="latency-preview" role="switch"></label>
             </div>
           </div>
         </section>

@@ -81,15 +81,29 @@ class Show:
     lost_stand_s: float = 1.0
     """M6: seconds the person may be lost (out of view or of the zone) before the robot goes back to its stand
     (0: hold the last pose until they return)"""
-    foot_lock: bool = False
-    """M4: lock the reference's planted feet in place (flat, on the floor) and re-solve the legs. Default off since
-    2026-11-24 (the robot follows the retargeting as is); the balance tilt, the minimum knee bend, the lock settling
-    and the front-to-back squaring below all work on the locked feet and only act with it on"""
+    foot_lock: bool = True
+    """M4: lock the reference's planted feet in place (flat, on the floor), re-solve the legs and place the COM over
+    them (footlock.py). The balance, the lift gate, the swing gain, the landing back home, the minimum knee bend, the
+    lock settling and the front-to-back squaring below all work on the locked feet and only act with it on. Off: the
+    robot follows the retargeting as is (it walks: a monocular stance has the pelvis ~18 cm ahead of the feet)"""
     foot_balance: bool = True
-    """M4: with the foot lock, tilt the reference about the locked feet to keep its COM over them"""
+    """M4: with the foot lock, move the COM over the feet: in double support to where the robot's stand has it (takes
+    out the legs' depth error), on one foot over that foot; by shifting the pelvis as far as the legs reach, the rest by
+    leaning the body about the support"""
+    foot_gate: bool = True
+    """M4: with foot balance, a foot the reference lifts is held down until the COM is over the other foot (the
+    perceived weight shift before a kick is partial; without it the robot keeps the foot down or steps). Delays a lift
+    by up to 0.4 s"""
+    foot_swing_gain: float = 1.3
+    """M4: on one foot, the free hip's flexion beyond where it was released is scaled by this (the policy reaches ~75 percent
+    of an asked kick; 1: off)"""
+    foot_retract_h: float = 0.12
+    """M4: on one foot, below this height (m) the free foot is drawn back toward where it stood, so it lands there
+    (0: off)"""
+    foot_home_radius: float = 0.20
+    """M4: a foot landing this near (m) where it last stood locks there again (0: off)"""
     foot_balance_single: bool = False
-    """M4: with foot balance, also in single support: tilt the reference about the one locked foot until its COM is
-    over it (the weight moves onto the support foot before the other lifts)"""
+    """compatibility: ignored (single support is part of the balance and the lift gate)"""
     foot_square: bool = True
     """M4: with the foot lock, a foot that lands while the other stands is aligned with it front-to-back when they are
     less than 12 cm apart that way (monocular depth puts side-by-side feet one ahead of the other), over ~1.5 s; wider
@@ -180,8 +194,9 @@ class Show:
         show = ShowCfg(extra_buffer=self.extra_buffer, smoothing=float(self.smoothing), lookahead=self.lookahead or None,
                        latency_mode=self.latency_mode,
                        foot_lock=self.foot_lock, foot_balance=self.foot_balance, foot_min_knee_deg=self.min_knee_deg,
-                       foot_balance_single=self.foot_balance_single, foot_square=self.foot_square,
-                       foot_settle=self.foot_settle,
+                       foot_square=self.foot_square, foot_settle=self.foot_settle, foot_gate=self.foot_gate,
+                       foot_swing_gain=self.foot_swing_gain, foot_retract_h=self.foot_retract_h,
+                       foot_home_radius=self.foot_home_radius,
                        lost_stand_s=self.lost_stand_s, trigger=self.trigger, round_s=self.round_s)
         stage = stage_cls(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))

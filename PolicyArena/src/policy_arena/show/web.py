@@ -3,6 +3,7 @@
 ``GET /api/live`` streams ``snapshot()`` (schema 1); ``GET /api/camera`` is a binary WebSocket with the newest camera
 image of the bridge (``bridge.CAMERA_HEAD`` + meta JSON + JPEG; the newest wins, a slow client skips images);
 ``POST /api/recordings`` saves a browser camera recording as an MP4;
+``POST /api/calibration`` opens or starts the station calibration service;
 ``POST /api/command`` takes play / pause / restart (back to the stand), ``recenter`` (back to the stand at the centre
 of the scene), ``rezero`` (re-zero the person's heading), ``round_start`` / ``round_stop`` (a round of the show: the
 start and stop buttons; not with ``--trigger auto``),
@@ -18,6 +19,7 @@ import asyncio
 import ctypes
 import gc
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import ClassVar
 
@@ -28,6 +30,7 @@ from policy_arena import telemetry
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
+from policy_arena.show.calibration import CalibrationService
 from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
 from policy_arena.show.recordings import save_recording
@@ -278,6 +281,7 @@ class ShowWeb(WebApp):
                  file_dialog: str = 'auto'):
         self.show = stage
         self.bridge = bridge
+        self.calibration = CalibrationService(host, bridge.python)
         self.controller = ShowController(stage, bridge, lang, file_dialog)
         super().__init__(stage, host, port, PAGE / 'show.html', STATIC, 'live-show-report.json', 'Live Show Scene')
         self.root_marks = RootMarks(self.server)
@@ -292,7 +296,11 @@ class ShowWeb(WebApp):
         return ghost_on(self.show, self.controller)
 
     def routes(self) -> list:
-        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording)]
+        return [web.get('/api/camera', self.camera_socket), web.post('/api/recordings', save_recording),
+                web.post('/api/calibration', self.open_calibration)]
+
+    async def open_calibration(self, _request):
+        return web.json_response(await self.calibration.ensure(self.port, asdict(self.bridge.options)))
 
     async def camera_socket(self, request):
         return await stream_camera(request, self.bridge.camera, lambda: self.stopped)
@@ -304,4 +312,7 @@ class ShowWeb(WebApp):
         try:
             self.bridge.stop()
         finally:
-            super().close()
+            try:
+                super().close()
+            finally:
+                self.calibration.close()

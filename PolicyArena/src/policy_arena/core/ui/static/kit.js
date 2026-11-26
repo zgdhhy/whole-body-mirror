@@ -42,8 +42,15 @@
   async function request(path, body) {
     const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
     const response = await fetch(path, options);
-    const result = await response.json();
-    if (!response.ok || result.ok === false) throw new Error(result.error || response.statusText);
+    const result = await response.json().catch((error) => {
+      if (response.ok) throw error;
+      return null;
+    });
+    if (!response.ok || result?.ok === false) {
+      const error = new Error(result?.error || response.statusText || `HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return result;
   }
   function download(filename, value) {

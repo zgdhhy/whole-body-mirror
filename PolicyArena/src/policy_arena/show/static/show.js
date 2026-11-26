@@ -10,17 +10,17 @@
     toggle_camera: ['摄像头', 'Camera'], camera_head: ['摄像头', 'Camera'], camera_image: ['摄像头画面', 'Camera image'],
     camera_and_session: ['摄像头与会话状态', 'Camera and session status'], inspector_details: ['策略诊断', 'Policy diagnostics'],
     no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], skeleton: ['骨架', 'Skeleton'], box: ['人物框', 'Person box'], status: ['状态', 'Status'],
-    record_camera: ['录制摄像头', 'Record camera'], recording: ['录像中', 'Recording'],
+    record_camera: ['摄像头录制', 'Record camera'], recording: ['录像中', 'Recording'],
     record_unavailable: ['当前浏览器不支持摄像头录像', 'Camera recording is unavailable in this browser'],
     record_live_only: ['使用实时摄像头时可录像', 'Recording is available with a live camera'],
     record_failed: ['摄像头录像失败', 'Camera recording failed'],
     record_target: ['MP4 保存到 recordings 文件夹', 'Save MP4 files to the recordings folder'],
     record_saving: ['正在保存 MP4…', 'Saving MP4…'], record_saved: ['MP4 已保存', 'MP4 saved'],
     record_save_failed: ['录像保存失败', 'Could not save the recording'], record_retry: ['重试保存', 'Retry save'],
-    source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['机器人跟随人体移动', 'Robot follows the person’s movement'],
+    source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['解锁根节点', 'Unlock root node'],
     video_file: ['打开视频…', 'Open video…'], camera_n: ['摄像头 {n}', 'Camera {n}'],
     bridge_failed: ['重定向进程未运行', 'The retargeting process is not running'], retry: ['重新启动', 'Restart'],
-    session: ['会话状态', 'Session status'],
+    session: ['控制与会话状态', 'Controls and session status'], camera_options: ['控制选项', 'Control options'],
     session_input: ['输入与重定向', 'Input and retargeting'], session_latency: ['跟踪时延', 'Tracking latency'],
     session_calibration: ['姿态校准', 'Pose calibration'], session_diagnostics: ['运行诊断', 'Run diagnostics'],
     ghost: ['重定向鬼影', 'Retarget ghost'], follow: ['相机跟随', 'Follow camera'], details: ['详细诊断', 'Details'],
@@ -33,14 +33,16 @@
     smoothing_mode: ['平滑模式', 'Smoothing mode'], smoothing_standard: ['标准平滑', 'Standard smoothing'],
     smoothing_rewrites: ['平滑重算帧数', 'Re-smoothed frames'],
     event_smoothing_mode: ['已切换为{mode}，额外缓冲 {n} 帧', 'Switched to {mode} with {n} extra buffered frames'],
-    f_level: ['重力校准', 'Gravity levelling'], f_floor: ['地面高度', 'Floor height'], f_balance: ['平衡倾转', 'Balance tilt'],
+    f_level: ['重力校准', 'Gravity levelling'], f_floor: ['地面高度', 'Floor height'], f_balance: ['重心平衡', 'Balance'],
     lv_off: ['关闭', 'Off'], lv_waiting: ['等待站稳 {p}/{n}', 'Stand still {p}/{n}'], lv_calibrating: ['校准中 {p}/{n}', 'Calibrating {p}/{n}'],
     lv_done: ['前倾 {pitch} · 侧倾 {roll}', 'Lean {pitch} · roll {roll}'],
     lv_tracking: ['持续微调 · 前倾 {pitch} · 侧倾 {roll}', 'Tracking · lean {pitch} · roll {roll}'],
     fl_ankle: ['逐帧贴地', 'Lowest ankle on the floor'], fl_calibrating: ['标定中 {p}/{n}', 'Calibrating {p}/{n}'],
     fl_done: ['已标定 · 腾空 {rise}', 'Calibrated · airborne {rise}'],
-    bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'], bl_double: ['双脚 · 前 {pitch} · 侧 {roll}', 'Both feet · fwd {pitch} · side {roll}'],
-    bl_single: ['单脚 · 前 {pitch} · 侧 {roll}', 'One foot · fwd {pitch} · side {roll}'],
+    bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'],
+    bl_double: ['双脚 · 骨盆移 {shift} · 倾 {lean}', 'Both feet · pelvis {shift} · lean {lean}'],
+    bl_gate: ['移重心后抬脚 · 骨盆移 {shift} · 倾 {lean}', 'Weight over first · pelvis {shift} · lean {lean}'],
+    bl_single: ['单脚 · 骨盆移 {shift} · 倾 {lean}', 'One foot · pelvis {shift} · lean {lean}'],
     bl_stagger: ['前后差 {cm} cm', 'stagger {cm} cm'],
     play_pause: ['开始 / 暂停 / 继续', 'Start / pause / resume'],
     fullscreen: ['全屏', 'Full screen'], exit_fullscreen: ['退出全屏', 'Exit full screen'], video_progress: ['视频进度', 'Video progress'],
@@ -52,7 +54,9 @@
     last_six_seconds: ['最近 6 秒', 'Last 6 seconds'],
     open_video: ['播放视频文件', 'Play a video file'], video_hint: ['.mp4、.avi、.mov、.mkv、.webm：按视频自身帧率播放，结束后循环', '.mp4, .avi, .mov, .mkv or .webm, played at its own rate and looped'],
     play_video: ['播放视频', 'Play video'], browse_video: ['选择视频', 'Choose a video'],
-    m_waiting: ['等待重定向进程', 'Waiting for retargeting'], m_stand: ['等待画面中的人', 'Waiting for a person'],
+    m_waiting: ['等待重定向', 'Waiting for retargeting'], m_stand: ['等待入镜', 'Waiting for a person'],
+    header_connecting: ['连接中', 'Connecting'], header_offline: ['重连中', 'Reconnecting'],
+    header_stale: ['数据未更新', 'Data stale'], header_loading: ['处理中', 'Working'],
     m_entering: ['正在进入跟踪', 'Entering'], m_live: ['实时跟踪', 'Live'], m_lost: ['人已丢失 · 保持姿态', 'Person lost · holding'],
     m_compute_lost: ['计算端断开', 'Compute end disconnected'],
     h_compute_lost: ['计算端断开：机器人回到出生点站立等待，计算端连上后继续', 'The compute end is disconnected: the robot stands at its spawn point until it is back'],
@@ -100,8 +104,11 @@
     r_over_button: ['上一轮已结束', 'The last round was stopped'], r_respawns: ['复活 {n} 次', '{n} respawns'],
     calib: ['站位标定', 'Zone calibration'],
     calib_title: ['打开站位标定页面', 'Open the zone calibration page'],
+    calib_preparing: ['标定服务准备中…', 'Preparing calibration…'],
+    calib_ready: ['标定服务已启动', 'Calibration service started'],
+    calib_failed: ['无法打开站位标定', 'Could not open zone calibration'],
+    calib_route_missing: ['当前演示后台未加载标定接口。请重启演示服务后重试。', 'The Live Show server is missing the calibration endpoint. Restart Live Show and try again.'],
   };
-  const CALIB_PORT = 8091;  // x2u-calib's page, on the machine of this page
   const POSE_CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10], [11, 12], [11, 13], [13, 15],
     [15, 17], [15, 19], [15, 21], [17, 19], [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20], [11, 23], [12, 24], [23, 24],
     [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30], [29, 31], [30, 32], [27, 31], [28, 32]];
@@ -162,8 +169,10 @@
   function balanceFact(b) {
     if (!b || !b.on) return ['f_balance', t('bl_off')];
     const locked = (b.locked || []).filter(Boolean).length;
-    const v = { pitch: degText(b.pitch_deg), roll: degText(b.roll_deg) };
-    const text = locked === 2 ? t('bl_double', v) : locked === 1 ? t('bl_single', v) : t('bl_none');
+    const cm = (x) => format(x, 1) + ' cm';
+    const v = { shift: cm(b.fwd_cm) + ' / ' + cm(b.side_cm), lean: degText(b.pitch_deg) + ' / ' + degText(b.roll_deg) };
+    const phase = b.phase || (locked === 2 ? 'double' : locked === 1 ? 'single' : 'none');
+    const text = phase === 'none' ? t('bl_none') : t('bl_' + phase, v);
     const stagger = b.square && locked === 2 && b.stagger_cm !== null && b.stagger_cm !== undefined
       ? ' · ' + t('bl_stagger', { cm: format(b.stagger_cm, 1) }) : '';
     return ['f_balance', text + stagger];
@@ -206,6 +215,37 @@
     connectionStatus();
   }
   function panelChanged() { if (state) render(); }
+  async function openCalibration(event) {
+    const button = event.currentTarget;
+    const label = button.querySelector('span');
+    const tab = window.open('about:blank', '_blank');
+    if (tab) {
+      tab.opener = null;
+      tab.document.title = t('calib');
+      tab.document.body.textContent = t('calib_preparing');
+    }
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    label.dataset.i18n = 'calib_preparing';
+    label.textContent = t('calib_preparing');
+    notify(t('calib_preparing'));
+    try {
+      const { port, started } = await request('/api/calibration', {});
+      const url = new URL(`http://${location.hostname}:${port}/`);
+      if (started) notify(t('calib_ready'));
+      if (!tab) location.assign(url.href);
+      else if (!tab.closed) tab.location.replace(url.href);
+    } catch (error) {
+      tab?.close();
+      const message = [404, 405].includes(error.status) ? t('calib_route_missing') : t('calib_failed') + ' · ' + error.message;
+      notify(message, 'error');
+    } finally {
+      label.dataset.i18n = 'calib';
+      label.textContent = t('calib');
+      button.removeAttribute('aria-busy');
+      button.disabled = false;
+    }
+  }
   async function command(payload, trigger) {
     if (controlsUnavailable()) { notify(t('network_error'), 'error'); return null; }
     if (trigger) { trigger.disabled = true; trigger.dataset.pending = 'true'; }
@@ -221,7 +261,10 @@
   }
   function controlsUnavailable() { return live.unavailable() || state?.runtime.busy; }
   function connectionStatus() {
-    kit.showConnection(t, live.status(state?.runtime.busy));
+    const status = live.status(!live.unavailable() && state?.runtime.busy);
+    const pill = $('#mode-pill');
+    pill.dataset.status = status;
+    text(pill, t(status === 'live' ? 'm_' + pill.dataset.mode : 'header_' + status));
     updateControls();
     syncRecording();
   }
@@ -246,9 +289,7 @@
   }
   function renderMode() {
     const m = state.split?.compute === 'disconnected' ? 'compute_lost' : state.playback.paused ? 'paused' : mode();
-    const pill = $('#mode-pill');
-    pill.dataset.mode = m;
-    text(pill, t('m_' + m));
+    $('#mode-pill').dataset.mode = m;
     const hint = $('#stage-hint');
     const between = manualRound()?.state === 'idle';
     const key = { waiting: 'h_waiting', stand: between ? '' : 'h_stand', lost: 'h_lost', fallen: 'h_fallen', error: 'h_error', compute_lost: 'h_compute_lost' }[m];
@@ -1067,7 +1108,7 @@
   dropdowns.enhance($('#source-select'));
   dropdowns.enhance($('#policy-select'), 'right');
   dropdowns.enhance($('#smoothing'), 'right');
-  $('#calib-link').href = location.protocol + '//' + (location.hostname || '127.0.0.1') + ':' + CALIB_PORT + '/';
+  $('#calib-link').addEventListener('click', openCalibration);
   applyLanguage();
   applyOverlay();
   switchDetail('charts');

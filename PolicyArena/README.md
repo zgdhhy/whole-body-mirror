@@ -197,6 +197,23 @@ uv run arena eval --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k asset
   --out assets/agibot-x2-ultra/policies/NAME --note "说明（迭代次数等）"
 ```
 
+## 墙来了（arena play）
+
+`arena play` 是建在 show 之上的小游戏：一堵墙从机器人正前方 8 m 处迎面过来，墙上有一个机器人姿势形状的空隙，玩家对着摄像头做出这个姿势，机器人跟着做，从空隙中穿过去。实时跟踪（x2ultra 子进程、平滑、前瞻、跌倒恢复）直接复用 show，参数固定为 show 的默认值，没有回合和站位触发（看到人就跟）。
+
+```bash
+uv run arena play                                              # ROS2 相机、PEAR，打开 http://localhost:8080
+uv run arena play --source webcam:0 --perception mediapipe     # 直连摄像头，CPU 感知
+uv run arena play --source replay:assets/agibot-x2-ultra/motions/test/dance_hiphop_james_brown_R_002__A313_M.npz   # 无摄像头测试
+```
+
+- **页面**：3D 场景占主体，相机在机器人身后看墙；右侧一张操作面板随「游玩 / 采集」切换内容。场景左上角「目标空隙」卡片画出空隙和机器人此刻的轮廓（红色是会撞墙的部分），下方的穿过率条标出 80 / 92 / 98 三条分数线；右上角是本局进度（每面墙一个点，打完按评级上色）和来墙距离；摄像头是左下角的画中画（镜像，可放大、收起），画中画上的「录像」和 show 相同，录像以 MP4 保存到 `recordings/`。顶栏右侧的状态按钮显示跟踪状态和相机帧率，点开可以切换输入源、姿态估计，查看时延、跌倒次数和重定向进程的错误。玩家没入画、丢失、机器人摔倒、暂停时，场景底部有提示。
+- **游玩**：选「随机」（等级：全部 / 简单 / 普通 / 困难，墙数 1–20）或「指定」（在空隙库里点一个），选速度（慢 0.8 / 中 1.2 / 快 1.8 m/s），开始。每面墙穿过机器人时，逐帧把机器人轮廓投到墙面上累计：得分 = 100 ×（1 − 撞墙面积 / 轮廓面积）。≥ 98 完美，≥ 92 很好，≥ 80 通过，其余撞墙；每面墙的结果图（红色为撞墙部分）显示 2.5 s 后来下一面墙。墙只用于显示和计分，不参与物理碰撞。
+- **采集**：点「开始采集」后做动作（最长 60 s），「停止采集」后用时间轴回看：左边是当时的摄像头画面，右边是这一帧做成的空隙预览（绿色时间段是机器人在跟踪）。「选中这一帧」加入候选，每个候选可以单独设等级和膨胀量（0–20 cm，默认 5 cm），「保存」写入空隙库。录的是仿真机器人的实际姿态，所以空隙一定是机器人做得到的姿势。
+- **空隙库**：默认 `arena_show_handoff/play_holes/{easy,normal,hard}/`（`--holes` 可改）。每个空隙是 `NAME.npz`（`mask` 膨胀后的空隙、`silhouette` 原始轮廓、`dilate_cm`、网格参数、`qpos` 机器人姿态：已移到原点并转成朝 +x）和同名 `.png`（墙面图，空隙透明）。页面上可以改等级（移动文件夹）或删除；手动增删文件后点「刷新」。
+- **轮廓**：每个连杆的可视网格预先取 160 个方向上的极值点，每帧投影到墙面再取 40 个方向的极值，得到各连杆凸包轮廓的多边形，栅格化到 1 cm 的墙面网格（3.0 m × 2.4 m）。一帧约 1.6 ms。膨胀是圆盘形的。
+- 快捷键：空格暂停 / 继续，Enter 开始 / 结束一局（采集页：开始 / 停止采集），1 / 2 切换游玩 / 采集，C 回中心，V 回到身后视角，M 全屏，Esc 关闭弹层，采集回看时 ← / → 逐帧（Shift 一次 1 秒）、A 选中 / 取消当前帧。网址加 `#capture` 直接打开采集页。
+
 ## 模型与本地配置
 
 模型路径上级目录中的 `robot.yaml` 提供机器人模型、策略默认接口、指标阈值和物理变体。也可以在策略 YAML 中用 `robot:` 显式指定机器人路径。
@@ -391,7 +408,16 @@ src/policy_arena/
     web.py             网页：core/ui/webapp.py + 会话命令、摄像头画面 WebSocket（/api/camera）
     static/            show.html / show.js / show.css
     cli.py             arena show / python -m policy_arena.show
-  cli.py               arena view / eval / info / snapshot / replay / show
+  play/                墙来了（show 的实时跟踪 + 墙、计分、姿势采集）
+    silhouette.py      机器人在墙面上的轮廓：连杆凸包投影、栅格化、膨胀、墙面图
+    holes.py           空隙库：每个等级一个文件夹
+    game.py            Game（墙的移动与计分）、Capture（录姿态和画面、回看）
+    stage.py           PlayStage(ShowStage)：每个控制步后推进游戏和采集
+    scene.py           3D 场景里的墙
+    web.py             网页：游玩 / 采集命令、墙面视图 WebSocket（/api/play/view）、图片、录像
+    static/            play.html / play.js / play.css
+    cli.py             arena play / python -m policy_arena.play
+  cli.py               arena view / eval / info / snapshot / replay / show / play
 ```
 
 `policy_arena.robot`、`motion`、`reference`、`math_utils` 是指向 `policy_arena.core.*` 的兼容别名（同一个模块对象），旧脚本（如 `SuperMimic/scripts/check_arena_parity.py`）不用改；新代码直接用 `policy_arena.core.*`。

@@ -1,5 +1,5 @@
 """Run policy tracking with view, eval, info and snapshot; replay motions on robots without a policy with replay;
-drive a policy from a camera through x2ultra's real-time retargeting with show.
+drive a policy from a camera through x2ultra's real-time retargeting with show; the wall game with play.
 
 Provide filesystem paths for policies, robots and motion clips or directories.
 Use --policy PATH@ROBOT_PATH:VARIANT or PATH@:VARIANT to select a robot variant.
@@ -20,6 +20,7 @@ import numpy as np
 import tyro
 
 from policy_arena.arena import Arena, ArenaCfg
+from policy_arena.play.cli import Play
 from policy_arena.replay.cli import Replay
 from policy_arena.show.cli import Show
 
@@ -283,7 +284,7 @@ class Snapshot:
 
 def main() -> None:
     cmd = tyro.extras.subcommand_cli_from_dict(
-        {"view": View, "eval": Eval, "info": Info, "snapshot": Snapshot, "replay": Replay, "show": Show},
+        {"view": View, "eval": Eval, "info": Info, "snapshot": Snapshot, "replay": Replay, "show": Show, "play": Play},
         description=__doc__,
     )
     cmd.run()

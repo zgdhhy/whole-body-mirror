@@ -73,6 +73,77 @@ function setup(patch = {}, prepare = () => {}) {
   };
 }
 const tick = () => new Promise(setImmediate);
+
+test('station calibration shows progress and opens after the service responds', async () => {
+  let finish, count = 0;
+  const tab = { document: { body: {} }, location: { replace(url) { tab.url = url; } } };
+  const t = setup({}, (w) => {
+    w.open = () => tab;
+    const fetch = w.fetch;
+    w.fetch = (url, options) => {
+      if (url !== '/api/calibration') return fetch(url, options);
+      assert.equal(options.method, 'POST');
+      count++;
+      return new Promise((resolve) => { finish = resolve; });
+    };
+  });
+  try {
+    const button = t.get('#calib-link');
+    button.click();
+    button.click();
+    assert.equal(count, 1);
+    assert.equal(button.getAttribute('aria-busy'), 'true');
+    assert.equal(button.textContent, 'Preparing calibration…');
+    assert.equal(tab.document.body.textContent, 'Preparing calibration…');
+    assert.equal(tab.opener, null);
+    assert.equal(tab.url, undefined);
+    finish({ ok: true, json: async () => ({ ok: true, port: 8091, started: true }) });
+    await tick();
+    assert.equal(tab.url, 'http://localhost:8091/');
+    assert.equal(t.get('#toast').textContent, 'Calibration service started');
+    assert.equal(button.textContent, 'Zone calibration');
+    assert.equal(button.disabled, false);
+  } finally { t.dom.window.close(); }
+});
+
+test('station calibration reports startup errors in the dashboard and allows retry', async () => {
+  const tab = { document: { body: {} }, close() { tab.closed = true; } };
+  const t = setup({ config: { lang: 'zh' } }, (w) => {
+    w.open = () => tab;
+    const fetch = w.fetch;
+    w.fetch = (url, options) => url === '/api/calibration'
+      ? Promise.resolve({ ok: false, json: async () => ({ error: 'Port 8091 is already in use.' }) })
+      : fetch(url, options);
+  });
+  try {
+    t.get('#calib-link').click();
+    await tick();
+    assert.equal(tab.closed, true);
+    assert.equal(t.get('#toast').dataset.kind, 'error');
+    assert.equal(t.get('#toast').textContent, '无法打开站位标定 · Port 8091 is already in use.');
+    assert.equal(t.get('#calib-link').disabled, false);
+  } finally { t.dom.window.close(); }
+});
+
+test('station calibration explains a missing route on an older server', async () => {
+  const tab = { document: { body: {} }, close() { tab.closed = true; } };
+  const t = setup({ config: { lang: 'zh' } }, (w) => {
+    w.open = () => tab;
+    const fetch = w.fetch;
+    w.fetch = (url, options) => url === '/api/calibration'
+      ? Promise.resolve(new Response('404: Not Found', { status: 404, statusText: 'Not Found' }))
+      : fetch(url, options);
+  });
+  try {
+    t.get('#calib-link').click();
+    await tick();
+    assert.equal(tab.closed, true);
+    assert.equal(t.get('#toast').dataset.kind, 'error');
+    assert.equal(t.get('#toast').textContent, '当前演示后台未加载标定接口。请重启演示服务后重试。');
+    assert.equal(t.get('#calib-link').disabled, false);
+  } finally { t.dom.window.close(); }
+});
+
 function cameraPacket(metadata) {
   const meta = new TextEncoder().encode(JSON.stringify(metadata));
   const buffer = new ArrayBuffer(12 + meta.length + 4);
@@ -96,12 +167,14 @@ test('the session, mode and latency are shown', async () => {
     assert.ok(t.get('#video-progress').hidden);
     assert.ok(t.get('#library #camera-scroll .session'));
     assert.equal(t.get('#inspector .session'), null);
+    assert.equal(t.get('.session h2'), null);
     const groups = t.all('.session details');
-    assert.equal(groups.length, 4);
+    assert.equal(groups.length, 5);
     assert.ok(groups.every((group) => !group.open));
-    groups[0].querySelector('summary').click();
+    assert.equal(groups[0].querySelector('summary').textContent, 'Control options');
     groups[1].querySelector('summary').click();
-    assert.deepEqual(groups.map((group) => group.open), [true, true, false, false]);
+    groups[2].querySelector('summary').click();
+    assert.deepEqual(groups.map((group) => group.open), [false, true, true, false, false]);
     assert.match(t.get('#session-input').textContent, /Running · pid 4242/);
     assert.match(t.get('#session-latency').textContent, /Medium smoothing · 140 ms/);
     assert.match(t.get('#session-latency').textContent, /Smoothing modeStandard smoothing/);
@@ -183,6 +256,24 @@ test('a lost person and a fall are shown as states with a hint', async () => {
   } finally { await tick(); t.dom.window.close(); }
 });
 
+test('the title uses one status for both the show mode and connection', async () => {
+  const t = setup();
+  try {
+    const status = t.get('.topbar [role="status"]');
+    assert.equal(t.all('.topbar [role="status"]').length, 1);
+    t.update({ session: { ...t.state.session, mode: 'stand' } });
+    t.get('[data-language="zh"]').click();
+    assert.equal(status.textContent, '等待入镜');
+    const runtime = t.state.runtime;
+    t.update({ runtime: { ...runtime, busy: true } });
+    assert.equal(status.textContent, '处理中');
+    t.sockets.find((socket) => socket.url.endsWith('/api/live')).onclose();
+    assert.equal(status.textContent, '重连中');
+    t.update({ runtime });
+    assert.equal(status.textContent, '等待入镜');
+  } finally { await tick(); t.dom.window.close(); }
+});
+
 test('the split show: the transport in the session facts, a lost compute end as a state with a hint', async () => {
   const split = { compute: 'connected', lockstep: false, steps: 500, held: 3, rtt_ms_p50: 2.84, rtt_ms_p95: 4.71 };
   const t = setup({ split });
@@ -217,6 +308,7 @@ test('controls send the session commands', async () => {
     assert.equal(t.get('#source-select-listbox [aria-selected="true"] small').textContent, 'USB Camera · /dev/video0');
     t.get('#source-select-listbox [data-value="webcam:1"]').click();
     await tick();
+    t.get('#camera-options summary').click();
     const root = t.get('#root-translation');
     root.checked = true;
     root.dispatchEvent(new t.w.Event('change', { bubbles: true }));
@@ -278,6 +370,9 @@ test('a failed bridge shows its error and can be restarted', async () => {
 test('camera messages are parsed; overlay toggles are remembered', async () => {
   const t = setup();
   try {
+    const toggles = t.get('#camera-box + .overlay-toggles');
+    assert.equal(toggles.querySelectorAll('input').length, 4);
+    assert.equal(toggles.closest('details'), null);
     const boxes = [], transforms = [];
     t.get('#camera').getContext = () => ({
       drawImage() {}, save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
@@ -343,6 +438,10 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
   });
   try {
     const option = t.get('#record-camera'), indicator = t.get('#recording-indicator');
+    const options = t.get('#camera-options');
+    const summary = options.querySelector('summary');
+    assert.ok(options.contains(option) && options.contains(t.get('#root-translation')));
+    summary.click();
     const round = { trigger: 'button', state: 'idle' };
     t.update({ session: { ...t.state.session, round } });
     const camera = t.sockets.find((s) => s.url.endsWith('/api/camera'));
@@ -356,6 +455,9 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
     t.update({ session: { ...t.state.session, round: { ...round, state: 'running' } } });
     assert.equal(recorders.length, 1);
     assert.ok(!indicator.hidden);
+    summary.click();
+    assert.equal(options.open, false);
+    assert.equal(recorders[0].state, 'recording');
     t.get('#play').click();
     await tick();
     t.update({ playback: { ...t.state.playback, paused: true } });
@@ -375,6 +477,7 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
     await tick();
     assert.equal(uploads.length, 2);
     assert.ok(indicator.hidden);
+    summary.click();
     assert.ok(!t.get('#record-retry').hidden);
     t.get('#record-retry').click();
     await tick();
@@ -395,6 +498,9 @@ test('the language switches to Chinese', async () => {
     t.get('[data-language="zh"]').click();
     assert.equal(t.get('h1').textContent, '实时演示');
     assert.equal(t.get('#mode-pill').textContent, '实时跟踪');
+    assert.equal(t.get('#camera-options summary').textContent, '控制选项');
+    assert.equal(t.get('[data-i18n="root_translation"]').textContent, '解锁根节点');
+    assert.equal(t.get('[data-i18n="record_camera"]').textContent, '摄像头录制');
     assert.equal(t.get('[data-i18n="session_input"]').textContent, '输入与重定向');
     assert.match(t.get('#session-latency').textContent, /中度平滑/);
     assert.equal(t.get('#dock-title').textContent, '摄像头 0');
