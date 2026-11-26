@@ -121,17 +121,18 @@ class Display:
         tint = len(actors) > 1 if tint is None else tint
         spec = mujoco.MjSpec.from_string(base_xml())
         spec.compiler.boundmass, spec.compiler.boundinertia = 1e-4, 1e-8  # see _robot_subtree
-        self._keep = []  # child specs must outlive the compile
+        keep = []  # child specs must outlive the compile (only: they hold ~1 GB of processed meshes)
         for i, a in enumerate(actors):
             for kind in self._kinds(a):
                 child, root = _robot_subtree(a.robot, ghost=(kind == "g"), tint=a.color if tint else None)
-                self._keep.append(child)
+                keep.append(child)
                 _adopt_options(spec, child)
                 frame = spec.worldbody.add_frame()
                 frame.attach_body(root, f"{kind}{i}_", "")
         with warnings.catch_warnings():  # attach() reports option / keyframe merges; irrelevant for drawing
             warnings.simplefilter("ignore")
             self.model = spec.compile()
+        del spec, keep
         self.data = mujoco.MjData(self.model)
         m = self.model
 

@@ -130,7 +130,9 @@
 .session-group > summary:hover { background: var(--paper); color: var(--ink); }
 .session-group > .facts {
   margin: 0.25rem 0.5rem 0.625rem; padding-inline-start: 0.625rem; border-inline-start: 1px solid var(--line);
+  grid-template-columns: max-content minmax(0, 1fr);  /* the label keeps its width, a long value wraps beside it */
 }
+.session-group > .facts dt { white-space: nowrap; }
 #camera-options[open] > summary { color: var(--ink); }
 .camera-option-list {
   margin: 0.25rem 0.375rem 0.625rem; border: 1px solid var(--line); border-radius: var(--radius);

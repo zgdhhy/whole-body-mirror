@@ -42,6 +42,10 @@ pose, action scale), so ``policy@:heavy`` runs the same controller on a heavier 
 
 from __future__ import annotations
 
+import ctypes
+import gc
+import math
+import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -265,8 +269,40 @@ def apply_physics(s: mujoco.MjSpec, physics: dict, prefix: str = "", what: str =
                 a.biasprm = bias
 
 
-def load_mjspec(spec: RobotSpec) -> mujoco.MjSpec:
+def release_memory() -> None:
+    """Give freed heap back to the system, which glibc alone does not: a compiled robot leaves ~1 GB of its spec's
+    mesh processing behind, and the show grew from 5 to 10 GB in 20 policy switches. About 0.1 s; without glibc only
+    the collection."""
+    gc.collect()  # old scenes / specs are in reference cycles
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
+
+
+# POLICY_ARENA_HEADLESS=1: physics only (the evaluation's stage B). Robot models are compiled without their visual
+# geoms (and the meshes only they use): ~1/3 less memory for the X2, the same simulation bit for bit.
+HEADLESS = os.environ.get("POLICY_ARENA_HEADLESS", "") == "1"
+
+
+def strip_visual(s: mujoco.MjSpec) -> None:
+    """Delete the geoms that take no part in the physics (no contacts, no mass) and the meshes nothing uses then."""
+    if s.compiler.inertiafromgeom == mujoco.mjtInertiaFromGeom.mjINERTIAFROMGEOM_TRUE:
+        return  # every geom's mass counts
+    for g in list(s.geoms):
+        massless = g.density == 0 and (math.isnan(g.mass) or g.mass == 0)
+        if g.contype == 0 and g.conaffinity == 0 and (massless or g.parent.explicitinertial):
+            s.delete(g)
+    used = {g.meshname for g in s.geoms}
+    for m in list(s.meshes):
+        if m.name not in used:
+            s.delete(m)
+
+
+def load_mjspec(spec: RobotSpec, headless: bool = False) -> mujoco.MjSpec:
     s = mujoco.MjSpec.from_file(str(spec.mjcf))
+    if headless:
+        strip_visual(s)
     make_absolute_asset_paths(s)
     add = spec.add_floor
     if add == "auto":
@@ -285,8 +321,10 @@ class Robot:
         self.name = spec.name or spec.mjcf.stem
         self.config_dir = spec.config_dir
         self.variant = spec.variant
-        self.mjspec = load_mjspec(spec)
-        self.model = self.mjspec.compile()
+        # The spec is not kept: after compiling it holds ~1 GB of processed meshes (X2: 2 M faces) nothing reads.
+        # fresh_mjspec() loads a new one when needed (the display model).
+        self.model = load_mjspec(spec, HEADLESS).compile()
+        release_memory()
         self.prefix = spec.name_prefix
         m = self.model
         P = self.prefix

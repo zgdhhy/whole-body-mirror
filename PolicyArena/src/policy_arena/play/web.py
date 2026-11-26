@@ -34,7 +34,7 @@ from policy_arena.show.link import BridgeProcess, check_source
 from policy_arena.show.recordings import save_recording
 from policy_arena.show.web import PERCEPTIONS, list_cameras, release_memory, stream_camera
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: rounds (session.round) and the standing zone; the page checks it
 PAGE = Path(__file__).parent / 'static'
 STATIC = {name: PAGE / name for name in ('play.js', 'play.css')}
 MAX_DILATE_CM = 20.0

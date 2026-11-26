@@ -20,27 +20,36 @@ class ShowStageCfg(ArenaCfg):
 
 def find_policies(roots: list[Path], joint_names: list[str]) -> list[dict]:
     """Policy directories under ``ROOT/*/policies/`` (each package's policies) whose robot can play a stream of
-    ``joint_names``: ``{path, name, robot}``, sorted by robot and name. Unloadable or incompatible ones are skipped."""
+    ``joint_names``: ``{path, name, robot}``, sorted by robot and name. Unloadable or incompatible ones are skipped.
+    Robots loaded only for this check are not kept (each is ~1 GB; a switch to one of them loads it again)."""
     from policy_arena.core.reference import IncompatibleClip, map_joints
-    from policy_arena.core.robot import load_robot
+    from policy_arena.core.robot import _ROBOT_CACHE, load_robot, release_memory
     from policy_arena.policy import load_policy_spec
 
-    found, seen = [], set()
-    for root in roots:
-        for d in sorted(Path(root).expanduser().glob("*/policies/*")):
-            d = d.resolve()
-            if not d.is_dir() or d.name.startswith((".", "_")) or d in seen:
-                continue
-            seen.add(d)
-            try:
-                spec = load_policy_spec(d)
-                if spec.robot is None:
+    found, seen, cached = [], set(), set(_ROBOT_CACHE)
+    try:
+        for root in roots:
+            for d in sorted(Path(root).expanduser().glob("*/policies/*")):
+                d = d.resolve()
+                if not d.is_dir() or d.name.startswith((".", "_")) or d in seen:
                     continue
-                robot = load_robot(spec.robot, spec.variant)
-                map_joints(robot, joint_names)
-            except (IncompatibleClip, OSError, ValueError, TypeError, KeyError):
-                continue
-            found.append({"path": str(d), "name": spec.name, "robot": robot.name})
+                seen.add(d)
+                try:
+                    spec = load_policy_spec(d)
+                    if spec.robot is None:
+                        continue
+                    robot = load_robot(spec.robot, spec.variant)
+                    map_joints(robot, joint_names)
+                except (IncompatibleClip, OSError, ValueError, TypeError, KeyError):
+                    continue
+                found.append({"path": str(d), "name": spec.name, "robot": robot.name})
+    finally:
+        loaded = [k for k in _ROBOT_CACHE if k not in cached]
+        for k in loaded:
+            del _ROBOT_CACHE[k]
+        if loaded:
+            robot = None
+            release_memory()
     return sorted(found, key=lambda p: (p["robot"], p["name"]))
 
 

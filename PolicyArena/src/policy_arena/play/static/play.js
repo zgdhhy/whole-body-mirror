@@ -36,7 +36,8 @@
   };
 
   kit.installChrome();
-  const live = kit.Live('/api/live', { schema: 1, message: receive, change: renderLink });
+  const SCHEMA = 2;  // web.py SCHEMA_VERSION: a page newer or older than the server says so instead of misbehaving
+  const live = kit.Live('/api/live', { message: receive, change: renderLink });
 
   // =================================================================== helpers
   const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : '—');
@@ -226,6 +227,7 @@
   // ===================================================================== state
   function receive(incoming) {
     state = incoming;
+    ui.stale = incoming.schema_version !== SCHEMA;
     render();
   }
   function render() {
@@ -337,7 +339,8 @@
   function renderHint() {
     const b = state.bridge, s = state.session || {};
     let message = '', level = '';
-    if (b.state === 'error' || (b.state === 'exited' && b.returncode)) { message = '重定向进程没有运行：点右上角的状态查看原因并重启'; level = 'bad'; }
+    if (ui.stale) { message = '页面和服务端版本不一致：请重启 arena play，再刷新这个页面'; level = 'bad'; }
+    else if (b.state === 'error' || (b.state === 'exited' && b.returncode)) { message = '重定向进程没有运行：点右上角的状态查看原因并重启'; level = 'bad'; }
     else if (b.busy || b.state === 'starting') message = '正在启动重定向…（PEAR 第一次加载需要一些时间）';
     else if (b.state === 'stalled') { message = '重定向进程没有响应'; level = 'bad'; }
     else if (state.playback.paused) message = '已暂停 · 按空格继续';
@@ -860,12 +863,25 @@
     }
     ctx.restore();
   }
+  /* Why the standing zone cannot be drawn right now ('' when it can). */
+  function zoneProblem() {
+    const b = state?.bridge, zone = b?.zone;
+    if (!b) return '还没有连接到服务端';
+    if (b.options?.perception !== 'pear') return '站位区域需要 PEAR 姿态估计（在右上角状态里切换）';
+    if (b.state !== 'running') return '重定向进程没有在运行';
+    if (!b.options?.zone_file) return '服务端没有加载站位标定文件：请重启 arena play';
+    if (!zone) return '还没有收到站位区域数据';
+    if (zone.error) return '站位区域不可用：' + zone.error;
+    if (!zone.calibrated) return '站位区域还没有标定（用 x2u-calib 标定）';
+    if (!(zone.quad?.length === 4) && !zone.crop_x) return '站位标定里没有区域轮廓';
+    return '';
+  }
   function renderOverlays() {
     for (const b of $$('[data-overlay]')) attr(b, 'aria-pressed', !!ui.overlay[b.dataset.overlay]);
-    const zone = state?.bridge?.zone;
     const zoneButton = $('[data-overlay="zone"]');
-    zoneButton.title = !zone ? '没有站位区域数据（需要 PEAR 和站位标定文件）' : !zone.calibrated ? '站位区域还没有标定' + (zone.error ? '：' + zone.error : '')
-      : '在画面上画出标定好的站位区域';
+    const problem = zoneProblem();
+    attr(zoneButton, 'aria-disabled', !!problem);
+    zoneButton.title = problem || '在画面上画出标定好的站位区域（虚线是检测范围，四边形是站位区，锁定到人时变绿）';
   }
   function renderPip() {
     const pip = $('#pip');
@@ -943,6 +959,7 @@
     if (!b || b.disabled || !state) return;
     const d = b.dataset;
     if (d.overlay) {
+      if (b.getAttribute('aria-disabled') === 'true') { notify(zoneProblem()); return; }
       ui.overlay[d.overlay] = !ui.overlay[d.overlay];
       store.set('overlay-' + d.overlay, ui.overlay[d.overlay] ? 'on' : 'off');
       renderOverlays();
@@ -1082,5 +1099,5 @@
   connectCamera();
   connectView();
   drawWall();
-  window.WallGame = { ui, parseCamera, receiveCamera };  // for tests
+  window.WallGame = { ui, parseCamera, receiveCamera, camera };  // for tests
 })();

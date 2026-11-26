@@ -16,8 +16,6 @@ the import of a video file (kind ``video``).
 from __future__ import annotations
 
 import asyncio
-import ctypes
-import gc
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -29,6 +27,7 @@ from aiohttp import WSMsgType, web
 from policy_arena import telemetry
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
+from policy_arena.core.robot import release_memory  # noqa: F401  (re-exported: play, remote)
 from policy_arena.core.ui.webapp import WebApp
 from policy_arena.show.calibration import CalibrationService
 from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
@@ -260,16 +259,6 @@ async def stream_camera(request, camera, stopped):
     finally:
         await socket.close()
     return socket
-
-
-def release_memory() -> None:
-    """Give the heap a scene rebuild freed back to the system, which glibc alone does not (the show grew from 5 to
-    10 GB in 20 policy switches). About 0.1 s; without glibc only the collection."""
-    gc.collect()  # the old scene is in reference cycles
-    try:
-        ctypes.CDLL(None).malloc_trim(0)
-    except (OSError, AttributeError, TypeError):
-        pass
 
 
 class ShowWeb(WebApp):

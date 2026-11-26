@@ -371,13 +371,13 @@ test('camera messages are parsed; overlay toggles are remembered', async () => {
   const t = setup();
   try {
     const toggles = t.get('#camera-box + .overlay-toggles');
-    assert.equal(toggles.querySelectorAll('input').length, 4);
+    assert.equal(toggles.querySelectorAll('input').length, 3);
     assert.equal(toggles.closest('details'), null);
-    const boxes = [], transforms = [];
+    const boxes = [], transforms = [], joints = [];
     t.get('#camera').getContext = () => ({
       drawImage() {}, save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
       translate(x, y) { transforms.push([x, y]); }, scale(x, y) { transforms.push([x, y]); },
-      strokeRect(...rect) { boxes.push(rect); },
+      strokeRect(...rect) { boxes.push(rect); }, arc(x, y) { joints.push([x, y]); }, fill() {},
     });
     t.update({ bridge: { ...t.state.bridge, zone: { calibrated: true, state: 'LOCKED', present: true,
       crop_x: [.1, .9], bbox: [.25, .25, .75, .75] } } });
@@ -392,12 +392,20 @@ test('camera messages are parsed; overlay toggles are remembered', async () => {
     assert.equal(t.get('#camera-badge').textContent, 'Tracking');
     assert.deepEqual(transforms, [[64, 0], [-1, 1]]);
     assert.deepEqual(boxes, [[16, 12, 32, 24]]);
-    const box = t.get('#overlay-box');
-    box.checked = false;
-    box.dispatchEvent(new t.w.Event('change', { bubbles: true }));
+    assert.equal(joints.length, 0);
+    // MediaPipe: the same switch draws its skeleton, no box.
+    const landmarks = Array.from({ length: 33 }, (_, i) => [0.3 + i / 100, 0.5, 1]);
+    camera.onmessage({ data: cameraPacket({ tracking: true, valid: true, perception: 'mediapipe', landmarks,
+      bbox: null, width: 64, height: 48 }) });
+    await tick(); await tick();
     assert.equal(boxes.length, 1);
-    assert.equal(t.w.LiveShow.overlay.box, false);
-    assert.equal(t.w.localStorage.getItem('live-show-overlay-box'), 'off');
+    assert.equal(joints.length, 33);
+    const person = t.get('#overlay-person');
+    person.checked = false;
+    person.dispatchEvent(new t.w.Event('change', { bubbles: true }));
+    assert.equal(joints.length, 33);
+    assert.equal(t.w.LiveShow.overlay.person, false);
+    assert.equal(t.w.localStorage.getItem('live-show-overlay-person'), 'off');
     const status = t.get('#overlay-status');
     status.checked = false;
     status.dispatchEvent(new t.w.Event('change', { bubbles: true }));

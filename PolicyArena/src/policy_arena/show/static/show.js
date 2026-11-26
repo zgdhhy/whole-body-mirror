@@ -9,7 +9,9 @@
     brand: ['实时演示', 'Live Show'], export: ['导出诊断', 'Export diagnostics'], help: ['键盘与相机', 'Keyboard and camera'],
     toggle_camera: ['摄像头', 'Camera'], camera_head: ['摄像头', 'Camera'], camera_image: ['摄像头画面', 'Camera image'],
     camera_and_session: ['摄像头与会话状态', 'Camera and session status'], inspector_details: ['策略诊断', 'Policy diagnostics'],
-    no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], skeleton: ['骨架', 'Skeleton'], box: ['人物框', 'Person box'], status: ['状态', 'Status'],
+    no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], person: ['人体识别', 'Person'],
+    person_hint_mediapipe: ['MediaPipe：画出识别到的骨架', 'MediaPipe: the detected skeleton'],
+    person_hint_pear: ['PEAR：画出识别到的人物框', 'PEAR: the detected person box'], status: ['状态', 'Status'],
     record_camera: ['摄像头录制', 'Record camera'], recording: ['录像中', 'Recording'],
     record_unavailable: ['当前浏览器不支持摄像头录像', 'Camera recording is unavailable in this browser'],
     record_live_only: ['使用实时摄像头时可录像', 'Recording is available with a live camera'],
@@ -40,9 +42,9 @@
     fl_ankle: ['逐帧贴地', 'Lowest ankle on the floor'], fl_calibrating: ['标定中 {p}/{n}', 'Calibrating {p}/{n}'],
     fl_done: ['已标定 · 腾空 {rise}', 'Calibrated · airborne {rise}'],
     bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'],
-    bl_double: ['双脚 · 骨盆移 {shift} · 倾 {lean}', 'Both feet · pelvis {shift} · lean {lean}'],
-    bl_gate: ['移重心后抬脚 · 骨盆移 {shift} · 倾 {lean}', 'Weight over first · pelvis {shift} · lean {lean}'],
-    bl_single: ['单脚 · 骨盆移 {shift} · 倾 {lean}', 'One foot · pelvis {shift} · lean {lean}'],
+    bl_double: ['双脚 · 平移 {shift} · 倾 {lean}', 'Both feet · shift {shift} · lean {lean}'],
+    bl_gate: ['移重心 · 平移 {shift} · 倾 {lean}', 'Weight over · shift {shift} · lean {lean}'],
+    bl_single: ['单脚 · 平移 {shift} · 倾 {lean}', 'One foot · shift {shift} · lean {lean}'],
     bl_stagger: ['前后差 {cm} cm', 'stagger {cm} cm'],
     play_pause: ['开始 / 暂停 / 继续', 'Start / pause / resume'],
     fullscreen: ['全屏', 'Full screen'], exit_fullscreen: ['退出全屏', 'Exit full screen'], video_progress: ['视频进度', 'Video progress'],
@@ -120,8 +122,12 @@
   let smoothingKey = '';
 
   let errorChart = null, latencyChart = null;
-  const overlay = { skeleton: storage.get('overlay-skeleton') !== 'off', box: storage.get('overlay-box') !== 'off', status: storage.get('overlay-status') !== 'off',
-    zone: storage.get('overlay-zone') !== 'off' };
+  // One person overlay whatever the pose model: MediaPipe gives a skeleton, PEAR a box. The older separate skeleton /
+  // box switches: off only if both were off.
+  const savedPerson = storage.get('overlay-person');
+  const overlay = { person: savedPerson ? savedPerson !== 'off'
+    : storage.get('overlay-skeleton') !== 'off' || storage.get('overlay-box') !== 'off',
+  status: storage.get('overlay-status') !== 'off', zone: storage.get('overlay-zone') !== 'off' };
   const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false,
     source: null, generation: null, drawn: false };
   const cameraCanvas = $('#camera'), recordOption = $('#record-camera');
@@ -169,13 +175,13 @@
   function balanceFact(b) {
     if (!b || !b.on) return ['f_balance', t('bl_off')];
     const locked = (b.locked || []).filter(Boolean).length;
-    const cm = (x) => format(x, 1) + ' cm';
-    const v = { shift: cm(b.fwd_cm) + ' / ' + cm(b.side_cm), lean: degText(b.pitch_deg) + ' / ' + degText(b.roll_deg) };
     const phase = b.phase || (locked === 2 ? 'double' : locked === 1 ? 'single' : 'none');
-    const text = phase === 'none' ? t('bl_none') : t('bl_' + phase, v);
-    const stagger = b.square && locked === 2 && b.stagger_cm !== null && b.stagger_cm !== undefined
+    if (phase === 'none') return ['f_balance', t('bl_none')];
+    const pair = (a, c) => format(a ?? 0, 1) + ' / ' + format(c ?? 0, 1);
+    const v = { shift: pair(b.fwd_cm, b.side_cm) + ' cm', lean: pair(b.pitch_deg, b.roll_deg) + '°' };
+    const stagger = b.square && locked === 2 && Math.abs(b.stagger_cm ?? 0) >= 0.5
       ? ' · ' + t('bl_stagger', { cm: format(b.stagger_cm, 1) }) : '';
-    return ['f_balance', text + stagger];
+    return ['f_balance', t('bl_' + phase, v) + stagger];
   }
   function mode() {
     if (!state?.session) return 'waiting';
@@ -332,6 +338,8 @@
       $('#source-select').value = current;
     }
     $$('[data-perception]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.perception === b.options?.perception)));
+    const personHint = t(b.options?.perception === 'mediapipe' ? 'person_hint_mediapipe' : 'person_hint_pear');
+    $('#overlay-person-toggle')?.setAttribute('title', personHint);
     $('#root-translation').checked = !!b.options?.root_translation;
     const failed = b.state === 'error' || b.state === 'exited' || b.state === 'stalled';
     $('#bridge-error').hidden = !failed;
@@ -893,13 +901,14 @@
     if (overlay.zone && zone?.calibrated) drawZone(context, width, height, line, zone, zoneColor);
     const lockedBox = zone?.calibrated && zone.present && zoneColor && zone.bbox;
     const personBox = lockedBox || meta.bbox;
-    if (overlay.box && personBox) {
+    const skeleton = meta.perception === 'mediapipe' && meta.landmarks;  // else PEAR's (or the zone's) box
+    if (overlay.person && !skeleton && personBox) {
       const [x0, y0, x1, y1] = personBox;
       context.strokeStyle = lockedBox ? zoneColor : accent;
       context.lineWidth = line * 1.4;
       context.strokeRect(x0 * width, y0 * height, (x1 - x0) * width, (y1 - y0) * height);
     }
-    if (overlay.skeleton && meta.landmarks) {
+    if (overlay.person && skeleton) {
       const points = meta.landmarks;
       context.lineCap = 'round';
       context.strokeStyle = 'rgba(255, 255, 255, .85)'; context.lineWidth = line * 1.3;
