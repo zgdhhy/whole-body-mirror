@@ -72,7 +72,7 @@ def test_warmup_rounds(play_stage):
 
 def view_page(stage, side, frame_y=0.45, aspect=16 / 9):
     controller = SimpleNamespace(side=side, frame_y=frame_y)
-    return SimpleNamespace(play=stage, controller=controller, view=SimpleNamespace(follow_offset=np.zeros(3)),
+    return SimpleNamespace(play=stage, controller=controller, view=SimpleNamespace(follow_offset=np.zeros(3), settled_offset=lambda: np.zeros(2)),
                            fov=lambda: math.radians(75), aspect=lambda: aspect)
 
 
@@ -82,13 +82,16 @@ def test_views_from_behind_and_in_front(play_stage):
     stage, _ = play_stage
     a = stage.agent
     root = a.robot.root_pos(a.data)[:2]
-    w, x, y, z = a.robot.root_quat(a.data)
-    forward = np.array([math.cos(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))),
-                        math.sin(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))])
+    forward = np.array([1.0, 0.0])  # the camera's frame: +x, whichever way the robot faces
     behind, behind_at = PlayWeb.best_view(view_page(stage, "back"))
     front, front_at = PlayWeb.best_view(view_page(stage, "front"))
     assert float((behind[:2] - root) @ forward) < -1.0 and float((behind_at - behind)[:2] @ forward) > 0  # looks ahead
     assert float((front[:2] - root) @ forward) > 1.0 and float((front_at - front)[:2] @ forward) < 0  # looks back at it
+    a.data.qpos[3:7] = [math.cos(0.4), 0.0, 0.0, math.sin(0.4)]  # the robot turned: the view does not turn with it
+    import mujoco
+    mujoco.mj_kinematics(a.robot.model, a.data)
+    turned, turned_at = PlayWeb.best_view(view_page(stage, "back"))
+    assert np.allclose(turned, behind) and np.allclose(turned_at, behind_at)
     # a tall window: further back to fit the arms; little room above the panel: further back to fit the robot
     tall, _ = PlayWeb.best_view(view_page(stage, "front", aspect=0.5))
     low, _ = PlayWeb.best_view(view_page(stage, "front", frame_y=0.15))
@@ -125,3 +128,50 @@ def test_knock_back(play_stage):
     for _ in range(int(KNOCK_S / a.control_dt) + 5):
         stage.step()
     assert not stage.knocked and stage.session.mode in ("stand", "entering", "live")  # back on its stand, following again
+
+
+def test_warmup_auto_start(play_stage):
+    """The auto start: a person locked in the standing zone on both feet AUTO_STAND_S in all starts a warm-up (x2ultra
+    told to recalibrate when they step in); a short break keeps the count, a long one restarts it; the same person
+    does not start another by standing on; off, nothing starts."""
+    from policy_arena.play.stage import AUTO_GAP_S, AUTO_GRACE_S, AUTO_STAND_S, MOCAP_S
+
+    stage, bridge = play_stage
+    commands = []
+    bridge.command = lambda name, **kw: commands.append(name)
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 3}
+    feet = {"down": True}
+    stage._feet_down = lambda: feet["down"]
+    dt = stage.agent.control_dt
+
+    def run(seconds):
+        for _ in range(round(seconds / dt)):
+            stage.step()
+
+    run(AUTO_STAND_S + 1)  # the switch is off
+    assert stage.mocap_state == "idle" and stage.auto_snapshot()["state"] == "off"
+    stage.set_mocap_auto(True)
+    run(0.5)
+    assert commands == ["rezero_heading"] and stage.mocap_state == "idle"
+    assert 0 < stage.auto_snapshot()["progress"] < 1
+    feet["down"] = False
+    run(AUTO_GAP_S * 0.6)  # a short break: the count holds
+    feet["down"] = True
+    run(AUTO_STAND_S - 0.5 + 0.1)
+    assert stage.mocap_state == "running"
+    stage.mocap_left = 0.05
+    run(0.2)  # its time is up; the same person stands on: no new one
+    assert stage.mocap_state == "idle" and stage.mocap_last == "time"
+    run(AUTO_STAND_S + 1)
+    assert stage.mocap_state == "idle" and stage.auto_snapshot()["state"] == "again"
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 4}  # someone new steps in, then off their feet
+    run(AUTO_GRACE_S + 0.2)
+    feet["down"] = False
+    run(AUTO_GAP_S + 0.5)
+    assert stage.mocap_state == "idle" and stage.auto_snapshot()["progress"] == 0
+    feet["down"] = True
+    run(AUTO_STAND_S + 0.1)
+    assert stage.mocap_state == "running" and stage.mocap_left > MOCAP_S - 1
+    bridge.zone = {"calibrated": False, "error": "no zone file"}
+    stage.mocap_stop()
+    assert stage.auto_snapshot() == {"state": "unavailable", "reason": "no zone file"}

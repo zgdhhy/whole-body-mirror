@@ -52,7 +52,8 @@ MAX_LOOKAHEAD = 100
 HISTORY_POINTS = 160
 # "Reset view" for the show's one robot: close, nearly level and low (the shared framing is 3.2 m from 18 deg above,
 # and its 0.8 m margin alone keeps a single robot ~2 m away), looking at the pelvis.
-SHOW_VIEW = {'view_distance': 1.7, 'view_margin': 0.3, 'view_look_height': 0.5, 'view_elevation_deg': 8.0}
+# The reset view: in front of the robot, looking at its middle (the stand is ~1.3 m tall) from about 1.3 m up.
+SHOW_VIEW = {'view_distance': 1.8, 'view_margin': 0.3, 'view_look_height': 0.65, 'view_elevation_deg': 22.0}
 
 
 def frame_show_view(view) -> None:
@@ -248,9 +249,9 @@ class ShowController(StageController):
             self.ghost = not self.ghost
         elif name == 'play':
             self.clock.toggle()
-        elif name == 'recenter':
+        elif name == 'recenter':  # the robot back to its start, then the view reset onto it
             self.show.recenter()
-            self.camera_request = True
+            self.camera_reset = True
         elif name == 'rezero':
             self.bridge.command('rezero_heading')
             return {'ok': True, 'message': 'rezero'}
@@ -260,7 +261,7 @@ class ShowController(StageController):
                 raise ValueError('Rounds are off (--trigger auto).')
             done = self.show.round_start() if name == 'round_start' else self.show.round_stop()
             if done and name == 'round_start':
-                self.camera_request = True  # the robot is back at the origin, as after recenter
+                self.camera_reset = True  # the robot is back at the origin, as after recenter
                 self.paused = False
             return {'ok': True, 'message': session.round, 'changed': done}
         elif name == 'config':

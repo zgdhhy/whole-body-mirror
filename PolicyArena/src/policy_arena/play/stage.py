@@ -5,7 +5,15 @@ The robot only follows the person during a round (the session's ``button`` trigg
 starts one (the robot back on its stand at the centre, entering the stream when it sees the person) and ends it.
 Between rounds it stands still. A warm-up runs ``MOCAP_S`` seconds of the stage's clock (it stops with a paused page
 too); paused, the robot stops following and the clock holds; resumed, it follows again (from the centre). A game or a
-capture started meanwhile takes the round over. (The warm-up is called mocap in the code and on the wire.)"""
+capture started meanwhile takes the round over. (The warm-up is called mocap in the code and on the wire.)
+
+The warm-up's auto start (the page's switch, armed while the warm-up page is shown): a person the standing zone locks,
+standing on both feet (the stream's foot contact) for ``AUTO_STAND_S`` in all, starts one; a break of up to
+``AUTO_GAP_S`` does not restart the count (x2ultra's still detector was too strict: on real standing recordings it
+never held 3 s). When they step in, x2ultra re-zeroes (its gravity levelling and floor calibrate again on the person
+standing there; the heading too, which with ``heading: camera`` stays the camera's); its contact restarts with it,
+so the first ``AUTO_GRACE_S`` count no breaks. A person a warm-up already ran for starts no other by standing on: they
+step out and back in."""
 
 from __future__ import annotations
 
@@ -15,17 +23,23 @@ from policy_arena.core.math_utils import quat_apply_inverse
 from policy_arena.play.game import Capture, Game
 from policy_arena.play.holes import HoleStore
 from policy_arena.play.silhouette import Silhouette
+from policy_arena.show.session import NO_ACTOR
 from policy_arena.show.stage import ShowStage, ShowStageCfg
 from policy_arena.split import drive
 
 MOCAP_S = 60.0  # a warm-up's length (s)
 MOCAP_STATES = ("idle", "running", "paused")
+AUTO_STAND_S = 1.5  # in the zone on both feet this long in all starts a warm-up (auto start)
+AUTO_GAP_S = 0.5  # a break this short does not restart the count
+AUTO_GRACE_S = 1.0  # after stepping in no break counts (x2ultra's re-zero restarts its foot contact)
+AUTO_CONTACT = 0.5  # a foot is down above this contact (the stream frame's, x2ultra's image contact)
 # Knocked back by a shattered wall: thrown at KNOCK_SPEED (m/s) along the wall's travel, KNOCK_UP (m/s) up, tipping
 # over backwards at KNOCK_SPIN (rad/s); back on the stand after KNOCK_S.
 KNOCK_SPEED = 3.2
 KNOCK_UP = 1.6
 KNOCK_SPIN = 4.0
-KNOCK_S = 2.2
+KNOCK_S = 1.5
+PUSH_S = 0.25  # a wall's push (game.py, an impulse) is spread over this long on the torso
 
 
 class PlayStage(ShowStage):
@@ -42,6 +56,11 @@ class PlayStage(ShowStage):
         self.mocap_last: str | None = None  # how the last one ended (time | stopped | ...)
         self.mocaps = 0  # warm-ups started (the page's recording key)
         self.knock: dict | None = None  # knocked back by a shattered wall: {until, hold, reason}
+        self.push: dict | None = None  # pushed by a wall it went through: {until, force (xyz, N), body}
+        self.held = False  # pushed: the retargeting cut (the reference holds the pose it had), until the robot is reset
+        self.mocap_auto = False  # the warm-up's auto start armed (the page's switch on, the warm-up page shown)
+        self._auto: dict | None = None  # the person standing for it: {actor, since}
+        self._auto_used: set[int] = set()  # people a warm-up ran for: they start no other by standing on
 
     @property
     def mocap(self) -> bool:
@@ -50,6 +69,9 @@ class PlayStage(ShowStage):
 
     def _install(self, agent):
         agent = super()._install(agent)
+        s = self.session
+        ready = s._ready
+        s._ready = lambda: not self.held and ready()  # held: the session does not enter the stream again
         self.silhouette = Silhouette(agent.robot)
         return agent
 
@@ -65,6 +87,7 @@ class PlayStage(ShowStage):
         if self.agent is not None:
             self.agent.error = None
         self.knock = None  # a new round: no longer flying (the session puts the robot back on its stand)
+        self.held = False
         if source != "mocap" and self.mocap:  # a game or a capture takes the round over
             self._mocap_end("taken over")
         # The warm-up looks at the robot from the front: mirrored, the person's right hand is the robot's left (as in
@@ -75,6 +98,7 @@ class PlayStage(ShowStage):
 
     def end_round(self, reason: str) -> None:
         """Stop following: the robot goes back to its stand and waits for the next round."""
+        self.held = False
         s = self.session
         if s is not None and s.round == "running":
             s.stop(reason)
@@ -117,10 +141,124 @@ class PlayStage(ShowStage):
 
     def mocap_snapshot(self) -> dict:
         return {"state": self.mocap_state, "on": self.mocap, "left": round(max(0.0, self.mocap_left), 2), "duration": MOCAP_S,
-                "serial": self.mocaps, "last": self.mocap_last}
+                "serial": self.mocaps, "last": self.mocap_last, "auto": self.auto_snapshot()}
+
+    # ------------------------------------------------------------------ the warm-up's auto start
+
+    def set_mocap_auto(self, on: bool) -> None:
+        self.mocap_auto = bool(on)
+        self._auto = None
+
+    def _zone_actor(self) -> tuple[dict | None, int]:
+        s = self.session
+        zone = s.zone if s is not None else None
+        if zone is None or not zone.get("calibrated"):
+            return zone, NO_ACTOR
+        return zone, int(zone.get("actor_id", NO_ACTOR)) if zone.get("present") else NO_ACTOR
+
+    def _auto_tick(self) -> None:
+        _, actor = self._zone_actor()
+        if self.mocap and actor != NO_ACTOR:
+            self._auto_used.add(actor)  # warming up now: not again by standing on
+        s = self.session
+        idle = (s is not None and s.round != "running" and not self.mocap and self.game.state != "running"
+                and self.capture.state != "recording" and not self.knocked)
+        if not self.mocap_auto or not idle or actor == NO_ACTOR or actor in self._auto_used:
+            self._auto = None
+            return
+        now = self.time
+        if self._auto is None or self._auto["actor"] != actor:  # stepped in: calibrate on them while they stand
+            self._auto = {"actor": actor, "entered": now, "acc": 0.0, "last": now, "at": now}
+            try:
+                self.bridge.command("rezero_heading")
+            except (AttributeError, OSError, ValueError):
+                pass
+            self.log(f"warm-up auto start: person {actor} in the zone, recalibrating", "info")
+            return
+        a = self._auto
+        dt, a["at"] = now - a["at"], now
+        if self._feet_down():
+            a["acc"] += dt
+            a["last"] = now
+        elif now - a["last"] > AUTO_GAP_S and now - a["entered"] > AUTO_GRACE_S:
+            a["acc"] = 0.0  # off their feet too long: count again
+        if a["acc"] >= AUTO_STAND_S:
+            self._auto = None
+            self._auto_used.add(actor)
+            self.log(f"warm-up auto start: person {actor} stood {AUTO_STAND_S:g} s in the zone", "info")
+            self.mocap_start()
+
+    def _feet_down(self) -> bool:
+        """Both feet down in the stream's newest frame (its image foot contact); no frame or no contact: not."""
+        s = self.session
+        entry = s._buf.get(s.newest) if s is not None and s.newest is not None else None
+        contact = getattr(entry[0], "contact", None) if entry else None
+        if contact is None:
+            return False
+        c = np.asarray(contact, dtype=float).reshape(-1)
+        return c.size >= 2 and bool(np.all(c[:2] > AUTO_CONTACT))
+
+    def auto_snapshot(self) -> dict:
+        """For the page: off | unavailable (no calibrated zone: why) | empty (nobody in the zone) | again (the person
+        warmed up already: step out and back in) | steady (standing: progress 0..1) | busy (something else runs)."""
+        if not self.mocap_auto:
+            return {"state": "off"}
+        zone, actor = self._zone_actor()
+        if zone is None or not zone.get("calibrated"):
+            reason = (zone or {}).get("error") or "需要 PEAR 和站位区标定"
+            return {"state": "unavailable", "reason": reason}
+        if self.mocap or self.game.state == "running" or self.capture.state == "recording":
+            return {"state": "busy"}
+        if actor == NO_ACTOR:
+            return {"state": "empty"}
+        if actor in self._auto_used:
+            return {"state": "again"}
+        a = self._auto
+        progress = 0.0 if a is None else min(1.0, a["acc"] / AUTO_STAND_S)
+        return {"state": "steady", "progress": round(progress, 3), "need_s": AUTO_STAND_S}
+
+    def push_back(self, direction: np.ndarray, impulse: float) -> None:
+        """A wall the robot went through but hit: ``impulse`` N·s along ``direction`` (xy) on the torso over ``PUSH_S``,
+        the policy running on (it staggers a step or two and finds its feet)."""
+        a = self.agent
+        if a is None:
+            return
+        m = a.robot.model
+        names = [m.body(i).name for i in range(m.nbody)]
+        body = next((i for i, n in enumerate(names) if "torso" in n), a.robot.root_body_id)
+        force = np.array([direction[0], direction[1], 0.0]) * impulse / PUSH_S
+        self.push = {"until": self.time + PUSH_S, "force": force, "body": body}
+        self.log(f"pushed back by the wall: {impulse:.1f} N·s", "info")
+        self.hold("pushed by the wall")
+
+    def hold(self, reason: str) -> None:
+        """The retargeting cut: the camera no longer moves the robot, its reference holds the pose it had (the policy
+        runs on), until the robot is reset (the game's follow-through over)."""
+        s = self.session
+        if s is None:
+            return
+        self.held = True
+        s._go_stand(reason)
+        if s._head is not None:
+            s._stand_at, s._blend = s._head.still(), None
+
+    def _apply_push(self) -> None:
+        a = self.agent
+        if self.push is None or a is None:
+            return
+        p = self.push
+        if self.time >= p["until"] or self.knocked:
+            a.data.xfrc_applied[p["body"], :3] = 0.0
+            self.push = None
+        else:
+            a.data.xfrc_applied[p["body"], :3] = p["force"]
 
     def reset_robot(self, reason: str) -> None:
         """Back on the stand at the centre, facing forward; the round goes on (it re-enters the stream)."""
+        self.held = False
+        if self.push is not None and self.agent is not None:
+            self.agent.data.xfrc_applied[self.push["body"], :3] = 0.0
+            self.push = None
         s = self.session
         if s is not None:
             s.reset_to_stand(reason, center=True)
@@ -164,6 +302,7 @@ class PlayStage(ShowStage):
         if self.time >= self.knock["until"]:
             self.knock = None
             self.reset_robot("knocked back")
+            self.held = self.game.state == "running"  # on its stand, not following until the pieces are gone
 
     # ------------------------------------------------------------------ steps
 
@@ -172,6 +311,7 @@ class PlayStage(ShowStage):
             if self.knocked and self.agent is not None:
                 self._knock_step()
             else:
+                self._apply_push()
                 super().step()
             a = self.agent
             if a is None or self.silhouette is None or a.error:
@@ -182,3 +322,4 @@ class PlayStage(ShowStage):
                 self.mocap_left -= a.control_dt
                 if self.mocap_left <= 0:
                     self.mocap_stop("time")
+            self._auto_tick()

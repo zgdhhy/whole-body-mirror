@@ -2,13 +2,16 @@
 
 Game: a round is a queue of holes. Starting it starts the stage's round (the robot follows the person from then on,
 until the game ends or is stopped). A wall appears only while the robot follows the person, ``START_DIST`` m in front
-of the robot (along the robot's heading, through its position) and comes at the chosen speed; while still further off
-than ``AIM_DIST`` it keeps aiming at the robot (its line follows the robot's position and heading), so the hole always
-comes straight at it; nearer, its line is fixed (stepping aside then is the player's own doing). While its slab overlaps the
-robot along that heading, the robot's silhouette on the wall is accumulated every step; the parts of it on the solid
-wall are hits. Score = 100 * (1 - hit area / silhouette area): how much of the robot went through the hole. Once
+along the camera's frame (session.py: the frame the person and the ghost are in, never the robot's): from its
+forward (+x, where a person facing the camera looks), through its origin (where the stand and the ghost are), and comes
+at the chosen speed. The robot's own drift off the origin is its own (the silhouette is taken where it is). While its slab overlaps the
+robot along that heading the wall is judged once, at the contact (the first step the slab reaches the robot): the
+robot's silhouette on the wall then is the score, the result picture and the outline the page keeps showing (what the
+robot does after, staggering or flying, changes none of it); the parts of it on the solid
+wall are hits, but for a ``TOLERANCE_CM`` band along the hole's edge (centimetres of retargeting and tracking
+jitter are not the player's). Score = 100 * (1 - hit area / silhouette area): how much of the robot went through. Once
 a wall has passed, the robot is reset onto its stand at the centre (it re-enters the stream while the score shows).
-A wall the robot meets with a third or more of itself out of the hole (``SHATTER_FIT``) shatters at once: scored by
+A wall the robot meets with a quarter or more of itself out of the hole (``SHATTER_FIT``) shatters at once: scored by
 the pose at the contact, the pieces flying (scene.py), the robot knocked back (stage.knock_back) and reset after.
 
 Two kinds of round: match (random walls of a level, or one hole) and ranked (the library's ranked set, its speed; a
@@ -22,26 +25,33 @@ pose it can hold) and every camera image while recording; reviewed afterwards on
 
 from __future__ import annotations
 
-import math
 import random
 import time
 
 import numpy as np
 
-from policy_arena.core.math_utils import yaw_of
 from policy_arena.play import silhouette as sil
 from policy_arena.play.holes import LEVELS, HoleStore, png_bytes
 from policy_arena.show.bridge import unpack_camera
 
 START_DIST = 8.0  # m in front of the robot where a wall appears
 THICKNESS = 0.12  # m
-AIM_DIST = 3.0  # m: further off than this a wall keeps aiming at the robot (its line follows it); nearer, its line is fixed
-AIM_TAU = 0.25  # s: how quickly the aim follows the robot (smoothed: a twitch does not swing the wall)
+FORWARD_YAW = 0.0  # the camera's frame: its forward (+x) is the way a person facing the camera faces; walls come from it
 SPEEDS = {"slow": 0.8, "normal": 1.2, "fast": 1.8}  # m/s
 RESULT_S = 2.5  # the score stays up this long before the next wall
-GRADES = ((98, "perfect"), (92, "great"), (80, "pass"), (0, "crash"))
+# A wall that went through with some of the robot on it pushes it back at the contact (a stagger of a step or two, the
+# policy keeps running): an impulse from PUSH_MIN to PUSH_MAX N·s growing with how much was out of the hole (up to the
+# shatter's quarter), none under PUSH_FROM out. The robot is reset only after the result (it staggers meanwhile).
+PUSH_FROM, PUSH_MIN, PUSH_MAX = 0.015, 26.0, 38.0  # X2 13k, the retargeting cut: a stagger of two steps or so
+# Every wall ends one of three ways, judged at the contact, each with the retargeting cut (the robot holds the pose it
+# had) and a follow-through before the next wall: clean (it holds still while the wall passes on, RESULT_S), a graze
+# (blocks knocked out, pushed back: it staggers while the wall passes on, RESULT_S) or a shatter (thrown, the pieces
+# fly and dissolve, SHATTER_HOLD_S: the next wall once they are gone, scene.py's DEBRIS_LIFE_S + DISSOLVE_S).
+SHATTER_HOLD_S = 3.0
+GRADES = ((90, "perfect"), (80, "great"), (75, "pass"), (0, "crash"))  # 3, 2, 1 stars; under 75 (SHATTER_FIT) it shatters
+TOLERANCE_CM = 2.0  # the robot on the wall this close to the hole's edge is not a hit (retargeting and tracking jitter)
 READY_FIT = 0.9  # in place: this much of the robot would go through the hole (held until the contact)
-SHATTER_FIT = 2 / 3  # at the contact, less than this much of the robot in the hole (a third or more out): the wall
+SHATTER_FIT = 3 / 4  # at the contact, less than this much of the robot in the hole (a quarter or more out): the wall
 # shatters, the robot is knocked back; the wall's score is the pose at the contact
 CURVE_DT = 0.2  # s between the approach curve's points
 CURVE_S = 6.0  # the curve's last seconds before the contact
@@ -127,24 +137,15 @@ class Game:
     # ------------------------------------------------------------------ per step
 
     def _spawn(self) -> None:
-        a, holes = self.stage.agent, self.stage.holes
+        holes = self.stage.holes
         hole_id = self.queue[self.index]
         hole = holes.load(hole_id)
-        r = a.robot
-        yaw = yaw_of(r.root_quat(a.data))
-        self.wall = {"id": hole_id, "hole": hole, "origin": r.root_pos(a.data)[:2].copy(), "yaw": yaw,
+        self.wall = {"id": hole_id, "hole": hole, "solid": ~sil.dilate(hole.mask, TOLERANCE_CM),
+                     "origin": np.zeros(2), "yaw": FORWARD_YAW,
                      "pos": START_DIST, "speed": SPEEDS[self.speed_name], "seen": None, "hits": None,
                      "inside": False, "done": False, "serial": self.stage.time,
                      "curve": [], "curve_at": None, "ready_at": None, "ready_s": None, "part_hits": {}}
         self.phase, self._phase_at = "approach", self.stage.time
-
-    def _aim(self, w: dict, dt: float) -> None:
-        """The far wall's line eased onto the robot: through its position, along its heading."""
-        a = self.stage.agent
-        k = 1.0 - math.exp(-dt / AIM_TAU)
-        w["origin"] = w["origin"] + k * (a.robot.root_pos(a.data)[:2] - w["origin"])
-        turn = (yaw_of(a.robot.root_quat(a.data)) - w["yaw"] + math.pi) % (2 * math.pi) - math.pi
-        w["yaw"] = w["yaw"] + k * turn
 
     def tick(self, dt: float) -> None:
         a, s = self.stage.agent, self.stage.silhouette
@@ -163,11 +164,9 @@ class Game:
                 self.phase = "ready"
         if w is not None:
             w["pos"] -= w["speed"] * dt
-            if w["pos"] > AIM_DIST and not w["done"]:
-                self._aim(w, dt)
             origin, yaw = w["origin"], w["yaw"]
-        else:
-            origin, yaw = a.robot.root_pos(a.data)[:2], yaw_of(a.robot.root_quat(a.data))
+        else:  # no wall: the outline as the next wall will see it
+            origin, yaw = np.zeros(2), FORWARD_YAW
         scoring = w is not None and not w["done"]
         if not scoring and self._steps % VIEW_EVERY:
             self._after(w)
@@ -175,7 +174,7 @@ class Game:
         polys, extent = s.polygons(a.data, origin, yaw)
         if scoring:
             figure = sil.rasterize(polys)
-            solid = ~w["hole"].mask
+            solid = w["solid"]  # the wall less the edge band
             slab = (w["pos"] - THICKNESS / 2, w["pos"] + THICKNESS / 2)
             inside = slab[0] <= extent[1] and slab[1] >= extent[0]
             area = int(figure.sum())
@@ -191,8 +190,20 @@ class Game:
                     part_hit = mask & solid
                     w["part_hits"][part] = part_hit if part not in w["part_hits"] else (w["part_hits"][part] | part_hit)
                 w["inside"] = True
+                w["view_polys"] = np.round(sil.to_pixels(polys)).astype(int)  # the page's outline: this pose from now on
                 if contact and fit is not None and fit < SHATTER_FIT:
                     self._shatter(w, figure)
+                elif contact and fit is not None and 1.0 - fit > PUSH_FROM:  # through, but some of it hit: pushed back
+                    # the blocks knocked out of the wall (scene.py): what overlaps now, one block per body part
+                    w["knock"] = [m & solid for m in sil.rasterize_parts(polys, s.parts).values() if (m & solid).sum() > 30]
+                    k = min(1.0, (1.0 - fit) / (1.0 - SHATTER_FIT))
+                    w["pushed"] = PUSH_MIN + (PUSH_MAX - PUSH_MIN) * k
+                    yaw = w["yaw"]
+                    self.stage.push_back(-np.array([np.cos(yaw), np.sin(yaw)]), w["pushed"])
+                elif contact:  # clean through: held still while the wall passes on
+                    self.stage.hold("through the wall")
+                if contact and not w["done"]:  # judged now, by this pose (a shatter scored itself)
+                    self._score(w)
             elif not w["inside"] and slab[0] > extent[1] and fit is not None:  # the approach (still ahead of the robot)
                 if fit >= READY_FIT:
                     if w["ready_at"] is None:
@@ -209,7 +220,8 @@ class Game:
         elif w is None:
             self.fit = None
         if self._steps % VIEW_EVERY == 0:
-            px = np.round(sil.to_pixels(polys)).astype(int)
+            frozen = w.get("view_polys") if w is not None and w["done"] else None
+            px = frozen if frozen is not None else np.round(sil.to_pixels(polys)).astype(int)
             self.view = {"version": self.view["version"] + 1, "polys": px.reshape(len(px), -1).tolist(),
                          "wall": w["id"] if w else None, "fit": self.fit,
                          "dist": float(w["pos"] - extent[1]) if w and not w["done"] else None,
@@ -217,7 +229,9 @@ class Game:
         self._after(w)
 
     def _after(self, w) -> None:
-        if w is not None and w["done"] and self.stage.time - self._phase_at >= RESULT_S:
+        hold = SHATTER_HOLD_S if w is not None and w.get("shattered") else RESULT_S
+        if w is not None and w["done"] and self.stage.time - self._phase_at >= hold:
+            self.stage.reset_robot("wall passed")  # the follow-through over: back to the centre, the camera again
             self.wall, self.phase = None, None
             self.index += 1
 
@@ -250,8 +264,6 @@ class Game:
         self.stage.log(f"wall {n} ({w['id']}): {result['score']:.0f} points, {result['grade']}", "info")
         if self.index + 1 >= len(self.queue):  # the last wall: stop following first, so the robot stays at the centre
             self.stage.end_round("game over")
-        if not w.get("shattered"):  # a shattered wall: the robot flies first (reset when it lands)
-            self.stage.reset_robot("wall passed")
 
     def _finish(self, complete: bool) -> None:
         """The round's report (and its place on the board, a finished ranked round)."""
@@ -291,7 +303,7 @@ class Game:
                 "results": self.results, "total": round(self.total(), 1) if self.results else None,
                 "queue": list(self.queue), "speeds": dict(SPEEDS), "max_count": MAX_COUNT, "report": self.report,
                 "ready_fit": READY_FIT, "shatter_fit": SHATTER_FIT, "parts": list(sil.PARTS),
-                "grades": [{"min": floor, "grade": name} for floor, name in GRADES]}
+                "grades": [{"min": floor, "grade": name} for floor, name in GRADES], "tolerance_cm": TOLERANCE_CM}
 
 
 class Capture:

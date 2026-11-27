@@ -6,7 +6,8 @@ agent tracks next): the whole stream is delayed so that the K future frames the 
 What it appends depends on the mode:
 
 * ``waiting`` / ``stand``: the robot's neutral stand (robot.yaml ``stand:``, MorphMimic teleop's IDLE pose; the
-  default pose standing on the floor without one), turned to the robot's heading where the stand was entered;
+  default pose standing on the floor without one), its knees bent ``foot_min_knee_deg`` (what the foot lock makes
+  of a person standing straight; 0: as it is), at the origin facing forward (+x);
 * ``entering``: the live stream blended in from the stand over ``entry_blend_s``;
 * ``live``: the live stream through a jitter buffer ``extra_buffer`` frames deep, optionally smoothed (a centred
   Gaussian of ``smoothing`` frames: x2ultra's camera retargeting jitters, a little smoothing makes the policy track
@@ -23,10 +24,13 @@ What it appends depends on the mode:
     provisional frames, the session's lock the final ones;
 * ``fallen``: nothing (the robot lies still for ``fall_pause_s``), then the robot is reset onto the stand.
 
-The live frames are turned so that the person's heading where the robot entered (or the heading was re-zeroed)
-becomes the robot's heading, their position starting at the robot's (only the heading matters to the policy: its
-goal is position-free; the position keeps the ghost with the robot). Blends interpolate joints and root position
-and slerp the root orientation; the tracked bodies follow from the forward kinematics of each appended frame.
+One fixed frame, the camera's: the stream's own frame is the world. x2ultra puts the person in it (``heading``
+camera: a person facing the camera faces +x; start: the first heading is +x, until a re-zero; the position is the
+origin, or with ``root_translation`` the person's displacement since the bridge started), and nothing here moves it
+after the robot: not on entering, not after a fall, and the ghost is drawn where the reference is. The stand is in
+the same frame (the origin, facing +x). The robot's drift away from it (the policy's goal is position-free) shows
+as the robot standing off its ghost. Blends interpolate joints and root position and slerp the root orientation;
+the tracked bodies follow from the forward kinematics of each appended frame.
 
 Rounds (``trigger``): with ``auto`` the stream is followed whenever a person is seen, forever (a fall resets the
 robot where it fell). With ``button`` / ``zone`` the robot only follows during a round: ``start(source)`` (the page's
@@ -68,7 +72,6 @@ JUMP_FRAMES = 50  # further behind the stream than this (1 s at 50 Hz): jump to 
 CATCH_UP_FRAMES = 3  # more than extra + this behind: play two frames per step
 PAUSE_RESYNC_S = 0.5
 TRIM_SETTLE_S, TRIM_TAU_S, TRIM_MAX_DEG = 1.0, 2.0, 5.0  # stand trim: settle first, time constant, bound  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
-GHOST_EASE_S = 0.5  # time constant of the ghost following the robot (without root translation)
 
 
 # ------------------------------------------------------------------ left-right mirror (the play page's warm-up)
@@ -152,6 +155,7 @@ class ShowCfg:
     latency_mode: str = "legacy"  # legacy: wait for the smoothing's future (+r+1 frames); preview: re-smooth in place
     entry_blend_s: float = 0.5
     stand_blend_s: float = 1.0
+    symmetric: bool = True  # the policy averaged with its mirror image (symmetry.py): no learnt left-right lean
     stand_trim: bool = True  # on the stand, turn the reference against the robot's own steady lean (stand_trim below)
     fall_pause_s: float = 1.0
     fall_height: float = 0.3  # pelvis below this height (m) is a fall
@@ -164,13 +168,15 @@ class ShowCfg:
     foot_home_radius: float = 0.20  # M4: a foot landing this near (m) where it last stood locks there (0: off)
     foot_square: bool = True  # M4: with foot_lock, align a landing foot front-to-back with the standing one
     foot_settle: bool = True  # M4: with foot_lock, locks creep to a raw stance that stays away from them
-    foot_min_knee_deg: float = 30.0  # M4: with foot_lock, lower the pelvis to bend both knees this much (0: off)
+    foot_min_knee_deg: float = 30.0  # M4: with foot_lock, lower the pelvis to bend both knees this much; the stand's
+    # knees bend exactly this much (0: off, the robot's own stand)
     foot_com_fwd: float | None = None  # M4: the COM's place ahead of the ankles, m (None: the stand's, 0.031)
     foot_contact: bool = True  # M4: with foot_lock, use the image's contact flags (M2) when the stream has them
+    step_follow: bool = True  # M7: with foot_lock, generated steps after a walking person and back to a drifted ghost
     lost_stand_s: float = 1.0  # M6: invalid frames (out of view or of the zone) this long: back to the stand (0: hold)
     trigger: str = "auto"  # what starts a round: auto (always on) | button | zone (button, or a new person in the zone)
     round_s: float = 100.0  # a round's length (button / zone; 0: no limit)
-    start_confirm_s: float = 1.5  # zone: a new person locked this long starts a round
+    start_confirm_s: float = 0.5  # zone: a new person locked this long starts a round (with the zone's 1 s acquire: ~1.5 s)
 
 
 def smoothing_radius(sigma: float) -> int:
@@ -243,7 +249,8 @@ class ShowSession:
         self.K_policy = int(getattr(getattr(agent.backend, "obj", None), "lookahead_frames", 0) or self._layout_lookahead() or 10)
         self.K = self._effective_lookahead()
         self.track = LiveRefTrack(robot, 1.0 / self.dt, capacity=max(256, 4 * (self.K_policy + JUMP_FRAMES)))
-        self.stand_pose = self._stand_pose()
+        self._apply_symmetric()
+        self.stand_pose = self._make_stand()
         self.footlock = None
         self._preview_lock = None  # preview mode: the foot lock of the provisional frames
         self._make_footlocks()
@@ -268,7 +275,7 @@ class ShowSession:
         # (mirror_map; None: not built yet, or the stream's joints cannot be mirrored: then frames pass unmirrored).
         self.mirror = False
         self._mirror_map: tuple[np.ndarray, np.ndarray] | None = None
-        self._align: tuple[float, np.ndarray, np.ndarray] | None = None  # (yaw, person origin xy, robot origin xy)
+        self._align: tuple[float, np.ndarray, np.ndarray] | None = None  # (yaw, person origin xy, robot origin xy): identity
         self._epoch: int | None = None
         self._head: Pose | None = None  # the last appended frame
         self._pending: deque[_Provisional] = deque()  # preview mode: appended frames still to be re-smoothed
@@ -312,6 +319,18 @@ class ShowSession:
             lock_cfg.com_fwd = c.foot_com_fwd
         self.footlock = FootLock(self.robot, self.dt, self.stand_pose, lock_cfg)
         self._preview_lock = FootLock(self.robot, self.dt, self.stand_pose, lock_cfg)
+        if c.step_follow:
+            from policy_arena.show.stepper import StepFollow
+
+            self.footlock = StepFollow(self.footlock, self.stand_pose)
+            self._preview_lock = StepFollow(self._preview_lock, self.stand_pose)
+
+    def _feed_robot(self) -> None:
+        """The step follow aims at closing the robot-to-ghost gap: where the robot is (while it follows the stream)."""
+        xy = self.robot.root_pos(self.agent.data)[:2].copy() if self.mode in ("entering", "live") else None
+        for lock in (self.footlock, self._preview_lock):
+            if lock is not None and hasattr(lock, "robot_xy"):
+                lock.robot_xy = xy
 
     def configure(self, **changes) -> None:
         """Change ShowCfg fields while the show runs (the page's control panel): the lookahead, the latency mode and
@@ -319,17 +338,23 @@ class ShowSession:
         unknown = [key for key in changes if not hasattr(self.cfg, key)]
         if unknown:
             raise ValueError(f"unknown session settings: {', '.join(unknown)}")
-        foot = False
+        foot = knee = False
         for key, value in changes.items():
             if key == "lookahead":
                 self.set_lookahead(value)
+            elif key == "symmetric":
+                self.cfg.symmetric = bool(value)
+                self._apply_symmetric()
             elif key == "latency_mode":
                 self.set_latency_mode(value)
             elif key == "trigger":
                 self.set_trigger(value)
             elif getattr(self.cfg, key) != value:
                 setattr(self.cfg, key, value)
-                foot = foot or key.startswith("foot_")
+                foot = foot or key.startswith("foot_") or key == "step_follow"
+                knee = knee or key == "foot_min_knee_deg"
+        if knee:
+            self._restand()
         if foot:
             self._make_footlocks()
             self.stage.log("foot lock settings changed: the feet lock again", "info")
@@ -383,7 +408,43 @@ class ShowSession:
                     k = max(k, (frames - 1) * step + 1)
         return k
 
-    def _stand_pose(self) -> Pose:
+    def _apply_symmetric(self) -> None:
+        """Symmetrized inference on or off (``cfg.symmetric``); a policy or robot that cannot be mirrored stays as it
+        is, with a warning. Takes effect at the next step (stateless backends: nothing to reset)."""
+        a = self.agent
+        if bool(self.cfg.symmetric) == a.symmetric:
+            return
+        try:
+            a.set_symmetric(self.cfg.symmetric)
+        except ValueError as e:
+            self.stage.log(f"symmetric policy off: {e}", "warning")
+            return
+        self.stage.log(f"symmetric policy {'on' if a.symmetric else 'off'}", "info")
+
+    def _make_stand(self) -> Pose:
+        """The stand for the current settings: its knees bent ``foot_min_knee_deg`` (0: the robot's own stand)."""
+        knee = float(self.cfg.foot_min_knee_deg or 0.0)
+        if knee > 0:
+            from policy_arena.show.footlock import has_legs
+
+            if has_legs(self.robot):
+                try:
+                    return self._stand_pose(knee)
+                except ValueError as e:
+                    self.stage.log(f"stand: {e}; the robot's own stand is used", "warning")
+        return self._stand_pose()
+
+    def _restand(self) -> None:
+        """The knee bend changed: a new stand. A robot on the stand moves into it over ``stand_blend_s``; otherwise
+        the next stand is the new one."""
+        self.stand_pose = self._make_stand()
+        if self.mode in ("stand", "waiting") and self._stand_at is not None:
+            self._stand_at = self.stand_pose
+            self._blend_from_head(self.cfg.stand_blend_s)
+
+    def _stand_pose(self, knee_deg: float = 0.0) -> Pose:
+        """The neutral stand (robot.yaml ``stand:``, else the default pose) on the floor at the origin, facing +x;
+        ``knee_deg`` > 0: both knees bent that much, feet flat and the COM where it was (footlock.bend_stand)."""
         r = self.robot
         stand = (r.spec.extra or {}).get("stand") or {}
         J = len(r.joint_names)
@@ -393,7 +454,11 @@ class ShowSession:
                 q[r.joint_names.index(name)] = float(value)
         quat = np.asarray(stand.get("base_quat", [1.0, 0.0, 0.0, 0.0]), dtype=np.float64)
         quat /= np.linalg.norm(quat)
-        if stand.get("base_pos") is not None:
+        if knee_deg > 0:
+            from policy_arena.show.footlock import bend_stand
+
+            q = bend_stand(r, quat, q, knee_deg)
+        if stand.get("base_pos") is not None and knee_deg <= 0:
             pos = np.asarray(stand["base_pos"], dtype=np.float64) + np.array([0.0, 0.0, 0.01])  # just above the floor
         else:  # the default pose standing on the floor
             fk = FrameFK(r)
@@ -409,13 +474,6 @@ class ShowSession:
         d, r = self.agent.data, self.robot
         return yaw_of(r.root_quat(d)), r.root_pos(d)[:2].copy()
 
-    def _placed_stand(self) -> Pose:
-        """The stand turned to the robot's heading, at its position."""
-        yaw, xy = self._robot_pose()
-        s = self.stand_pose
-        turn = quat_from_yaw(yaw - yaw_of(s.root_quat))
-        return Pose(np.array([xy[0], xy[1], s.root_pos[2]]), quat_mul(turn, s.root_quat), s.joint_pos.copy(),
-                    s.joint_vel.copy(), s.root_lin_vel_w.copy(), s.root_ang_vel_w.copy())
 
     # ------------------------------------------------------------------ track
 
@@ -438,15 +496,12 @@ class ShowSession:
             self._blend = (self._head.still(), max(1, round(seconds / self.dt)), 0)
 
     def reset_to_stand(self, reason: str, center: bool = False) -> None:
-        """Reset the robot onto the stand (at its current heading and position; ``center``: at the origin, facing
-        forward) and track the stand. Entering the stream again re-anchors the person's position and heading there."""
+        """Reset the robot onto the stand and track it. The stand is in the camera's frame, at the origin facing
+        forward, wherever the robot was (``center``: kept for the callers, the same either way)."""
         a = self.agent
         if a.ref is not None and a.metrics is not None:
             self.stage.record_episode(a, reason)
-        if a.ref is not None and not center:
-            self._stand_at = self._placed_stand()
-        else:
-            self._stand_at = self.stand_pose
+        self._stand_at = self.stand_pose
         self.track.clear()
         self._pending.clear()
         self._blend, self._head, self._align, self._epoch = None, None, None, None
@@ -465,7 +520,7 @@ class ShowSession:
         if self.mode in ("entering", "live"):
             self.stage.log(f"{reason}: back to the stand", "warning")
             self._finalize(force=True)
-            self._stand_at = self._placed_stand()
+            self._stand_at = self.stand_pose
             self._blend_from_head(self.cfg.stand_blend_s)
         self.mode = "stand" if self._bridge_up() else "waiting"
         self.played, self._align, self._epoch = None, None, None
@@ -726,9 +781,8 @@ class ShowSession:
         return Pose(pos, quat, q, qd, R @ frame.root_lin_vel_w, R @ frame.root_ang_vel_w)
 
     def _realign(self, frame) -> None:
-        self._finalize(force=True)  # the frames of the previous heading, with its alignment and foot lock
-        robot_yaw, robot_xy = self._robot_pose()
-        self._align = (robot_yaw - yaw_of(frame.root_quat_w), frame.root_pos_w[:2].copy(), robot_xy)
+        self._finalize(force=True)  # the frames of the previous heading, with their foot lock
+        self._align = (0.0, np.zeros(2), np.zeros(2))  # the stream's frame is the world (the camera's): never the robot's
         self._epoch = frame.heading_epoch
         for lock in (self.footlock, self._preview_lock):
             if lock is not None:
@@ -821,6 +875,7 @@ class ShowSession:
     def produce(self) -> None:
         """Append frames until the track holds the policy's lookahead past the frame the agent tracks next."""
         a = self.agent
+        self._feed_robot()
         self._update_trim()
         self._finalize()
         while self.track.last < a.frame + self.K:
@@ -889,16 +944,8 @@ class ShowSession:
         h["latency_ms"].append(latency)
 
     def _follow_ghost(self) -> None:
-        """Without root translation the reference stays where the robot entered while the robot drifts a little: the
-        ghost is drawn (only drawn: the policy's goal is position-free) eased towards the robot's position."""
-        a = self.agent
-        follow = not (self.bridge and self.bridge.options.root_translation)
-        if not follow or a.ref is None or a.ref.T == 0:
-            a.ghost_shift = None
-            return
-        target = self.robot.root_pos(a.data)[:2] - a.ref.root_pos[a.ref_index][:2]
-        shift = getattr(a, "ghost_shift", None)
-        a.ghost_shift = target if shift is None else shift + (1 - math.exp(-self.dt / GHOST_EASE_S)) * (target - shift)
+        """The ghost is drawn where the reference is, in the camera's frame: never moved after the robot."""
+        self.agent.ghost_shift = None
 
     def after_step(self) -> bool:
         """After a step: the absolute fall check (pelvis height / tilt). True when the robot fell."""
@@ -964,7 +1011,8 @@ class ShowSession:
         return {"on": bool(f.cfg.balance), "phase": f.phase, "locked": list(f.locked),
                 "fwd_cm": round(f.fwd_cm, 1), "side_cm": round(f.side_cm, 1),
                 "pitch_deg": round(f.pitch_deg, 1), "roll_deg": round(f.roll_deg, 1),
-                "square": bool(f.cfg.square), "stagger_cm": f.stagger_cm}
+                "square": bool(f.cfg.square), "stagger_cm": f.stagger_cm,
+                "stepping": bool(getattr(f, "stepping", False)), "gap_cm": getattr(f, "gap_cm", None)}
 
     def round_snapshot(self) -> dict:
         timed = self.cfg.trigger != "auto" and self.cfg.round_s > 0

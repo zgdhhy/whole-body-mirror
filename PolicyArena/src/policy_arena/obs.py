@@ -124,10 +124,14 @@ FEATURES: dict[str, Callable[[Agent, np.ndarray], np.ndarray]] = {
 }
 
 
+MOTION_FEATURES = ["joint_pos_rel", "joint_vel", "root_projected_gravity", "root_ang_vel_b", "root_lin_vel_heading",
+                   "root_height"]  # motion_future's default features
+
+
 @register_term("motion_future")
 def motion_future(a: Agent, frames: int = 10, step: int = 1, features: list[str] | None = None) -> np.ndarray:
     """Reference features at frames t, t+step, ... (clamped at the clip end), frame-major."""
-    features = features or ["joint_pos_rel", "joint_vel", "root_projected_gravity", "root_ang_vel_b", "root_lin_vel_heading", "root_height"]
+    features = features or MOTION_FEATURES
     idx = a.ref.window(a.frame, frames, step)
     return np.concatenate([FEATURES[n](a, idx) for n in features], axis=1).reshape(-1)
 

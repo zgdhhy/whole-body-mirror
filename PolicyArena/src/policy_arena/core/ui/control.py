@@ -31,6 +31,7 @@ class StageController:
         self.clock = Clock(stage, tuple(speeds))  # stepped by the web loop
         self.follow = True
         self.camera_request = False  # consumed by the web loop, which owns the browser cameras
+        self.camera_reset = False  # also drop the follow offset first (the robot was put back at the origin)
         self.busy = False
         self._commands = threading.Lock()
         self._dialog_lock = threading.Lock()

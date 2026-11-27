@@ -5,7 +5,8 @@
   --wall: #e27440; --wall-deep: #b9552a; --wall-soft: #fbeee6;
   --easy: #2c7a53; --normal: #c27c12; --hard: #b8342c;
   --warm: #2f9467; --make: #c8423a;
-  --perfect: #2c7a53; --great: #3f8f6a; --pass: #c27c12; --crash: #b8342c;
+  /* the four tiers (stars 3 / 2 / 1 / 0) as medals: gold, silver, bronze and brick, everywhere a grade shows */
+  --perfect: #c48704; --great: #66768a; --pass: #a35c2a; --crash: #c4452f;
   --hole-bg: #f3f1ec;
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
@@ -349,6 +350,20 @@ body:not([data-stage-fullscreen]) .when-full, body[data-stage-fullscreen] .when-
   background: var(--tick-on, var(--page)); opacity: var(--head, 0); transition: left 300ms linear;
 }
 
+/* the warm-up's auto start: a switch */
+.dock-switch {
+  flex: none; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.875rem 0 0.5rem; border: 1px solid var(--line); border-radius: 62rem;
+  background: var(--surface); color: var(--ink-2); font-size: 0.8125rem; font-weight: 700;
+}
+.dock-switch i { position: relative; width: 2rem; height: 1.125rem; border-radius: 62rem; background: var(--line-strong); transition: background .2s; }
+.dock-switch i::after {
+  content: ''; position: absolute; left: 2px; top: 2px; width: calc(1.125rem - 4px); height: calc(1.125rem - 4px); border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .2s var(--ease);
+}
+.dock-switch[aria-checked='true'] { color: var(--ink); border-color: color-mix(in srgb, var(--page) 40%, var(--line)); }
+.dock-switch[aria-checked='true'] i { background: var(--page); }
+.dock-switch[aria-checked='true'] i::after { transform: translateX(0.875rem); }
+.dock-switch:hover { border-color: var(--line-strong); }
 .dock-secondary { flex: none; gap: 0.375rem; min-height: 2.5rem; padding: 0 1rem; border-radius: 62rem; font-size: 0.875rem; }
 .dock-secondary svg { width: 0.75rem; height: 0.75rem; }
 #report-open svg { width: 1rem; height: 1rem; color: var(--wall); }
@@ -598,27 +613,187 @@ body:not([data-kind='ranked']) .kind-pane[data-pane='ranked'], body[data-kind='r
   animation: card-in 520ms cubic-bezier(.2, .9, .25, 1.15) 80ms both;
 }
 @keyframes card-in { from { opacity: 0; transform: translateY(2rem) scale(.96); } }
-.report-card[data-grade='perfect'] { --tone: #c98b10; --tone-soft: #fff6dc; }
-.report-card[data-grade='great'] { --tone: var(--great); --tone-soft: #e7f5ee; }
-.report-card[data-grade='pass'] { --tone: var(--pass); --tone-soft: #fdf1de; }
-.report-card[data-grade='crash'] { --tone: var(--crash); --tone-soft: #fbe9e7; }
+/* each tier its own scheme: tone (text, ring), tone-2 (glow, rays), tone-soft (the wash) */
+.report-card[data-grade='great'] { --spark: #e8eef7; }
+.report-card[data-grade='pass'] { --spark: #e3a46b; }
+.report-card[data-grade='perfect'] { --tone: #c48704; --tone-2: #ffc93c; --tone-soft: #fff1c9; }
+.report-card[data-grade='great'] { --tone: #5d6c80; --tone-2: #d9e2ee; --tone-soft: #edf1f7; }
+.report-card[data-grade='pass'] { --tone: #a35c2a; --tone-2: #e3a46b; --tone-soft: #fbeee2; }
+.report-card[data-grade='crash'] { --tone: #c4452f; --tone-2: #e27440; --tone-soft: #fbe5de; }
 .report-card::before {  /* the tone's wash behind the hero */
   content: ''; position: absolute; inset: 0 0 auto; height: 13rem; background: radial-gradient(60% 100% at 50% 0%, var(--tone-soft), transparent);
   pointer-events: none;
 }
 .report-close { position: absolute; right: 0.75rem; top: 0.75rem; z-index: 2; }
 .report-hero {
-  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1.75rem; row-gap: 0.25rem; align-items: center;
-  justify-content: center; padding-right: 2rem;
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1.25rem; row-gap: 0.375rem; align-items: center;
+  justify-content: start; align-content: center; padding-right: 0.5rem;
 }
 .report-hero .report-kind { grid-column: 1 / -1; justify-self: start; }
-.report-hero .report-grade, .report-hero .report-verdict, .report-hero .report-rank { grid-column: 2; justify-self: start; }
-.report-hero .report-score { grid-row: 2 / 6; }
+.report-hero > :is(.report-grade, .report-stars, .report-next, .report-verdict, .report-rank, .report-actions) { grid-column: 2; justify-self: start; }
+.report-hero .report-gauge { grid-column: 1; grid-row: 2 / 9; }
 .report-kind { display: inline-flex; align-items: center; gap: 0.375rem; height: 1.5rem; padding: 0 0.75rem; border-radius: 62rem; background: var(--sunken); color: var(--ink-2); font-size: 0.75rem; font-weight: 700; }
 .report-kind[data-kind='ranked'] { background: var(--ink); color: #fff; }
-.report-score { display: flex; align-items: baseline; gap: 0.375rem; }
-.report-score b { font-size: 4.5rem; line-height: 1; font-weight: 800; letter-spacing: -.04em; color: var(--tone); }
+/* the score in its ring: the ring fills as the total counts up; rays turn behind it once it lands */
+.report-gauge { position: relative; width: 9.25rem; height: 9.25rem; display: grid; place-items: center; }
+.report-gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.report-gauge circle { fill: none; stroke-width: 7; }
+.report-gauge circle:first-child { stroke: color-mix(in srgb, var(--tone) 12%, var(--sunken)); }
+#report-gauge {
+  stroke: var(--tone); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p, 0));
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--tone) 45%, transparent));
+}
+.report-gauge .rays {
+  position: absolute; inset: -55%; border-radius: 50%; opacity: 0; pointer-events: none;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--tone) 30%, transparent) 0deg 7deg, transparent 7deg 20deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 36%, #000 44%, transparent 100%);
+  mask: radial-gradient(closest-side, transparent 36%, #000 44%, transparent 100%);  /* round the ring, never over the score */
+}
+.report-card.landed:not([data-grade='crash']) .report-gauge .rays { animation: rays-in 700ms ease-out forwards, rays-turn 18s linear infinite; }
+@keyframes rays-in { to { opacity: 1; } }
+@keyframes rays-turn { to { rotate: 360deg; } }
+.report-gauge .shock { position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--tone); opacity: 0; pointer-events: none; }
+.report-card.landed .report-gauge .shock { animation: shock 900ms ease-out; }
+@keyframes shock { from { opacity: .8; transform: scale(.9); } to { opacity: 0; transform: scale(1.9); } }
+.report-score { position: relative; display: flex; align-items: baseline; gap: 0.25rem; }
+.report-score b { font-size: 3.25rem; line-height: 1; font-weight: 800; letter-spacing: -.04em; color: var(--tone); }
 .report-score span { color: var(--ink-3); font-weight: 700; }
+.report-card.landed .report-score { animation: score-land 520ms cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes score-land { 40% { transform: scale(1.14); } }
+
+/* stars: three for perfect, two great, one pass, none crash; popping in one by one */
+.report-stars { position: relative; display: flex; gap: 0.375rem; }
+.report-stars i, .mini-stars i {
+  display: block; width: 1.75rem; height: 1.75rem; background: var(--line);
+  clip-path: polygon(50% 0%, 61.5% 35%, 98% 35.5%, 68.5% 57.5%, 79.5% 92%, 50% 71%, 20.5% 92%, 31.5% 57.5%, 2% 35.5%, 38.5% 35%);
+}
+.report-stars i { position: relative; transform: scale(.6); opacity: .5; }
+.report-card.landed .report-stars i { animation: star-dim 300ms ease forwards; }
+@keyframes star-dim { to { transform: none; opacity: 1; } }
+/* an earned star slams down on its slot (play.js slamStars): dropped from higher, bigger and harder each time; where
+   it hits, a ring and sparks, while the card takes the blow */
+.report-stars .star-gold {
+  position: absolute; z-index: 2; width: 1.75rem; height: 1.75rem; pointer-events: none;
+  clip-path: polygon(50% 0%, 61.5% 35%, 98% 35.5%, 68.5% 57.5%, 79.5% 92%, 50% 71%, 20.5% 92%, 31.5% 57.5%, 2% 35.5%, 38.5% 35%);
+  background: linear-gradient(160deg, #fff3b0, #f2b630 45%, #d98a0c);
+  animation: star-slam var(--ms, 460ms) linear both;
+}
+@keyframes star-slam {
+  0% { opacity: 0; transform: translateY(calc(-2.5rem - var(--f) * 1.5rem)) scale(calc(2.4 + var(--f) * 0.9)) rotate(calc(-30deg - var(--f) * 15deg));
+       animation-timing-function: cubic-bezier(.55, 0, .9, .45); }
+  15% { opacity: 1; }
+  58% { transform: translateY(0) scale(0.78, 0.7) rotate(4deg); animation-timing-function: cubic-bezier(.2, .9, .3, 1.3); }
+  76% { transform: scale(1.18) rotate(-3deg); }
+  100% { opacity: 1; transform: none; }
+}
+.report-stars .star-ring {
+  position: absolute; z-index: 1; width: 1.75rem; height: 1.75rem; margin: -0.875rem 0 0 -0.875rem; border-radius: 50%; pointer-events: none;
+  border: calc(2px + var(--f) * 1px) solid var(--spark, #f2b630); box-shadow: 0 0 calc(6px + var(--f) * 6px) var(--spark, #f2b630);
+  animation: star-ring calc(420ms + var(--f) * 120ms) ease-out forwards;
+}
+@keyframes star-ring { from { opacity: .95; transform: scale(.4); } to { opacity: 0; transform: scale(calc(2 + var(--f) * 0.9)); } }
+.report-stars .star-spark {
+  position: absolute; z-index: 1; width: 0.3125rem; height: 0.3125rem; border-radius: 50%; pointer-events: none;
+  background: var(--spark, #ffe27a); box-shadow: 0 0 6px var(--spark, #f2b630); transform: translate(-50%, -50%);
+}
+.report-stars { filter: drop-shadow(0 2px 4px rgba(217, 138, 12, .35)); }
+
+/* the whole card: a sheen across it as it lands; the backdrop takes the tone */
+/* the backdrop: a night sky for gold (the fireworks shine on it), deep green, blue, a brick-red vignette */
+.report[data-grade='perfect'] { background: radial-gradient(60% 55% at 26% 34%, rgba(255, 196, 64, .5), rgba(12, 16, 40, .84) 75%); }
+.report[data-grade='great'] { background: radial-gradient(60% 55% at 26% 34%, rgba(226, 233, 243, .4), rgba(16, 22, 32, .82) 75%); }
+.report[data-grade='pass'] { background: radial-gradient(60% 55% at 26% 34%, rgba(227, 164, 107, .36), rgba(40, 22, 10, .68) 75%); }
+
+/* light beams slanting across the backdrop, drifting: gold warm and many, silver cool and few */
+.report[data-grade='perfect']::before, .report[data-grade='great']::before {
+  content: ''; position: absolute; inset: -30%; pointer-events: none; animation: beams 9s linear infinite;
+  background: repeating-linear-gradient(115deg, transparent 0 90px, var(--beam) 90px 150px, transparent 150px 260px);
+}
+.report[data-grade='perfect'] { --beam: rgba(255, 214, 120, .09); }
+.report[data-grade='great'] { --beam: rgba(235, 242, 252, .08); }
+.report[data-grade='great']::before { animation-duration: 14s; }
+@keyframes beams { from { transform: translateX(-260px); } to { transform: translateX(0); } }
+/* silver: the sheen sweeps the card twice; bronze: the card settles with a bounce once the star is in (play.js) */
+.report-card[data-grade='great'].landed::after { animation: sheen 1.3s 150ms ease-out 2; }
+/* brick: dust hangs over the card */
+.report[data-grade='crash']::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; animation: dust-in 1.2s 300ms ease-out forwards;
+  background: radial-gradient(40% 30% at 30% 80%, rgba(180, 150, 130, .35), transparent), radial-gradient(35% 25% at 75% 85%, rgba(170, 140, 120, .3), transparent);
+}
+@keyframes dust-in { to { opacity: 1; } }
+
+/* the stars are medals too: gold, silver, bronze */
+.report-card[data-grade='great'] :is(.report-stars i.on, .report-stars .star-gold) { background: linear-gradient(160deg, #ffffff, #c4cfdd 40%, #6c7c92); }
+.report-card[data-grade='great'] .report-stars i:not(.on) { background: color-mix(in srgb, var(--line) 70%, transparent); }
+.report-card[data-grade='pass'] :is(.report-stars i.on, .report-stars .star-gold) { background: linear-gradient(160deg, #ffe3c6, #d08b4d 45%, #8e4c1f); }
+.report-card[data-grade='great'] .report-stars { filter: drop-shadow(0 2px 5px rgba(120, 140, 170, .55)); }
+.report-card[data-grade='pass'] .report-stars { filter: drop-shadow(0 2px 4px rgba(150, 80, 30, .45)); }
+
+/* the next star to get blinks: that is where to go */
+.next-track b.next { color: var(--tone); animation: next-blink 1.1s 1.8s ease-in-out infinite; }
+@keyframes next-blink { 50% { transform: translateX(-50%) scale(1.35); filter: drop-shadow(0 0 4px var(--tone-2)); } }
+.report[data-grade='crash'] { background: radial-gradient(80% 70% at 50% 50%, rgba(30, 20, 18, .42), rgba(110, 24, 14, .62)); }
+
+/* the card's edge lights up: gold and emerald breathe, sky glows once; crash has none */
+.report-card[data-grade='perfect'].landed { animation: card-in 520ms cubic-bezier(.2, .9, .25, 1.15) 80ms both, edge 2.2s 1.6s ease-in-out infinite; }
+.report-card[data-grade='great'].landed { animation: card-in 520ms cubic-bezier(.2, .9, .25, 1.15) 80ms both, edge 2.8s 1.1s ease-in-out infinite; }
+.report-card[data-grade='pass'].landed { animation: card-in 520ms cubic-bezier(.2, .9, .25, 1.15) 80ms both, edge 1.6s 700ms ease-out 1; }
+@keyframes edge {
+  0%, 100% { box-shadow: 0 2.5rem 5rem -2rem rgba(0, 0, 0, .55), 0 0 0 0 transparent; }
+  50% { box-shadow: 0 2.5rem 5rem -2rem rgba(0, 0, 0, .55), 0 0 0 3px var(--tone-2), 0 0 3rem 0.25rem color-mix(in srgb, var(--tone-2) 55%, transparent); }
+}
+
+/* the halo round the score ring: gold and emerald pulse, sky sends out ripples */
+.report-gauge .halo { position: absolute; inset: -6px; border-radius: 50%; pointer-events: none; opacity: 0; }
+.report-card[data-grade='perfect'].landed .report-gauge .halo,
+.report-card[data-grade='great'].landed .report-gauge .halo { box-shadow: 0 0 1.5rem 0.25rem color-mix(in srgb, var(--tone-2) 70%, transparent); animation: halo 2s 900ms ease-in-out infinite; }
+@keyframes halo { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.report-card[data-grade='pass'].landed .report-gauge .halo { border: 3px solid var(--tone-2); animation: ripple 1.5s 600ms ease-out 3; }
+@keyframes ripple { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+
+/* gold: a second ring of rays turning the other way, and a crown landing on the score once the stars are in */
+.report-card[data-grade='perfect'] .report-gauge .rays::after {
+  content: ''; position: absolute; inset: 12%; border-radius: 50%;
+  background: repeating-conic-gradient(from 10deg, color-mix(in srgb, #fff3c0 55%, transparent) 0deg 3deg, transparent 3deg 15deg);
+  animation: rays-turn 11s linear infinite reverse;
+}
+.report-gauge .crown {
+  position: absolute; left: 50%; top: -1.9rem; z-index: 3; width: 3.75rem; height: 2.4rem; margin-left: -1.875rem; opacity: 0; pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(150, 95, 0, .45));
+}
+.report-gauge .crown path { fill: #f2b630; stroke: #b57b00; stroke-width: 2; stroke-linejoin: round; }
+.report-gauge .crown circle { fill: #fff3c0; stroke: #b57b00; stroke-width: 1.5; }
+.report-card[data-grade='perfect'].landed .report-gauge .crown { animation: crown-drop 650ms 1.75s cubic-bezier(.3, 1.6, .5, 1) both; }
+@keyframes crown-drop { 0% { opacity: 0; transform: translateY(-3rem) rotate(-25deg) scale(1.6); } 60% { opacity: 1; transform: translateY(3px) rotate(4deg) scale(.95); } 100% { opacity: 1; transform: rotate(-6deg); } }
+
+/* the next star: how far the score got along the 65 / 80 / 90 marks, and what is left to the next one */
+.report-next { display: grid; gap: 0.3125rem; width: min(18rem, 100%); opacity: 0; }
+.report-card.landed .report-next { animation: fade-up 400ms 350ms ease both; }
+.next-track { position: relative; height: 0.5rem; margin-top: 1.125rem; border-radius: 62rem; background: var(--sunken); }
+.next-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--p, 0) * 1%); border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 60%, #fff), var(--tone)); }
+.next-track b {
+  position: absolute; left: var(--at, 50%); bottom: 0.625rem; transform: translateX(-50%); color: var(--line-strong); font-size: 0.75rem; line-height: 1;
+  white-space: nowrap; transition: color .3s, transform .3s;
+}
+.next-track b[data-mark='great'] { font-size: 1rem; }  /* the higher the star, the bigger */
+.next-track b[data-mark='perfect'] { font-size: 1.3rem; }
+.next-track b::after { content: ''; position: absolute; left: 50%; top: calc(100% + 0.125rem); width: 2px; height: 0.75rem; margin-left: -1px; background: var(--line-strong); }
+.next-track b.got { color: #e9a817; transform: translateX(-50%) scale(1.15); }
+.next-track b.got::after { background: #fff; }
+#report-next-text { color: var(--ink-2); font-size: 0.8125rem; font-weight: 700; }
+#report-next-text em { font-style: normal; color: var(--tone); font-size: 1rem; }
+.report-card[data-grade='perfect'] #report-next-text { color: var(--tone); letter-spacing: .2em; }
+
+/* a wall's result card: its stars by the grade */
+.splash-grade-row { display: flex; align-items: center; gap: 0.5rem; }
+#splash-stars .mini-stars i { width: 1rem; height: 1rem; }
+.report-card::after {
+  content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; opacity: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .55) 50%, transparent 65%) -100% 0 / 250% 100% no-repeat;
+}
+.report-card.landed:not([data-grade='crash'])::after { animation: sheen 1.1s 120ms ease-out; }
+@keyframes sheen { 0% { opacity: 1; background-position: 120% 0; } 100% { opacity: 1; background-position: -120% 0; } }
 .report-grade { font-size: 1.75rem; letter-spacing: .3em; color: var(--tone); opacity: 0; transform: scale(1.8); transform-origin: left center; }
 .report-card.landed .report-grade { animation: stamp 380ms cubic-bezier(.2, 1.4, .4, 1) both; }
 @keyframes stamp { from { opacity: 0; transform: scale(1.8); } to { opacity: 1; transform: none; } }
@@ -643,7 +818,7 @@ body:not([data-kind='ranked']) .kind-pane[data-pane='ranked'], body[data-kind='r
 }
 @keyframes shine { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .report-card[data-grade='great'].landed .report-score b { animation: glow 2s ease-in-out infinite; }
-@keyframes glow { 50% { text-shadow: 0 0 1.25rem color-mix(in srgb, var(--great) 45%, transparent); } }
+@keyframes glow { 50% { text-shadow: 0 0 1.25rem color-mix(in srgb, var(--tone-2) 65%, transparent); } }
 .report-card[data-grade='pass'].landed .report-score b { animation: breathe-text 2.4s ease-in-out infinite; }
 @keyframes breathe-text { 50% { transform: scale(1.04); } }
 .report-card[data-grade='crash'].landed { animation: card-in 520ms cubic-bezier(.2, .9, .25, 1.15) both, quake 520ms ease-in-out; }
@@ -669,6 +844,22 @@ body:not([data-kind='ranked']) .kind-pane[data-pane='ranked'], body[data-kind='r
 .report-walls .wall-top { display: flex; align-items: baseline; justify-content: space-between; }
 .report-walls .wall-top small { color: var(--ink-3); font-size: 0.6875rem; }
 .report-walls .wall-top b { font-size: 1.25rem; color: var(--g); font-variant-numeric: tabular-nums; }
+.mini-stars { display: flex; gap: 2px; }
+.mini-stars i { width: 0.75rem; height: 0.75rem; }
+.mini-stars i.on { background: linear-gradient(160deg, #ffe680, #e9a817); }
+.wall-mid { display: flex; align-items: center; justify-content: space-between; }
+.report-walls li { position: relative; overflow: hidden; }
+.report-walls li .crown {  /* on the best wall's picture, top left */
+  position: absolute; left: 0.875rem; top: 2.5rem; z-index: 2; padding: 0.0625rem 0.5rem; border-radius: 62rem;
+  background: linear-gradient(90deg, #f2b630, #e27440); color: #fff; font-size: 0.625rem; font-weight: 800; font-style: normal; letter-spacing: .15em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
+}
+.report-walls li.best::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 40%, rgba(255, 255, 255, .6) 50%, transparent 60%) 0 0 / 300% 100% no-repeat;
+  animation: best-sheen 2.8s 1.4s ease-in-out infinite;
+}
+@keyframes best-sheen { 0% { background-position: 150% 0; } 45%, 100% { background-position: -50% 0; } }
 .report-walls .wall-grade { justify-self: start; padding: 0 0.5rem; border-radius: 62rem; background: color-mix(in srgb, var(--g) 14%, transparent); color: var(--g); font-size: 0.6875rem; font-weight: 700; }
 .ready-strip { display: flex; align-items: stretch; gap: 1px; height: 0.625rem; }
 .ready-strip i { flex: 1; border-radius: 1px; background: var(--sunken); }
@@ -698,15 +889,16 @@ body:not([data-kind='ranked']) .kind-pane[data-pane='ranked'], body[data-kind='r
 .insights li.in { animation: fade-up 380ms ease forwards; }
 .insights li i { display: grid; place-items: center; width: 1.375rem; height: 1.375rem; border-radius: 50%; background: var(--surface); font-style: normal; font-size: 0.75rem; }
 .insights li b { font-weight: 700; }
-.report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+.report-actions { display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 0.5rem; margin-top: 0.25rem; }
 .report-actions button { white-space: nowrap; }
-.report-actions .primary { min-width: 8rem; background: var(--wall); border-color: var(--wall); }
+.report-actions .primary { min-width: 6.5rem; background: var(--wall); border-color: var(--wall); }
 .report-actions .primary:hover { background: var(--wall-deep); border-color: var(--wall-deep); }
 @media (max-width: 40rem) {
-  .report-score b { font-size: 3.25rem; }
+  .report-score b { font-size: 2.75rem; }
+  .report-gauge { width: 8rem; height: 8rem; }
   .report-walls li { flex-basis: 8rem; }
   .report-hero { grid-template-columns: 1fr; justify-items: center; text-align: center; padding-right: 0; }
-  .report-hero .report-score, .report-hero .report-grade, .report-hero .report-verdict, .report-hero .report-rank, .report-hero .report-kind { grid-column: 1; grid-row: auto; justify-self: center; }
+  .report-hero > :is(.report-gauge, .report-grade, .report-stars, .report-next, .report-verdict, .report-rank, .report-kind, .report-actions) { grid-column: 1; grid-row: auto; justify-self: center; }
 }
 
 .report-card::-webkit-scrollbar { display: none; }
@@ -723,7 +915,6 @@ body:not([data-kind='ranked']) .kind-pane[data-pane='ranked'], body[data-kind='r
   display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); align-content: center; gap: 0.5rem; overflow: visible; padding: 0;
 }
 .report-walls li { flex: none; }
-.report-score b { font-size: 3.75rem; }
 .report-rail {
   position: absolute; z-index: 21; width: 0.1875rem; border-radius: 1rem; background: rgba(255, 255, 255, .45); pointer-events: none;
 }

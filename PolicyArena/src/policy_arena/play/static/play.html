@@ -99,7 +99,7 @@
       </figcaption>
       <canvas id="wall-canvas" width="300" height="240" role="img" aria-label="墙面视图：空隙与机器人此刻的轮廓"></canvas>
       <div class="fit" id="fit" hidden>
-        <div class="fit-bar"><i id="fit-fill"></i><span class="tick" style="--at:80%"></span><span class="tick" style="--at:92%"></span><span class="tick" style="--at:98%"></span></div>
+        <div class="fit-bar"><i id="fit-fill"></i><span class="tick" data-tick="pass"></span><span class="tick" data-tick="great"></span><span class="tick" data-tick="perfect"></span></div>
         <b id="fit-value" class="numeric">—</b>
       </div>
     </figure>
@@ -122,8 +122,18 @@
         <button class="icon-button report-close" id="report-close" aria-label="关闭总结"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
         <header class="report-hero">
           <div class="report-kind" id="report-kind"></div>
-          <div class="report-score"><b id="report-score" class="numeric">0</b><span>分</span></div>
+          <div class="report-gauge">
+            <i class="rays" aria-hidden="true"></i><i class="halo" aria-hidden="true"></i><i class="shock" aria-hidden="true"></i>
+            <svg class="crown" viewBox="0 0 64 40" aria-hidden="true"><path d="M5 35 9 9l13 13L32 3l10 19L55 9l4 26Z"/><circle cx="9" cy="8" r="3"/><circle cx="32" cy="3" r="3"/><circle cx="55" cy="8" r="3"/></svg>
+            <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="53" pathLength="100"/><circle id="report-gauge" cx="60" cy="60" r="53" pathLength="100"/></svg>
+            <div class="report-score"><b id="report-score" class="numeric">0</b><span>分</span></div>
+          </div>
           <strong class="report-grade" id="report-grade"></strong>
+          <div class="report-stars" id="report-stars" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="report-next" id="report-next">
+            <div class="next-track" aria-hidden="true"><i class="next-fill"></i><b data-mark="pass">★</b><b data-mark="great">★</b><b data-mark="perfect">★</b></div>
+            <span id="report-next-text"></span>
+          </div>
           <p class="report-verdict" id="report-verdict"></p>
           <div class="report-rank" id="report-rank" hidden></div>
           <div class="report-actions"><button id="report-again" class="primary">再来一局</button><button id="report-dismiss" class="quiet">关闭</button></div>
@@ -140,7 +150,7 @@
     <div class="splash" id="splash" hidden>
       <img id="splash-image" alt="" aria-label="这面墙的结果：红色是撞墙的部分">
       <div class="splash-score"><b id="splash-score" class="numeric">0</b><span>分</span></div>
-      <strong id="splash-grade"></strong>
+      <div class="splash-grade-row"><strong id="splash-grade"></strong><span id="splash-stars"></span></div>
       <small id="splash-detail"></small>
     </div>
 
@@ -240,6 +250,7 @@
         </div>
         <div class="dock-status"><strong id="dock-title">—</strong><small id="dock-detail" role="status"></small></div>
         <div class="dock-meter" id="dock-meter" aria-hidden="true"></div>
+        <button id="mocap-auto" class="dock-switch" role="switch" aria-checked="false" hidden><i aria-hidden="true"></i>站定开始</button>
         <button id="report-open" class="dock-secondary" hidden><svg aria-hidden="true"><use href="#p-trophy"/></svg>总结</button>
         <button id="secondary" class="dock-secondary" hidden><svg aria-hidden="true"><use href="#p-stop"/></svg>结束</button>
         <button id="primary" class="dock-primary" data-kind="start"><svg aria-hidden="true"><use id="primary-icon" href="#i-play"/></svg><span id="primary-label">开始</span></button>

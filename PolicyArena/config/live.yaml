@@ -9,37 +9,26 @@ policy: assets/agibot-x2-ultra/policies/x2_gencoord_13k
 
 # 视角校正 / View correction
 camera_calib: auto  # 相机标定
-level: com  # 重力校准
-level_still: true  # 只在静止时校准
-level_track_s: 0.5  # 持续微调
-level_max_deg: 0  # 校正上限
+level: auto  # 重力校准
 floor: calib  # 地面高度
 heading: camera  # 朝向归零
 
 # 运动稳定 / Motion
 foot_lock: true  # 脚锁
-foot_balance: true  # 重心平衡
-min_knee_deg: 10  # 最小屈膝
-foot_square: true  # 前后对齐
-foot_settle: true  # 锁位跟随
-contact: image  # 图像脚接触
-root_translation: false  # 根节点平移
-foot_gate: true  # 抬脚门控
+min_knee_deg: 15  # 最小屈膝
+symmetric: true  # 对称推理
+root_translation: false  # 跟随走动
+kick_assist: true  # 踢腿辅助
 foot_swing_gain: 1.2  # 摆动放大
-foot_retract_h: 0.1  # 收腿落位
-foot_home_radius: 0.1  # 原位锁回
 
 # 时延与平滑 / Latency & smoothing
-lookahead: 6  # 前瞻
+lookahead: 11  # 前瞻
 smoothing: 1  # 参考平滑
 latency_mode: preview  # 平滑方式
 extra_buffer: 0  # 抗抖缓冲
-keypoint_smoothing: auto  # 关键点平滑
 
 # 演出流程与安全 / Show flow & safety
 trigger: zone  # 回合触发
-round_s: 60  # 回合时长
-zone: off  # 区域守卫
+round_s: 80  # 回合时长
 lost_stand_s: 1  # 丢人回站姿
-entry_blend_s: 0.5  # 入场过渡
-fall_pause_s: 1  # 跌倒停顿
+zone: "off"  # 区域守卫

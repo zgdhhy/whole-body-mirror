@@ -18,9 +18,10 @@
   const MAX_DILATE = 20;
   const PANEL_MS = 800;  // the panel opens / folds in this long
   const CAMERA_MS = 2200;  // the camera turns round the robot in this long (slow: a fast half circle makes one dizzy)
+  const STARS = { perfect: 3, great: 2, pass: 1, crash: 0 };  // the report's stars per grade
   const PART_NAMES = { head: '头', torso: '躯干', left_arm: '左臂', right_arm: '右臂', left_leg: '左腿', right_leg: '右腿' };
-  const VERDICTS = { perfect: '完美！每一面墙都干净利落。', great: '非常棒，几乎每一面都完美穿过。', pass: '顺利过关，再贴合一点就更好了。',
-    crash: '撞墙有点多，看看下面哪里最需要调整。' };
+  const VERDICTS = { perfect: '金牌！每一面墙都干净利落。', great: '银牌！离金牌只差一点点。', pass: '铜牌到手，姿势再贴合一点就能升银牌。',
+    crash: '别灰心：看到空隙先摆好姿势，再等墙过来。' };
   const TABS = ['mocap', 'play', 'capture'];  // warm up, play; making walls last
   // each page's own logo, name and colour (the brand, the tab title, the favicon)
   const PAGES = { mocap: { name: '跟我动', logo: 'p-warm', color: '#2f9467' }, play: { name: '墙来了', logo: 'p-wall', color: '#e27440' },
@@ -30,6 +31,7 @@
   const ui = {
     tab: TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS.includes(store.get('tab')) ? store.get('tab') : 'mocap',
     pick: store.get('pick') === 'hole' ? 'hole' : 'random',
+    mocapAuto: store.get('mocap-auto') === true,  // the warm-up's auto start (站定开始)
     level: LEVELS[store.get('level')] ? store.get('level') : 'all',
     libFilter: LEVELS[store.get('lib-filter')] ? store.get('lib-filter') : 'all',
     speed: SPEED_NAMES[store.get('speed')] ? store.get('speed') : 'normal',
@@ -78,6 +80,23 @@
   function gradeOf(score) {
     for (const g of state?.game?.grades || []) if (score >= g.min) return g.grade;
     return 'crash';
+  }
+  /* The warm-up's auto start is armed on the server while the switch is on and the warm-up page is shown (another page
+     must not start a warm-up when someone stands in the zone); told again when the server forgot (a restart). */
+  let autoSent = null;
+  function syncAuto() {
+    const want = ui.mocapAuto && ui.tab === 'mocap';
+    const has = (state?.mocap?.auto?.state || 'off') !== 'off';
+    if (!state || want === has) { autoSent = null; return; }
+    if (autoSent && autoSent.want === want && performance.now() - autoSent.at < 2000) return;  // asked, the answer on its way
+    autoSent = { want, at: performance.now() };
+    command({ command: 'mocap_auto', on: want });
+  }
+  function renderGradeTicks() {  // the fit bar's lines where the grades begin (the server's thresholds)
+    for (const g of state?.game?.grades || []) {
+      const tick = document.querySelector('.fit-bar [data-tick="' + g.grade + '"]');
+      if (tick) tick.style.setProperty('--at', g.min + '%');
+    }
   }
   const isLiveCamera = (s) => /^(webcam|ros)(:|$)/.test(s || '');
   function sourceName(s) {
@@ -258,6 +277,8 @@
     if (!state) return;
     document.body.dataset.phase = 'ready';
     attr(document.body, 'data-pick', ui.pick);
+    renderGradeTicks();
+    syncAuto();
     attr(document.body, 'data-kind', ui.kind);
     attr(document.body, 'data-recording', state.capture.state === 'recording');
     for (const tab of $$('.mode-switch [data-tab]')) attr(tab, 'aria-selected', tab.dataset.tab === ui.tab);
@@ -376,6 +397,9 @@
     else if (b.state === 'stalled') { message = '重定向进程没有响应'; level = 'bad'; }
     else if (state.playback.paused) message = '画面已定格 · 按空格恢复';
     else if (state.knocked) { message = '墙被撞碎了！机器人被撞飞，马上回到中心'; level = 'bad'; }
+    else if (state.held === 'graze') { message = '擦到墙了！被撞得往后退'; level = 'warn'; }
+    else if (state.held === 'shatter') { message = '墙碎了，等碎片散去就来下一面'; level = 'bad'; }
+    else if (state.held) message = '穿过去了！';
     else if (s.mode === 'fallen') { message = '机器人摔倒了，马上复位'; level = 'bad'; }
     else if (s.round !== 'running') {  // between rounds: say what starts one
       const m = state.mocap || {};  // only what the buttons do not say already
@@ -397,6 +421,7 @@
     attr(el, 'data-grade', grade);
     text('#splash-grade', title);
     text('#splash-detail', detail || '');
+    kit.html('#splash-stars', grade ? miniStars(grade) : '');
     el.hidden = false;
     el.style.animation = 'none';
     void el.offsetWidth;  // restart the pop-in
@@ -435,7 +460,7 @@
         ui.splashFor = key;
         splash({ image: '/api/play/result/' + last.n + '.png?g=' + serial, score: last.score, grade: last.grade,
           title: last.shattered ? '撞碎了！' : GRADES[last.grade],
-          detail: last.shattered ? '超过三分之一没进空隙，墙被撞碎了' : '', ms: 2300 });
+          detail: last.shattered ? '超过四分之一没进空隙，墙被撞碎了' : '', ms: 2300 });
         if (last.shattered) quake();
       }
     }
@@ -742,7 +767,7 @@
   function renderDock() {
     const g = state.game, c = state.capture, primary = $('#primary');
     let title, label, kind = 'start', icon = null, problem = '', ring = null, sub = '', grade = null, live = false, rec = false;
-    let meter = { key: '', html: () => '' }, ticks = null;
+    let meter = { key: '', html: () => '' }, ticks = null, autoWarn = '';
     if (ui.tab === 'play') {
       if (g.state === 'running') {
         title = (g.mode?.kind === 'ranked' ? '排位 · ' : '') + '第 ' + Math.min(g.index + 1, g.count) + ' / ' + g.count + ' 面' +
@@ -771,6 +796,15 @@
       ring = m.state === 'idle' ? null : 1 - m.left / m.duration;
       live = m.state === 'running';
       ticks = { n: Math.round(m.duration), p: ring || 0, head: m.state !== 'idle' };
+      if (m.state === 'idle' && ui.mocapAuto) {  // the auto start: what it waits for, the standing still as the ring
+        const auto = m.auto || { state: 'off' };
+        if (auto.state === 'steady') {
+          ring = auto.progress; live = true;
+          sub = '双脚站稳，' + Math.max(1, Math.ceil((1 - auto.progress) * (auto.need_s || 1.5))) + ' 秒后开始';
+        } else if (auto.state === 'empty') sub = '走进站位区站好，自动开始';
+        else if (auto.state === 'again') sub = '离开站位区再回来，可以再来一轮';
+        autoWarn = auto.state === 'unavailable' ? '自动开始不可用：' + (auto.reason || '需要 PEAR 和站位区标定') : '';
+      }
     } else if (c.state === 'recording') {
       title = fmt(c.duration, 1) + ' / ' + fmt(c.max_s, 0) + ' s';
       ring = c.duration / c.max_s;
@@ -802,8 +836,8 @@
     attr(titleEl, 'data-clock', ui.tab === 'mocap');  // the warm-up's clock, big
     if (grade) { titleEl.dataset.grade = grade; titleEl.style.setProperty('--g', 'var(--' + grade + ')'); } else delete titleEl.dataset.grade;
     const detail = $('#dock-detail'), hint = ui.hint || {};
-    text(detail, problem.trim() || hint.message || sub);
-    attr(detail, 'data-level', problem.trim() ? 'warn' : hint.message ? hint.level || '' : '');
+    text(detail, problem.trim() || hint.message || autoWarn || sub);
+    attr(detail, 'data-level', problem.trim() || (!hint.message && autoWarn) ? 'warn' : hint.message ? hint.level || '' : '');
     const badge = $('#dock-badge');
     $('#dock-logo').setAttribute('href', '#' + PAGES[ui.tab].logo);
     attr(badge, 'data-ring', ring !== null);
@@ -816,6 +850,8 @@
     attr(primary, 'data-kind', kind);
     disable(primary, !!problem);
     show($('#secondary'), ui.tab === 'mocap' && !!state.mocap?.on);
+    show($('#mocap-auto'), ui.tab === 'mocap' && !state.mocap?.on);
+    attr($('#mocap-auto'), 'aria-checked', ui.mocapAuto);
     show($('#report-open'), ui.tab === 'play' && g.state === 'done' && !!g.report);  // the last round's summary, again
   }
   /* The round's walls as little cards: played ones in their grade's colour with the score, the next one lifted; before a
@@ -987,7 +1023,7 @@
   /* Saved silently; a failed save is tried again a few times, silently too (then left: the console says so). */
   async function saveRecording(clip, attempt = 1) {
     try {
-      const response = await fetch('/api/play/recordings?' + new URLSearchParams({ started: clip.started }), { method: 'POST', body: clip.blob });
+      const response = await fetch('/api/play/recordings?' + new URLSearchParams({ started: clip.started, kind: clip.kind }), { method: 'POST', body: clip.blob });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || response.statusText);
     } catch (error) {
@@ -1027,7 +1063,7 @@
         if (recording?.recorder === recorder) stopRecording();
         stream.getTracks().forEach((t) => t.stop());
         if (camera.closed || !chunks.length) return;
-        saveRecording({ started, blob: new Blob(chunks, { type: recorder.mimeType || chunks[0].type || 'video/webm' }) });
+        saveRecording({ started, kind: key.split('-')[0], blob: new Blob(chunks, { type: recorder.mimeType || chunks[0].type || 'video/webm' }) });  // game | capture | mocap: its page's folder
       }, { once: true });
       recorder.addEventListener('error', () => {
         if (recording?.recorder === recorder) stopRecording();
@@ -1294,6 +1330,12 @@
     const box = $('#report'), card = $('#report-card');
     card.classList.remove('landed');
     attr(card, 'data-grade', rep.grade);
+    attr(box, 'data-grade', rep.grade);
+    const stars = STARS[rep.grade] || 0;
+    $$('#report-stars i').forEach((el, k) => { el.classList.toggle('on', k < stars); el.style.setProperty('--k', String(k)); });
+    $$('#report-stars :is(b, u, s)').forEach((el) => el.remove());  // the last report's stars and sparks
+    $('#report-gauge').style.setProperty('--p', '0');
+    renderNextStar(rep.total);
     const kind = $('#report-kind');
     attr(kind, 'data-kind', rep.kind);
     kind.innerHTML = rep.kind === 'ranked' ? '<svg aria-hidden="true"><use href="#p-ranked"/></svg>排位 · ' + escapeHTML(rep.player || '') : '匹配';
@@ -1319,9 +1361,20 @@
     const count = (now) => {
       if (box.hidden) return;
       const t = Math.min(1, (now - start - 250) / 1100);
-      if (t > 0) text('#report-score', fmt(target * (1 - Math.pow(1 - t, 4)), t < 1 ? 0 : digits));
+      const k = t > 0 ? 1 - Math.pow(1 - t, 4) : 0;
+      if (t > 0) text('#report-score', fmt(target * k, t < 1 ? 0 : digits));
+      $('#report-gauge').style.setProperty('--p', (target * k).toFixed(2));  // the ring fills with the count
+      $('#report-next').style.setProperty('--p', nextAt(target * k).toFixed(2));  // and the next-star bar
+      for (const m of $$('#report-next [data-mark]')) m.classList.toggle('got', target * k >= Number(m.dataset.min));
       if (t < 1) requestAnimationFrame(count);
-      else { card.classList.add('landed'); confetti(rep.grade); }
+      else {
+        card.classList.add('landed');
+        slamStars(stars, () => {  // the stars, then the party (bronze: the card settles with a bounce first)
+          if (rep.grade === 'pass') card.animate([{ translate: '0 0' }, { translate: '0 -14px' }, { translate: '0 0' }, { translate: '0 -5px' }, { translate: '0 0' }],
+            { duration: 700, easing: 'ease-out' });
+          celebrate(rep.grade);
+        });
+      }
     };
     requestAnimationFrame(count);
     $$('#report-walls li').forEach((li, i) => later(450 + i * 140, () => li.classList.add('in')));
@@ -1376,13 +1429,37 @@
       return '<li data-grade="' + r.grade + '"' + (r.n === best && rep.walls > 1 ? ' class="best"' : '') + '>' +
         '<div class="wall-top"><small>第 ' + r.n + ' 面 · ' + lvName(r.level || levelOf(r.hole)) + '</small><b>' + fmt(r.score, 0) + '</b></div>' +
         '<img src="/api/play/result/' + r.n + '.png?g=' + state.game_serial + '" alt="">' +
-        '<span class="wall-grade">' + (r.shattered ? '撞碎' : GRADES[r.grade]) + '</span>' +
+        '<div class="wall-mid"><span class="wall-grade">' + (r.shattered ? '撞碎' : GRADES[r.grade]) + '</span>' + miniStars(r.grade) + '</div>' +
+        (r.n === best && rep.walls > 1 ? '<em class="crown">最佳</em>' : '') +
         readyStrip(r.curve || [], readyFit) +
         '<span class="ready" data-late="' + !ready + '">' + (ready ? '提前 ' + fmt(r.ready_s, 1) + ' 秒摆到位' : '墙到时还没摆到位') + '</span></li>';
     }).join(''));
   }
   /* The last seconds before the wall, left to right up to the wall (the bar at the end): green while in place. Its green
      tail is what "提前 X 秒摆到位" under it says, no axis to read. */
+  /* The next star: the marks where the stars begin (the server's grades), and what is left to the next one. */
+  const NEXT_FROM = 40;  // the next-star bar shows NEXT_FROM .. 100 (the stars' marks spread out, not crowded at the end)
+  const nextAt = (score) => Math.min(100, Math.max(0, (score - NEXT_FROM) / (100 - NEXT_FROM) * 100));
+  function renderNextStar(total) {
+    const mins = Object.fromEntries((state?.game?.grades || []).map((g) => [g.grade, g.min]));
+    const bar = $('#report-next');
+    bar.style.setProperty('--p', '0');
+    for (const m of $$('[data-mark]', bar)) {
+      m.dataset.min = String(mins[m.dataset.mark] ?? 100);
+      m.style.setProperty('--at', nextAt(mins[m.dataset.mark] ?? 100) + '%');
+      m.classList.remove('got');
+    }
+    const next = ['pass', 'great', 'perfect'].find((g) => total < (mins[g] ?? 101));
+    for (const m of $$('[data-mark]', bar)) m.classList.toggle('next', m.dataset.mark === next);
+    const label = $('#report-next-text');
+    if (!next) { label.textContent = '满星！'; return; }
+    const need = Math.max(0.1, mins[next] - total), stars = STARS[next];
+    label.innerHTML = '再 <em class="numeric">' + fmt(need, need < 1 ? 1 : 0) + '</em> 分就是 ' + '★'.repeat(stars) + ' ' + stars + ' 颗星';
+  }
+  function miniStars(grade) {
+    const n = STARS[grade] || 0;
+    return '<span class="mini-stars" aria-hidden="true">' + [0, 1, 2].map((k) => '<i' + (k < n ? ' class="on"' : '') + '></i>').join('') + '</span>';
+  }
   function readyStrip(values, readyFit) {
     return '<div class="ready-strip" aria-hidden="true">' + values.map((v, i) =>
       '<i data-in="' + (v >= readyFit) + '" style="--i:' + i + '"></i>').join('') + '<em></em></div>';
@@ -1398,59 +1475,219 @@
     const res = g.results, byN = (n) => res.find((r) => r.n === n);
     const items = [];
     const best = byN(rep.best);
-    if (best) items.push(['★', '最好的一面：<b>第 ' + best.n + ' 面 · ' + fmt(best.score, 0) + ' 分</b>（' + GRADES[best.grade] + '）']);
+    if (best) items.push(['★', '最好的一面：<b>第 ' + best.n + ' 面 · ' + fmt(best.score, 0) + ' 分</b>']);
     const worst = rep.worst ? byN(rep.worst) : null;
     if (worst) {
       const part = Object.entries(worst.parts || {}).sort((a, b) => b[1] - a[1])[0];
       items.push(['↓', '最需要改进：<b>第 ' + worst.n + ' 面 · ' + fmt(worst.score, 0) + ' 分</b>' + (part ? '，主要是' + (PART_NAMES[part[0]] || part[0]) + '撞墙' : '')]);
     }
     if (rep.ready_avg !== null && rep.ready_avg !== undefined) {
-      items.push(['⏱', '平均提前 <b>' + fmt(rep.ready_avg, 1) + ' 秒</b>摆到位（' + rep.ready_n + ' / ' + rep.walls + ' 面）' +
+      items.push(['⏱', '平均提前 <b>' + fmt(rep.ready_avg, 1) + ' 秒</b>摆到位' +
         (rep.ready_n < rep.walls ? '，其余几面墙到时还在调整' : '')]);
     } else items.push(['⏱', '没有一面在墙到之前摆到位：看到空隙就先摆好姿势，会稳很多']);
     if (rep.clean) items.push(['✓', '<b>' + rep.clean + ' 面</b>完全没有碰到墙']);
-    if (rep.shattered) items.push(['✸', '<b>' + rep.shattered + ' 面</b>墙被撞碎（碰到时超过三分之一没进空隙）']);
+    if (rep.shattered) items.push(['✸', '<b>' + rep.shattered + ' 面</b>墙被撞碎']);
     kit.html('#report-insights', items.map(([icon, body]) => '<li><i aria-hidden="true">' + icon + '</i><span>' + body + '</span></li>').join(''));
   }
   /* Confetti over the report: a burst from the top centre (perfect: from both sides too). */
-  function confetti(grade) {
-    const amount = { perfect: 220, great: 110, pass: 34 }[grade];
+  /* The earned stars slam down one by one, each harder than the one before: dropped from higher and bigger, the card
+     jolted further (down, a twist, a squash, bouncing back), more sparks, the score ring thumping; the third flashes
+     the whole screen. ``done`` once the last one has hit. */
+  const SLAMS = [
+    { at: 180, ms: 430, jolt: 5, turn: 0.5, squash: 0.006 },
+    { at: 680, ms: 490, jolt: 11, turn: -1.1, squash: 0.013 },
+    { at: 1240, ms: 570, jolt: 19, turn: 2.0, squash: 0.024 },
+  ];
+  const IMPACT = 0.58;  // where in its fall a star hits (star-slam's 58 %)
+  function slamStars(n, done) {
+    const holder = $('#report-stars'), slots = $$('#report-stars i');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (let k = 0; k < n; k++) {
+      const slot = slots[k], s = SLAMS[k];
+      later(calm ? 0 : s.at, () => {
+        const star = document.createElement('b');
+        star.className = 'star-gold';
+        star.style.left = slot.offsetLeft + 'px';
+        star.style.top = slot.offsetTop + 'px';
+        star.style.setProperty('--f', String(k));
+        star.style.setProperty('--ms', s.ms + 'ms');
+        if (calm) star.style.animation = 'none';
+        holder.appendChild(star);
+        if (!calm) later(s.ms * IMPACT, () => starImpact(slot, k, s));
+      });
+    }
+    later(n && !calm ? SLAMS[n - 1].at + SLAMS[n - 1].ms * IMPACT + 150 : 0, done);
+  }
+  function starImpact(slot, k, s) {
+    const holder = $('#report-stars'), card = $('#report-card');
+    const x = slot.offsetLeft + slot.offsetWidth / 2, y = slot.offsetTop + slot.offsetHeight / 2;
+    const ring = document.createElement('u');
+    ring.className = 'star-ring';
+    ring.style.left = x + 'px'; ring.style.top = y + 'px';
+    ring.style.setProperty('--f', String(k));
+    ring.addEventListener('animationend', () => ring.remove(), { once: true });
+    holder.appendChild(ring);
+    for (let i = 0, count = 7 + k * 4; i < count; i++) {
+      const spark = document.createElement('s'), a = Math.random() * Math.PI * 2, d = 16 + k * 12 + Math.random() * 18;
+      spark.className = 'star-spark';
+      spark.style.left = x + 'px'; spark.style.top = y + 'px';
+      holder.appendChild(spark);
+      spark.animate([{ transform: 'translate(-50%, -50%) scale(1)', opacity: 1 },
+        { transform: 'translate(calc(-50% + ' + (Math.cos(a) * d).toFixed(1) + 'px), calc(-50% + ' + (Math.sin(a) * d).toFixed(1) + 'px)) scale(.2)', opacity: 0 }],
+      { duration: 380 + k * 90, easing: 'cubic-bezier(.2, .8, .3, 1)' }).onfinish = () => spark.remove();
+    }
+    const j = s.jolt, t = s.turn, q = s.squash;  // the card takes the blow
+    card.animate([
+      { translate: '0 0', rotate: '0deg', scale: '1' },
+      { translate: '0 ' + j + 'px', rotate: t + 'deg', scale: (1 + q) + ' ' + (1 - q), offset: 0.16 },
+      { translate: '0 ' + (-j * 0.45) + 'px', rotate: (-t * 0.5) + 'deg', scale: '1', offset: 0.42 },
+      { translate: '0 ' + (j * 0.18) + 'px', rotate: (t * 0.2) + 'deg', scale: '1', offset: 0.68 },
+      { translate: '0 0', rotate: '0deg', scale: '1' },
+    ], { duration: 420 + k * 110, easing: 'ease-out' });
+    $('.report-gauge').animate([{ scale: '1' }, { scale: String(1.04 + k * 0.035) }, { scale: '1' }], { duration: 300 + k * 70, easing: 'ease-out' });
+    if (k === 2) $('#report').animate([{ filter: 'brightness(1.4)' }, { filter: 'none' }], { duration: 480, easing: 'ease-out' });
+  }
+  /* The canvas show after the stars, each tier its own: gold (confetti from three sides, seven fireworks, twinkling
+     stars, then gold leaf drifting down), emerald (confetti, three fireworks, orbs of light rising), sky (a light
+     shower of blue and white), brick (the wall's pieces dropping across the screen). */
+  function celebrate(grade) {
     const canvas = $('#confetti'), ctx = canvas.getContext?.('2d');
-    if (!amount || !ctx || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!ctx || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (confettiRun) cancelAnimationFrame(confettiRun);
     const scale = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
     canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    const palette = { perfect: ['#e8b83a', '#e27440', '#fff1b8', '#2c7a53', '#e5484d', '#4c8bf5'], great: ['#3f8f6a', '#9fcfb5', '#ffffff', '#e8b83a'],
-      pass: ['#e8b83a', '#c27c12', '#fff1b8'] }[grade];
-    const parts = [];
-    const shoot = (x, y, angle, spread, speed, n) => {
+    const palette = { perfect: ['#ffc93c', '#f2b630', '#fff1b8', '#e27440', '#ffffff', '#c48704'], great: ['#ffffff', '#e3e9f2', '#b9c5d4', '#8796a9'],
+      pass: ['#e3a46b', '#c97a3d', '#ffe3c6', '#8e4c1f'], crash: ['#e27440', '#b9552a', '#d9784a', '#8a3d1c'] }[grade];
+    const parts = [], timers = [];
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const paper = (x, y, angle, spread, speed, n) => {  // confetti strips
       for (let i = 0; i < n; i++) {
-        const a = angle + (Math.random() - 0.5) * spread, v = speed * (0.55 + Math.random() * 0.6);
-        parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4,
-          s: 5 + Math.random() * 6, c: palette[i % palette.length], life: 1 });
+        const a = angle + (Math.random() - 0.5) * spread, v = speed * rand(0.55, 1.15);
+        parts.push({ kind: 'paper', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * Math.PI, vr: rand(-0.2, 0.2),
+          s: rand(5, 11), c: palette[i % palette.length], life: 1, fade: 0.0055, g: 0.32, drag: 0.99 });
       }
     };
-    shoot(w / 2, h * 0.28, -Math.PI / 2, Math.PI * 1.1, grade === 'pass' ? 7 : 12, grade === 'perfect' ? amount * 0.5 : amount);
+    const firework = (x, y, colors) => {  // a burst of glowing sparks with short trails
+      const n = 70, base = rand(0, Math.PI * 2);
+      for (let i = 0; i < n; i++) {
+        const a = base + (i / n) * Math.PI * 2, v = rand(3.2, 6.4);
+        parts.push({ kind: 'spark', x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: rand(1.6, 2.8),
+          c: colors[i % colors.length], life: 1, fade: rand(0.012, 0.018), g: 0.06, drag: 0.965 });
+      }
+      parts.push({ kind: 'flash', x, y, life: 1, fade: 0.06, s: 46, c: colors[0] });
+    };
+    const twinkle = (n, c = '#fff6cf') => {
+      for (let i = 0; i < n; i++) {
+        parts.push({ kind: 'star', x: rand(0, w), y: rand(0, h * 0.8), s: rand(4, 9), c, life: 1, fade: rand(0.006, 0.012),
+          phase: rand(0, Math.PI * 2), delay: rand(0, 120) });
+      }
+    };
+    const leaf = (n, colors = ['#ffd56b', '#f2b630', '#fff1b8']) => {  // metal leaf drifting down, swaying
+      for (let i = 0; i < n; i++) {
+        parts.push({ kind: 'leaf', x: rand(0, w), y: rand(-h * 0.5, -10), vx: 0, vy: rand(0.6, 1.4), r: rand(0, 6), vr: rand(-0.06, 0.06),
+          s: rand(6, 12), c: colors[i % colors.length], life: 1, fade: 0.0022, g: 0, drag: 1, phase: rand(0, 6), delay: rand(0, 90) });
+      }
+    };
+    const orbs = (n) => {  // soft orbs of light rising from the bottom
+      for (let i = 0; i < n; i++) {
+        parts.push({ kind: 'orb', x: rand(0, w), y: h + rand(10, 160), vx: rand(-0.3, 0.3), vy: rand(-1.6, -0.7), s: rand(6, 18),
+          c: palette[i % 3], life: 1, fade: rand(0.003, 0.006), g: -0.004, drag: 1, phase: rand(0, 6), delay: rand(0, 140) });
+      }
+    };
+    const dust = (n) => {  // dust puffing up where the pieces land
+      for (let i = 0; i < n; i++) {
+        parts.push({ kind: 'orb', x: rand(0, w), y: h + rand(-40, 20), vx: rand(-0.6, 0.6), vy: rand(-1.2, -0.4), s: rand(30, 70),
+          c: 'rgba(190, 160, 140, .9)', life: 1, fade: rand(0.006, 0.01), g: 0.004, drag: 0.99, phase: rand(0, 6), delay: rand(20, 90), dull: true });
+      }
+    };
+    const chunks = (n) => {  // the wall's pieces dropping across the screen
+      for (let i = 0; i < n; i++) {
+        const pts = Array.from({ length: 5 }, (_, k) => { const a = (k / 5) * Math.PI * 2 + rand(-0.4, 0.4), r = rand(0.55, 1); return [Math.cos(a) * r, Math.sin(a) * r]; });
+        parts.push({ kind: 'chunk', x: rand(0, w), y: rand(-h * 0.6, -20), vx: rand(-1.2, 1.2), vy: rand(2, 6), r: rand(0, 6), vr: rand(-0.12, 0.12),
+          s: rand(10, 30), c: palette[i % palette.length], pts, life: 1, fade: 0.003, g: 0.38, drag: 0.995 });
+      }
+    };
     if (grade === 'perfect') {
-      shoot(0, h * 0.75, -Math.PI / 3, 0.7, 17, amount * 0.25);
-      shoot(w, h * 0.75, -Math.PI * 2 / 3, 0.7, 17, amount * 0.25);
+      paper(w / 2, h * 0.3, -Math.PI / 2, Math.PI * 1.1, 13, 140);
+      paper(0, h * 0.78, -Math.PI / 3, 0.7, 18, 80);
+      paper(w, h * 0.78, -Math.PI * 2 / 3, 0.7, 18, 80);
+      twinkle(90);
+      const gold = ['#fff1b8', '#ffc93c', '#ffd56b', '#ffffff'], hot = ['#ff9f6b', '#e27440', '#fff1b8'], white = ['#ffffff', '#fff6cf', '#ffc93c'];
+      [[0.22, 0.25, gold], [0.78, 0.22, hot], [0.5, 0.14, white], [0.32, 0.4, gold], [0.68, 0.36, hot], [0.15, 0.55, gold], [0.85, 0.5, white]]
+        .forEach(([fx, fy, c], k) => timers.push(setTimeout(() => firework(w * fx, h * fy, c), 200 + k * 380)));
+      timers.push(setTimeout(() => leaf(70), 1400));
+    } else if (grade === 'great') {  // silver: no fireworks (gold's own); silver confetti, glitter drifting down, twinkles
+      paper(w / 2, h * 0.3, -Math.PI / 2, Math.PI * 1.0, 11, 90);
+      twinkle(50, '#f4f8ff');
+      timers.push(setTimeout(() => leaf(80, ['#ffffff', '#dfe6f0', '#b3c0d0']), 500));
+    } else if (grade === 'pass') {  // bronze: warm bubbles of light rising, a little confetti
+      paper(w / 2, h * 0.25, -Math.PI / 2, Math.PI * 0.9, 8, 40);
+      orbs(44);
+    } else {  // brick: the pieces drop, dust puffs up
+      chunks(46);
+      dust(16);
     }
     let last = performance.now();
+    const start = last;
     const tick = (now) => {
       const dt = Math.min(2, (now - last) / 16.7);
       last = now;
       ctx.clearRect(0, 0, w, h);
       let alive = 0;
       for (const p of parts) {
-        p.vy += 0.32 * dt; p.vx *= 0.99; p.vy *= 0.99;
-        p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.life -= 0.0055 * dt;
-        if (p.life <= 0 || p.y > h + 20) continue;
+        if (p.delay > 0) { p.delay -= dt; alive++; continue; }
+        p.life -= p.fade * dt;
+        if (p.life <= 0) continue;
+        if (p.vx !== undefined) {
+          p.px = p.x; p.py = p.y;
+          p.vy += p.g * dt; p.vx *= p.drag; p.vy *= p.drag;
+          if (p.kind === 'leaf' || p.kind === 'orb') p.x += Math.sin(now / 500 + p.phase) * (p.kind === 'leaf' ? 0.9 : 0.4) * dt;
+          p.x += p.vx * dt; p.y += p.vy * dt;
+          if (p.r !== undefined) p.r += p.vr * dt;
+          if (p.y > h + 40 || p.y < -200) continue;
+        }
         alive++;
-        ctx.save(); ctx.globalAlpha = Math.min(1, p.life * 2); ctx.translate(p.x, p.y); ctx.rotate(p.r);
-        ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+        ctx.save();
+        if (p.kind === 'paper') {
+          ctx.globalAlpha = Math.min(1, p.life * 2); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+          ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2);
+        } else if (p.kind === 'spark') {
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, p.life * 1.6);
+          ctx.strokeStyle = p.c; ctx.lineWidth = p.s; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(p.px - p.vx * 2, p.py - p.vy * 2); ctx.lineTo(p.x, p.y); ctx.stroke();
+        } else if (p.kind === 'flash') {
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = p.life * 0.8;
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * (2 - p.life));
+          g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, p.c); g.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.s * (2 - p.life), 0, Math.PI * 2); ctx.fill();
+        } else if (p.kind === 'star') {
+          const tw = 0.5 + 0.5 * Math.sin(now / 160 + p.phase);
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = p.life * tw; ctx.translate(p.x, p.y); ctx.fillStyle = p.c;
+          const r = p.s * (0.6 + 0.4 * tw);
+          ctx.beginPath();
+          for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2, rr = k % 2 ? r * 0.22 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+          ctx.fill();
+        } else if (p.kind === 'leaf') {
+          ctx.globalAlpha = Math.min(1, p.life * 2); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+          ctx.scale(1, Math.abs(Math.sin(now / 300 + p.phase)) * 0.8 + 0.2);  // flipping as it falls
+          ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s);
+        } else if (p.kind === 'orb') {
+          if (!p.dull) ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.min(1, p.life * 1.5) * (p.dull ? 0.35 : 0.7);
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s);
+          g.addColorStop(0, p.dull ? p.c : '#ffffff'); g.addColorStop(0.35, p.c); g.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2); ctx.fill();
+        } else if (p.kind === 'chunk') {
+          ctx.globalAlpha = Math.min(1, p.life * 3); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c;
+          ctx.beginPath(); p.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x * p.s, y * p.s) : ctx.moveTo(x * p.s, y * p.s))); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(-p.s * 0.4, -p.s * 0.4, p.s * 0.35, p.s * 0.2);
+        }
+        ctx.restore();
       }
-      confettiRun = alive && !$('#report').hidden ? requestAnimationFrame(tick) : null;
-      if (!confettiRun) ctx.clearRect(0, 0, w, h);
+      const pending = timers.length && performance.now() - start < 4500;
+      confettiRun = (alive || pending) && !$('#report').hidden ? requestAnimationFrame(tick) : null;
+      if (!confettiRun) { ctx.clearRect(0, 0, w, h); timers.forEach(clearTimeout); }
     };
     confettiRun = requestAnimationFrame(tick);
   }
@@ -1565,6 +1802,13 @@
       case 'link-button': linkLayer.toggle(); break;
       case 'bridge-retry': await command({ command: 'bridge' }, b); break;
       case 'help-open': $('#help-dialog').showModal(); break;
+      case 'mocap-auto':
+        ui.mocapAuto = !ui.mocapAuto;
+        store.set('mocap-auto', ui.mocapAuto);
+        autoSent = null;
+        syncAuto();
+        renderDock();
+        break;
       case 'count-down': case 'count-up':
         ui.count = Math.min(state.game.max_count || 20, Math.max(1, ui.count + (b.id === 'count-up' ? 1 : -1)));
         store.set('count', ui.count); render(); break;

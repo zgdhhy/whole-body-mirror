@@ -232,3 +232,67 @@ def test_reset_forgets_homes(x2):
     lock.reset()
     assert all(f.home is None and not f.locked for f in lock.feet_state)
     assert not np.any(lock.sway) and not np.any(lock.tilt) and not math.isfinite(lock.gate_err)
+
+
+@pytest.mark.parametrize("knee", [0.0, 1.0, 5.0, 10.0, 25.0, 50.0])
+def test_bent_stand_keeps_the_feet_flat_on_the_floor_and_the_com(x2, knee):
+    """The stand with its knees at ``min_knee_deg``: hip and ankle pitch re-chosen, the feet flat on the floor where
+    the stand's are (floor height, orientation), the COM as far ahead of the ankles, the pelvis upright."""
+    robot, stand = x2
+    bent = ShowSession._stand_pose(SimpleNamespace(robot=robot), knee) if knee else stand
+    lock = FootLock(robot, DT, stand, FootLockCfg())
+    knees = [robot.joint_names.index(f"{s}_knee_joint") for s in ("left", "right")]
+    soft = robot.soft_joint_range[knees[0], 0]  # 6.9 deg: straighter settings are clamped there, not dropped
+    if knee:
+        assert np.allclose(bent.joint_pos[knees], max(math.radians(knee), soft))
+        assert np.all(bent.joint_pos >= robot.soft_joint_range[:, 0] - 1e-9)
+        assert np.all(bent.joint_pos <= robot.soft_joint_range[:, 1] + 1e-9)
+    else:
+        assert np.isclose(bent.joint_pos[knees[0]], 0.669, atol=1e-3)  # the robot's own stand
+    assert np.allclose(bent.root_quat, stand.root_quat)
+    com0, feet0 = _com_feet(lock, stand)
+    com, feet = _com_feet(lock, bent)
+    assert abs((com[0] - feet[:, 0].mean()) - (com0[0] - feet0[:, 0].mean())) < 1e-4
+    assert np.allclose(feet[:, 2], feet0[:, 2], atol=2e-3)  # on the same floor
+    _, quat0 = lock._fk(stand.root_pos, stand.root_quat, stand.joint_pos)
+    _, quat = lock._fk(bent.root_pos, bent.root_quat, bent.joint_pos)
+    assert all(abs(abs(float(a @ b)) - 1) < 1e-8 for a, b in zip(quat, quat0))  # the same (flat) orientation
+    others = [i for i, n in enumerate(robot.joint_names) if not any(k in n for k in ("hip_pitch", "knee", "ankle_pitch"))]
+    assert np.allclose(bent.joint_pos[others], stand.joint_pos[others])
+    straighter = knee < 38.0
+    assert (bent.root_pos[2] > stand.root_pos[2]) == straighter or knee == 0.0
+
+
+def _knees_at(lock: FootLock, stand: Pose, deg: float) -> Pose:
+    """The stand with the pelvis lowered until the knees bend ``deg`` (feet kept): a person seen bent-kneed."""
+    feet, quat = lock._fk(stand.root_pos, stand.root_quat, stand.joint_pos)
+    lo, hi = 0.0, 0.3
+    for _ in range(30):
+        dz = (lo + hi) / 2
+        root = stand.root_pos - np.array([0.0, 0.0, dz])
+        q = stand.joint_pos.copy()
+        for s in range(2):
+            q, _ = lock._solve_leg(s, root, stand.root_quat, q, feet[s], quat[s])
+        knee = math.degrees(min(q[k] for k in lock.knees))
+        lo, hi = (dz, hi) if knee < deg else (lo, dz)
+    return _pose(stand, q, root)
+
+
+def test_straighten_takes_out_the_knees_monocular_bias(x2):
+    """A person standing straight is seen with the knees ~42 deg bent: the robot stands at ``min_knee_deg``; a squat
+    keeps what it bends beyond that (seen 80: 20 + 38)."""
+    robot, stand = x2
+    lock = FootLock(robot, DT, stand, FootLockCfg(min_knee_deg=20.0, balance=False))
+    knee = lambda out: math.degrees(min(out.joint_pos[k] for k in lock.knees))  # noqa: E731
+    seen = _knees_at(lock, stand, 42.0)
+    for _ in range(round(3 / DT)):
+        out = lock(seen)
+    assert abs(knee(out) - 20.0) < 2.0 and lock.drop < 0  # the pelvis raised
+    squat = _knees_at(lock, stand, 80.0)
+    for _ in range(round(3 / DT)):
+        out = lock(squat)
+    assert abs(knee(out) - 58.0) < 4.0
+    off = FootLock(robot, DT, stand, FootLockCfg(min_knee_deg=20.0, balance=False, straighten=False))
+    for _ in range(round(3 / DT)):
+        out = off(seen)
+    assert knee(out) > 38.0  # without it the bias stays

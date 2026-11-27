@@ -122,6 +122,9 @@ class WebApp:
                 control = self.controller
                 with self.stage.lock:
                     simulated += control.clock.advance(elapsed)
+                    if control.camera_reset:  # the robot is back at the origin: the scene as at the start
+                        self.view.reset_follow()
+                        control.camera_reset, control.camera_request = False, True
                     rebuilt = self.view.refresh(self.ghost, control.follow, min(elapsed, .1))
                     self.decorate(rebuilt)
                     if rebuilt and self.frame_on_change:

@@ -220,6 +220,19 @@ class SceneView:
             self.root.position = tuple(-self.follow_offset)
         return rebuilt
 
+    def settled_offset(self) -> np.ndarray:
+        """The scene's follow offset (xy) once following settles: it eases there after a jump, so a view framed with
+        it still holds the actors when the floor stops sliding."""
+        if self._follow_anchor is None or self.display is None:
+            return self.follow_offset[:2].copy()
+        focus = self.display.focus_point()
+        return np.array([focus[0], focus[1]]) - self._follow_anchor[:2]
+
+    def reset_follow(self) -> None:
+        """The scene as at the start: no follow offset; following anchors the actors where they stand now."""
+        self.follow_offset = np.zeros(3)
+        self._follow_anchor = None
+
     def update_follow(self, focus: np.ndarray, follow: bool, dt: float) -> None:
         """Ease the scene offset so the actors' mean root stays at the anchor.
 
@@ -248,7 +261,7 @@ class SceneView:
         if not roots:
             return None
         data = self.display.data
-        points = np.array([data.xpos[b][:2] for b in roots]) - self.follow_offset[:2]
+        points = np.array([data.xpos[b][:2] for b in roots]) - self.settled_offset()  # where they come to rest
         center = points.mean(0)
         headings = []
         for b in roots:

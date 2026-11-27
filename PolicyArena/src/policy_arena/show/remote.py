@@ -211,8 +211,10 @@ class RemoteController(StageController):
                 super().dispatch({'command': 'settings', **local})
             return result
         result = self._forward(payload)
-        if name in ('recenter', 'policy', 'round_start'):
-            self.camera_request = True  # the robot is back at the origin
+        if name in ('recenter', 'round_start'):
+            self.camera_reset = True  # the robot is back at the origin: the view reset onto it
+        elif name == 'policy':
+            self.camera_request = True
         if name == 'round_start' and result and result.get('changed'):
             self.paused = False
         return result

@@ -40,9 +40,9 @@ class Show:
     videos); default: the driver's mode (640x480, a crop of the middle)"""
     perception: Literal["mediapipe", "pear"] = LIVE["perception"]
     """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
-    root_translation: bool = False
+    root_translation: bool = LIVE["root_translation"]
     """follow the person's horizontal movement (monocular depth is noisy; default: the robot stays in place)"""
-    extra_buffer: int = 0
+    extra_buffer: int = LIVE["extra_buffer"]
     """jitter buffer frames on top of the policy's lookahead (0-25, 20 ms each)"""
     lookahead: int = LIVE["lookahead"]
     """frames the stream is delayed for the policy's preview of the future (20 ms each; 0: the policy's whole window,
@@ -60,12 +60,12 @@ class Show:
     """M1: level the person by gravity at the start (com: turn them until the robot's COM is over its feet as in its
     stand; calibrated while the person stands still for ~2 s after appearing, again after each re-zero). auto: com
     without a camera calibration, off with one (--camera-calib: the calibration levels the person already)"""
-    zone: Literal["off", "feet"] = "off"
+    zone: Literal["off", "feet"] = LIVE["zone"]
     """M6: follow only while the person's feet are in a 1 m square centred where they stood at the start (PEAR only);
     out of it, or out of view, for lost_stand_s: the robot goes back to its stand, and re-enters when they return"""
     trigger: Literal["auto", "button", "zone"] = LIVE["trigger"]
     """what starts a round of the show: zone (the page's start button, or a new person standing in the calibrated
-    standing zone ~3.5 s; without a zone file: the button only) | button | auto (no rounds: follow whoever is seen,
+    standing zone ~1.5 s; without a zone file: the button only) | button | auto (no rounds: follow whoever is seen,
     no time limit, a fall resets where the robot fell). A round ends after round_s or with the stop button"""
     round_s: float = LIVE["round_s"]
     """a round's length in seconds (0: until the stop button)"""
@@ -95,7 +95,11 @@ class Show:
     min_knee_deg: float = LIVE["min_knee_deg"]
     """M4: with the foot lock, in double support lower the pelvis until both knees bend at least this much (0: off;
     the knee joint angle, 0 = straight; the thigh-shank inner angle is about 180 minus it). 30: straighter than the
-    robot's own stand (38); was 50, a deeper crouch that stepped less while standing still (plan doc, M4)"""
+    robot's own stand (38); was 50, a deeper crouch that stepped less while standing still (plan doc, M4). The
+    stand the robot waits on bends its knees exactly this much (0: the robot's own stand)"""
+    symmetric: bool = LIVE["symmetric"]
+    """average the policy with its mirror image (symmetry.py): exactly left-right symmetric, without the lean each
+    checkpoint learnt (13k: 2 deg to the left standing); one more inference per step"""
     x2u_python: str | None = None
     """x2ultra's Python (default: $X2U_PYTHON, else x2ultra/.venv-live/bin/python next to this checkout)"""
     heading: Literal["start", "camera"] = LIVE["heading"]
@@ -160,9 +164,9 @@ class Show:
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,
                                 camera_width=self.camera_width, camera_fps=self.camera_fps, loop=self.loop_video,
                                 zone_file=self.zone_file if self.trigger == "zone" else "", zone_tuning=self.zone_tuning,
-                                root_translation=self.root_translation, zone=self.zone, contact="image",
+                                contact="image",
                                 **livecfg.bridge_kwargs(values))
-        show = ShowCfg(**livecfg.show_kwargs(values), extra_buffer=self.extra_buffer)
+        show = ShowCfg(**livecfg.show_kwargs(values))
         stage = stage_cls(ShowStageCfg(layout="overlay", show=show))
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))
         stage.bridge = bridge

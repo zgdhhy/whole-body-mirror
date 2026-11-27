@@ -3,8 +3,11 @@ robot's heading as the game says. Drawn under ``/arena`` so follow mode shifts i
 
 A shattered wall (game.py) is swapped for its pieces: the slab cut into Voronoi cells (denser around where the robot
 hit it), each piece flying off on its own (the wall's speed through the robot, thrown outward from the hit and up,
-spinning), falling, bouncing on the floor and coming to rest; gone after ``DEBRIS_S``. A display only: the pieces
-touch nothing (the robot's knock-back is its own, stage.knock_back)."""
+spinning), falling, bouncing on the floor and coming to rest. The break plays in slow motion first (``SLOW`` of the
+time for ``SLOW_S``, easing back to real time by ``SLOW_END_S``); the pieces lie where they fell for ``DEBRIS_LIFE_S``
+and dissolve, fading, shrinking and sinking into the floor over ``DISSOLVE_S`` (the game waits for them before the next
+wall). A wall that went through passes on behind the robot, fading out (``HIDE_PAST`` .. ``GONE_PAST``). A display only: the pieces touch nothing (the robot's knock-back is its own,
+stage.knock_back)."""
 
 from __future__ import annotations
 
@@ -15,10 +18,16 @@ import numpy as np
 from policy_arena.core.math_utils import quat_from_rotvec, quat_mul
 from policy_arena.play import silhouette as sil
 
-HIDE_PAST = 0.6  # m: the wall disappears this far past the robot (it would stand in front of the camera)
+HIDE_PAST = 0.6  # m: past the robot the wall fades out (it comes towards the camera behind) ...
+GONE_PAST = 2.6  # m: ... and is gone this far past it
 THICKNESS = 0.12
 PIECES = 34  # Voronoi cells: half spread over the wall, half around the hit
-DEBRIS_S = 4.5  # s the pieces stay
+SLOW, SLOW_S, SLOW_END_S = 0.45, 0.5, 1.2  # the break in slow motion: this fraction of the time, then easing back
+DEBRIS_LIFE_S = 2.2  # s the pieces of a shattered wall lie there before dissolving (the game waits for them)
+DISSOLVE_S = 0.8  # s they take to dissolve
+CHIP_S = 1.0  # s the blocks knocked out of a wall the robot went through stay before dissolving
+CHIP_DISSOLVE_S = 0.5  # s they take to dissolve
+CARVE_CM = 4.0  # a knocked-out block a little larger than the overlap (a chunk, not the outline)
 GRAVITY = 9.81
 SEED = 7
 
@@ -82,10 +91,12 @@ def shatter_cells(hole: np.ndarray, impact: tuple[float, float], rng: np.random.
 
 
 class Debris:
-    """The pieces of one shattered wall, stepped on the stage's clock."""
+    """The pieces of one shattered wall, stepped on the stage's clock. ``cells`` (chips): the given pieces of a wall the
+    robot went through, knocked out gently (left behind by the moving wall, dropping), dissolving after ``CHIP_S``."""
 
-    def __init__(self, scene, wall: dict, t0: float):
-        rng = np.random.default_rng(SEED + int(wall["serial"] * 1000) % 1000)
+    def __init__(self, scene, wall: dict, t0: float, cells: list | None = None, name: str = "/arena/play_debris"):
+        rng = np.random.default_rng(SEED + int(wall["serial"] * 1000) % 1000 + (len(cells) if cells else 0))
+        chips = cells is not None
         yaw = wall["yaw"]
         fwd = np.array([math.cos(yaw), math.sin(yaw), 0.0])
         left = np.array([-math.sin(yaw), math.cos(yaw), 0.0])
@@ -94,9 +105,12 @@ class Debris:
         q_wall = np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
         iu, iz = wall.get("impact", (0.0, 1.0))
         travel = -fwd * wall["speed"]  # the wall comes towards the robot (along -fwd)
-        self.t, self.pieces = t0, []
-        self.root = scene.add_frame("/arena/play_debris", show_axes=False)
-        for k, cell in enumerate(shatter_cells(wall["hole"].mask, (iu, iz), rng)):
+        self.t, self.t0, self.pieces = t0, t0, []
+        self.slow = not chips  # a shattering plays in slow motion, chips in real time
+        self.dissolve_s = CHIP_DISSOLVE_S if chips else DISSOLVE_S
+        self.fade_at: float | None = (t0 + CHIP_S) if chips else None  # when the dissolving began
+        self.root = scene.add_frame(name, show_axes=False)
+        for k, cell in enumerate(cells if chips else shatter_cells(wall["hole"].mask, (iu, iz), rng)):
             v, f = wall_mesh(~cell)  # the cell's solid pixels (the mask's "hole" is everything else)
             if not len(v):
                 continue
@@ -107,21 +121,45 @@ class Debris:
             dist = math.hypot(off_u, off_z) + 1e-6
             near = math.exp(-dist / 0.7)
             out = (left * off_u + up * off_z) / dist
-            vel = (travel * (0.7 + 0.4 * rng.random()) - fwd * (2.2 * near + 0.4 * rng.random())  # on through the robot
-                   + out * (1.6 * near + 0.5 * rng.random()) + up * (0.8 + 1.6 * near * rng.random()))
-            spin = rng.normal(size=3)
-            spin *= (2.0 + 7.0 * near * rng.random()) / (np.linalg.norm(spin) + 1e-9)
-            handle = scene.add_frame(f"/arena/play_debris/p{k}", show_axes=False, position=tuple(pos), wxyz=tuple(q_wall))
-            scene.add_mesh_simple(f"/arena/play_debris/p{k}/mesh", v, f, color=sil.WALL_RGB, flat_shading=True,
-                                  cast_shadow=True, receive_shadow=False)
+            if chips:  # a block the robot hit: knocked back the way the wall came, up a little, tumbling, dropping
+                vel = fwd * (0.8 + 0.6 * rng.random()) + left * rng.normal(0, 0.25) + up * (0.6 + 0.6 * rng.random())
+                spin = rng.normal(size=3)
+                spin *= (3.0 + 3.0 * rng.random()) / (np.linalg.norm(spin) + 1e-9)
+            else:
+                vel = (travel * (0.7 + 0.4 * rng.random()) - fwd * (2.2 * near + 0.4 * rng.random())  # on through the robot
+                       + out * (1.6 * near + 0.5 * rng.random()) + up * (0.8 + 1.6 * near * rng.random()))
+                spin = rng.normal(size=3)
+                spin *= (2.0 + 7.0 * near * rng.random()) / (np.linalg.norm(spin) + 1e-9)
+            handle = scene.add_frame(f"{name}/p{k}", show_axes=False, position=tuple(pos), wxyz=tuple(q_wall))
+            mesh = scene.add_mesh_simple(f"{name}/p{k}/mesh", v, f, color=sil.WALL_RGB, flat_shading=True,
+                                         cast_shadow=True, receive_shadow=False)
             low = float(-v[:, 2].min())  # how far the piece reaches below its middle (its rest height, roughly)
-            self.pieces.append({"h": handle, "p": pos, "v": vel, "q": q_wall, "w": spin, "low": max(low * 0.6, THICKNESS / 2),
-                                "rest": False})
+            self.pieces.append({"h": handle, "m": mesh, "p": pos, "v": vel, "q": q_wall, "w": spin,
+                                "low": max(low * 0.6, THICKNESS / 2), "rest": False})
+
+    def fade(self, t: float) -> None:
+        """Start dissolving (the next wall is here, or the round is long over)."""
+        if self.fade_at is None:
+            self.fade_at = t
 
     def step(self, t: float) -> bool:
-        """Advance to the stage time ``t``; False when the pieces are gone."""
+        """Advance to the stage time ``t``; False when the pieces are gone (dissolved)."""
         dt = min(max(t - self.t, 0.0), 0.1)
         self.t = t
+        age = t - self.t0
+        if self.slow:
+            dt *= SLOW if age < SLOW_S else SLOW + (1 - SLOW) * min(1.0, (age - SLOW_S) / (SLOW_END_S - SLOW_S))
+        if self.fade_at is not None and t >= self.fade_at:
+            k = min(1.0, (t - self.fade_at) / self.dissolve_s)
+            if k >= 1.0:
+                return False
+            for piece in self.pieces:
+                piece["m"].opacity = float(1.0 - k)
+                piece["m"].scale = float(1.0 - 0.7 * k)
+                p = piece["p"].copy()
+                p[2] -= 0.25 * k
+                piece["h"].position = tuple(float(x) for x in p)
+            return True
         for piece in self.pieces:
             if piece["rest"] or dt == 0:
                 continue
@@ -151,7 +189,10 @@ class WallView:
         self.shown_id = None
         self.debris: Debris | None = None
         self.debris_for = None  # the wall (id, serial) the debris came from
-        self.debris_until = 0.0
+        self.carved = None  # what has been knocked out of the shown wall (the hits so far)
+        self.chips: list[Debris] = []  # the pieces knocked out of walls the robot went through
+        self.chip_n = 0
+        self.knocked_for = None  # the wall (id, serial) its blocks were knocked out of
 
     def _clear(self) -> None:
         if self.mesh is not None:
@@ -168,33 +209,59 @@ class WallView:
         scene = self.server.scene
         if rebuilt or self.frame is None:
             self.frame = scene.add_frame("/arena/play_wall", show_axes=False, visible=False)
-            self.mesh, self.shown_id, self.debris = None, None, None
+            self.mesh, self.shown_id, self.debris, self.chips = None, None, None, []
         w = stage.game.wall
         key = (w["id"], w["serial"]) if w is not None else None
         if w is not None and w.get("shattered") and self.debris_for != key:  # it just broke: pieces instead of the wall
             self._clear_debris()
             self.debris = Debris(scene, w, stage.time)
-            self.debris_for, self.debris_until = key, stage.time + DEBRIS_S
-        if self.debris is not None:
-            if stage.time >= self.debris_until or stage.time < self.debris.t - 1.0:
+            self.debris_for = key
+        d = self.debris
+        if d is not None:
+            if stage.time < d.t - 1.0:  # the stage went back (a reset clock): gone at once
                 self._clear_debris()
             else:
-                self.debris.step(stage.time)
-        visible = w is not None and w["pos"] > -HIDE_PAST and not w.get("shattered")
+                if stage.time - d.t0 >= DEBRIS_LIFE_S:
+                    d.fade(stage.time)
+                if not d.step(stage.time):
+                    self._clear_debris()
+        self.chips = [c for c in self.chips if c.step(stage.time) or c.remove()]  # dissolved ones gone
+        visible = w is not None and w["pos"] > -GONE_PAST and not w.get("shattered")
         if not visible:
             if self.frame.visible:
                 self.frame.visible = False
             return
         if self.shown_id != key:
             self._clear()
+            self.carved = np.zeros_like(w["hole"].mask)
             v, f = wall_mesh(w["hole"].mask)
             self.mesh = scene.add_mesh_simple("/arena/play_wall/mesh", v, f, color=sil.WALL_RGB, flat_shading=True,
                                               cast_shadow=True, receive_shadow=True)
             self.shown_id = key
+        knock = w.get("knock")
+        if knock and self.knocked_for != key:  # just hit: the overlapping blocks knocked out, the wall goes on with the gaps
+            self.knocked_for = key
+            blocks, taken = [], w["hole"].mask.copy()
+            for m in knock:
+                block = sil.dilate(m, CARVE_CM) & ~taken  # a part's block (not again what another part took)
+                if block.sum() > 30:
+                    blocks.append(block)
+                    taken |= block
+            if blocks:
+                self.carved = taken & ~w["hole"].mask
+                v, f = wall_mesh(taken)
+                self.mesh = scene.add_mesh_simple("/arena/play_wall/mesh", v, f, color=sil.WALL_RGB, flat_shading=True,
+                                                  cast_shadow=True, receive_shadow=True)
+                self.chip_n += 1
+                self.chips.append(Debris(scene, w, stage.time, cells=blocks, name=f"/arena/play_chips{self.chip_n}"))
         yaw = w["yaw"]
         c = np.array([math.cos(yaw), math.sin(yaw)])
         xy = w["origin"] + c * w["pos"]
         self.frame.position = (float(xy[0]), float(xy[1]), 0.0)
         self.frame.wxyz = (math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2))
+        past = -w["pos"] - HIDE_PAST  # passing on: fading out towards the camera
+        opacity = None if past <= 0 else max(0.0, 1.0 - past / (GONE_PAST - HIDE_PAST))
+        if self.mesh is not None and self.mesh.opacity != opacity:
+            self.mesh.opacity = opacity
         if not self.frame.visible:
             self.frame.visible = True

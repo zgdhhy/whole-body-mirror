@@ -924,7 +924,12 @@
   });
   configPanel.addEventListener('click', async (event) => {
     const button = event.target.closest('button');
-    if (!button || button.disabled) return;
+    if (!button) {  // anywhere else on a setting's row (its blank middle, the slider's value) selects it
+      const row = event.target.closest('.cfg-row');
+      if (row) cfgSelect(row.dataset.key);
+      return;
+    }
+    if (button.disabled) return;
     const data = button.dataset;
     if (data.cfgSelect) cfgSelect(data.cfgSelect);
     else if (data.cfgGroup) {

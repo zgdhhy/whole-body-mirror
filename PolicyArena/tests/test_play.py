@@ -93,6 +93,13 @@ class FakeStage:
         self.calls.append("knock")
         self.push = push
 
+    def hold(self, reason):
+        self.calls.append("hold")
+
+    def push_back(self, direction, impulse):
+        self.calls.append("push")
+        self.pushed = (direction, impulse)
+
 
 def play_one(agent, s, store, hole_id, qpos) -> dict:
     from policy_arena.play.game import Game
@@ -115,6 +122,7 @@ def play_one(agent, s, store, hole_id, qpos) -> dict:
     assert game.state == "done"
     assert st.calls[0] == "begin" and st.calls.count("reset") == 1 and st.calls[-1] == "end"  # reset after the wall
     assert st.calls.index("end") < st.calls.index("reset")  # the last wall: the round over before the reset
+    assert ("hold" in st.calls) != ("push" in st.calls)  # held after the contact: still (clean) or pushed (a graze)
     return game.results[0]
 
 
@@ -214,7 +222,7 @@ def test_ranked_round_report(tmp_path, robot_sil):
 
 
 def test_shatter(tmp_path, robot_sil):
-    """A third or more of the robot out of the hole at the contact: the wall shatters at once, scored by that pose,
+    """A quarter or more of the robot out of the hole at the contact: the wall shatters at once, scored by that pose,
     the robot knocked back along the wall's travel instead of reset."""
     from policy_arena.play import silhouette as sil
     from policy_arena.play.game import SHATTER_FIT, Game
@@ -250,15 +258,14 @@ def test_shatter(tmp_path, robot_sil):
     assert game.report["shattered"] == 1
 
 
-def test_wall_aims_at_robot(tmp_path, robot_sil):
-    """A far wall keeps coming straight at the robot (it moved and turned after the wall appeared); a near one does not."""
+def test_wall_in_the_camera_frame(tmp_path, robot_sil):
+    """Walls come along the camera's frame (+x, through the origin), wherever the robot stands or faces."""
     import math
 
     import mujoco
 
-    from policy_arena.core.math_utils import yaw_of
     from policy_arena.play import silhouette as sil
-    from policy_arena.play.game import AIM_DIST, Game
+    from policy_arena.play.game import FORWARD_YAW, Game
     from policy_arena.play.holes import HoleStore
 
     agent, s = robot_sil
@@ -266,30 +273,220 @@ def test_wall_aims_at_robot(tmp_path, robot_sil):
     figure = sil.rasterize(s.polygons(s.pose(sil.canonical_qpos(agent.robot, q)), (0, 0), 0.0)[0])
     store = HoleStore(tmp_path)
     hid = store.save("easy", q, figure, 5.0, agent.robot.name, name="a")
-    st = FakeStage(agent, s, store, q)
+    moved = q.copy()
+    moved[:2] = [0.6, -0.4]
+    moved[3:7] = [math.cos(0.25), 0, 0, math.sin(0.25)]  # the robot off the origin and turned
+    st = FakeStage(agent, s, store, moved)
     game = Game(st)
     game.start(store, hole=hid, speed="slow")
-    st.time += 0.02
-    game.tick(0.02)
+    for _ in range(100):
+        st.time += 0.02
+        game.tick(0.02)
     w = game.wall
-    assert w is not None and np.allclose(w["origin"], q[:2])
-
-    def move(x, y, yaw):
-        agent.data.qpos[:2] = [x, y]
-        agent.data.qpos[3:7] = [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]
-        mujoco.mj_kinematics(agent.robot.model, agent.data)
-
-    move(0.6, -0.4, 0.5)
-    for _ in range(100):  # 2 s, still far
-        st.time += 0.02
-        game.tick(0.02)
-    assert w["pos"] > AIM_DIST and np.allclose(w["origin"], [0.6, -0.4], atol=1e-3) and abs(w["yaw"] - 0.5) < 1e-3
-    while w["pos"] > AIM_DIST - 0.5:
-        st.time += 0.02
-        game.tick(0.02)
-    move(1.5, 1.0, -0.3)  # near: the line stays
+    assert w is not None and np.allclose(w["origin"], 0) and w["yaw"] == FORWARD_YAW
+    agent.data.qpos[:2] = [1.5, 1.0]
+    mujoco.mj_kinematics(agent.robot.model, agent.data)
     for _ in range(10):
         st.time += 0.02
         game.tick(0.02)
-    assert np.allclose(w["origin"], [0.6, -0.4], atol=1e-3) and abs(w["yaw"] - 0.5) < 1e-3
-    assert abs(yaw_of(agent.robot.root_quat(agent.data)) + 0.3) < 1e-6
+    assert np.allclose(w["origin"], 0) and w["yaw"] == FORWARD_YAW
+
+
+def test_debris_lingers_then_dissolves():
+    """A shattered wall's pieces: the break in slow motion, the pieces lying where they fell until the next wall, then
+    dissolving (fading, shrinking) and gone."""
+    from types import SimpleNamespace
+
+    from policy_arena.play import scene as sc
+    from policy_arena.play import silhouette as sil
+
+    class Node(SimpleNamespace):
+        def remove(self):
+            self.removed = True
+
+    class Scene:
+        def __init__(self):
+            self.nodes = []
+
+        def add_frame(self, name, **kw):
+            node = Node(name=name, removed=False, opacity=None, scale=1.0, **kw)
+            self.nodes.append(node)
+            return node
+
+        add_mesh_simple = lambda self, name, v, f, **kw: self.add_frame(name)
+
+    mask = np.zeros((sil.ROWS, sil.COLS), bool)
+    mask[60:200, 120:180] = True
+    hole = SimpleNamespace(mask=mask)
+    wall = {"id": "easy/a", "serial": 1.0, "hole": hole, "origin": np.zeros(2), "yaw": 0.0, "pos": 0.0, "speed": 1.2,
+            "shattered": True, "impact": (0.0, 1.0)}
+    scene = Scene()
+    d = sc.Debris(scene, wall, 0.0)
+    assert d.pieces
+    first = d.pieces[0]["p"].copy()
+    d.step(0.1)  # slow motion: the first tenth of a second moves the pieces less than real time would
+    moved_slow = np.linalg.norm(d.pieces[0]["p"] - first)
+    assert moved_slow < np.linalg.norm(d.pieces[0]["v"]) * 0.1 + 0.05
+    t = 0.1
+    while t < 12.0:  # no next wall: they stay, at rest on the floor
+        t += 0.05
+        assert d.step(t)
+    assert all(p["rest"] for p in d.pieces)
+    d.fade(t)
+    t += sc.DISSOLVE_S / 2
+    assert d.step(t) and 0.0 < d.pieces[0]["m"].opacity < 1.0 and d.pieces[0]["m"].scale < 1.0
+    t += sc.DISSOLVE_S
+    assert not d.step(t)  # dissolved: the view removes them
+
+
+def test_recordings_go_to_their_page_folder(tmp_path, monkeypatch):
+    """Each page's camera recordings in a folder of its own (recordings/热身, 游玩, 采集), named by the start time."""
+    import asyncio
+    import json
+
+    from aiohttp import web
+    from aiohttp.test_utils import make_mocked_request
+
+    from policy_arena.play import web as pw
+
+    async def fake_save(request):  # the show's MP4 conversion: a file in recordings/
+        f = tmp_path / "camera-x.mp4"
+        f.write_bytes(b"mp4")
+        return web.json_response({"ok": True, "path": str(f)})
+
+    monkeypatch.setattr(pw, "save_recording", fake_save)
+
+    def post(kind):
+        request = make_mocked_request("POST", f"/api/play/recordings?started=2026-11-26T02:42:13.000Z&kind={kind}")
+        return asyncio.run(pw.save_game_recording(request))
+
+    for kind, folder in pw.RECORDING_FOLDERS.items():
+        saved = json.loads(post(kind).text)
+        path = Path(saved["path"])
+        assert saved["folder"] == folder and path.parent == tmp_path / folder and path.exists()
+        assert path.name.endswith(".mp4") and path.name.startswith("2026-11-26_")
+    again = Path(json.loads(post("game").text)["path"])  # the same second again: -2
+    assert again.stem.endswith("-2") and again.parent == tmp_path / "游玩"
+    assert post("nope").status == 400
+
+
+def test_push_back_on_a_partial_hit(tmp_path, robot_sil):
+    """Through the hole with the arms out (not enough to shatter): pushed back at the contact, gently (PUSH_MIN ..
+    PUSH_MAX along the wall's travel), and reset only after the result (it staggers meanwhile)."""
+    from policy_arena.play import silhouette as sil
+    from policy_arena.play.game import PUSH_MAX, PUSH_MIN, Game
+    from policy_arena.play.holes import HoleStore
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    store = HoleStore(tmp_path)
+    figure = sil.rasterize(s.polygons(s.pose(sil.canonical_qpos(agent.robot, q)), (0, 0), 0.0)[0])
+    hid = store.save("normal", q, figure, 4.0, agent.robot.name, name="stand")
+    arms = q.copy()
+    adr = agent.robot.model.jnt_qposadr
+    for name, value in (("left_shoulder_roll_joint", 0.5), ("right_shoulder_roll_joint", -0.5)):
+        arms[adr[agent.robot.model.joint("robot/" + name).id]] = value
+    st = FakeStage(agent, s, store, arms)
+    game = Game(st)
+    game.start(store, hole=hid, speed="fast")
+    for _ in range(2000):
+        st.time += 0.02
+        game.tick(0.02)
+        if game.results:
+            break
+    r = game.results[0]
+    assert not r["shattered"] and r["score"] < 100
+    assert "push" in st.calls and "knock" not in st.calls
+    direction, impulse = st.pushed
+    assert PUSH_MIN <= impulse <= PUSH_MAX and direction[0] < -0.99  # back along the wall's travel (-x)
+    assert "reset" not in st.calls  # not yet: the robot staggers through the result
+    for _ in range(300):
+        st.time += 0.02
+        game.tick(0.02)
+        if "reset" in st.calls:
+            break
+    assert "reset" in st.calls
+
+
+def test_hit_parts_knocked_out_of_the_wall():
+    """At the contact the overlapping blocks (one per body part, game.py's ``knock``) are knocked out of the wall at
+    once (the mesh rebuilt with them open), dropping as whole blocks that dissolve; the wall goes on."""
+    from types import SimpleNamespace
+
+    from policy_arena.play import scene as sc
+    from policy_arena.play import silhouette as sil
+
+    class Node(SimpleNamespace):
+        def remove(self):
+            self.removed = True
+
+    class Scene:
+        def __init__(self):
+            self.meshes = []
+
+        def add_frame(self, name, **kw):
+            return Node(name=name, removed=False, visible=kw.get("visible", True), opacity=None, scale=1.0, position=None, wxyz=None)
+
+        def add_mesh_simple(self, name, v, f, **kw):
+            self.meshes.append(name)
+            return self.add_frame(name)
+
+    scene = Scene()
+    view = sc.WallView(SimpleNamespace(scene=scene))
+    mask = np.zeros((sil.ROWS, sil.COLS), bool)
+    mask[60:200, 120:180] = True
+    wall = {"id": "easy/a", "serial": 1.0, "hole": SimpleNamespace(mask=mask), "origin": np.zeros(2), "yaw": 0.0,
+            "pos": 0.0, "speed": 1.2}
+    stage = SimpleNamespace(game=SimpleNamespace(wall=wall, state="running"), time=0.0)
+    view.update(stage, rebuilt=True)
+    walls = scene.meshes.count("/arena/play_wall/mesh")
+    arm, leg = np.zeros_like(mask), np.zeros_like(mask)
+    arm[100:130, 90:120] = True
+    leg[200:230, 140:160] = True
+    wall["knock"] = [arm, leg]  # the contact: two parts on the wall
+    stage.time = 0.04
+    view.update(stage, rebuilt=False)
+    assert scene.meshes.count("/arena/play_wall/mesh") == walls + 1 and view.carved[110, 100] and view.carved[215, 150]
+    assert len(view.chips) == 1 and len(view.chips[0].pieces) == 2 and view.frame.visible  # two blocks; the wall goes on
+    stage.time = 0.08
+    view.update(stage, rebuilt=False)  # once only
+    assert scene.meshes.count("/arena/play_wall/mesh") == walls + 1
+    while stage.time < sc.CHIP_S + sc.CHIP_DISSOLVE_S + 1:
+        stage.time += 0.05
+        view.update(stage, rebuilt=False)
+    assert not view.chips  # dissolved
+
+
+def test_judged_at_the_contact(tmp_path, robot_sil):
+    """The wall is judged at the contact: the score and the page's outline are that pose's, whatever the robot does
+    after (staggering, flying)."""
+    import mujoco
+
+    from policy_arena.play import silhouette as sil
+    from policy_arena.play.game import Game
+    from policy_arena.play.holes import HoleStore
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    store = HoleStore(tmp_path)
+    figure = sil.rasterize(s.polygons(s.pose(sil.canonical_qpos(agent.robot, q)), (0, 0), 0.0)[0])
+    hid = store.save("normal", q, figure, 4.0, agent.robot.name, name="stand")
+    st = FakeStage(agent, s, store, q)
+    game = Game(st)
+    game.start(store, hole=hid, speed="fast")
+    for _ in range(2000):
+        st.time += 0.02
+        game.tick(0.02)
+        if game.results:
+            break
+    r = dict(game.results[0])
+    frozen = game.view["polys"]
+    adr = agent.robot.model.jnt_qposadr
+    for name, value in (("left_shoulder_roll_joint", 1.4), ("right_shoulder_roll_joint", -1.4)):  # arms flung out after
+        agent.data.qpos[adr[agent.robot.model.joint("robot/" + name).id]] = value
+    mujoco.mj_kinematics(agent.robot.model, agent.data)
+    for _ in range(20):
+        st.time += 0.02
+        game.tick(0.02)
+    assert game.results[0]["score"] == r["score"] and game.results[0]["hit_cm2"] == r["hit_cm2"] and r["score"] >= 99
+    assert game.view["polys"] == frozen  # the outline stays the contact's

@@ -85,6 +85,8 @@ class Item:
             return value
         if self.kind == "choice":
             values = [c[0] for c in self.choices]
+            if type(value) is bool:  # YAML 1.1 reads an unquoted off / on as false / true
+                value = "on" if value else "off"
             if value in values:
                 return values[values.index(value)]
             if self.key == "camera_calib" and isinstance(value, str) and value and Path(value).expanduser().is_file():
@@ -169,14 +171,38 @@ ITEMS = (
                "in long holds).", "原样跟随重定向：单目把腿的前后估错，站着也会一直往前迈、漂移。",
                "Follows the retargeting as is: the legs' depth is misjudged and the robot keeps stepping forward."),
          sub="stand"),
-    Item("min_knee_deg", "motion", "shaping", "number", 30.0, "live", T("最小屈膝", "Minimum knee bend"),
-         T("双脚站时压低骨盆，让两个膝盖至少弯这么多。人站立时腿接近伸直，而策略跟不住直腿站立。",
-           "On two feet the pelvis is lowered until both knees bend at least this much: people stand on nearly "
-           "straight legs, which the policies cannot hold."),
+    Item("min_knee_deg", "motion", "shaping", "number", 30.0, "live", T("站立屈膝", "Standing knee bend"),
+         T("人站直时机器人膝盖弯多少。单目会把站直的人看成膝盖弯 40° 左右，这里先减掉这个偏差（按这个人站着时的样子"
+           "自动学习），再让膝盖对准这个角度；下蹲按比站立多弯的部分保留。策略跟不住完全伸直的腿。",
+           "How far the robot's knees bend while the person stands straight. A standing person is seen with the knees "
+           "~40 deg bent: that bias is taken out (learned from how this person is seen standing) and the knees go to "
+           "this angle; a squat keeps what it bends beyond standing. The policies cannot hold straight legs."),
          updown("蹲得更低更稳、迈步更少，但看起来像半蹲。", "Lower and steadier with fewer steps, but looks like a "
-                "half squat.", "腿更直更像人，但更容易小碎步；低于 20° 明显变差。", "Straighter and more human, but "
-                "more small steps; clearly worse below 20 deg.", "不压低骨盆。", "No knee bend."),
+                "half squat.", "腿更直更像人站立，但更容易小碎步；低于 20° 明显变差。", "Straighter and more like "
+                "standing, but more small steps; clearly worse below 20 deg.", "不调整：膝盖按识别结果（站直也弯约 40°）。",
+                "No change: the knees as seen (~40 deg bent even standing straight)."),
          min=0.0, max=50.0, step=1.0, unit="°", zero=T("关闭", "Off"), sub="stand"),
+    Item("symmetric", "motion", "policy", "bool", True, "live", T("对称推理", "Symmetric policy"),
+         T("每步把镜像后的观测也送进策略一次，两次动作镜像平均：策略严格左右对称。训练时没有对称约束，每个检查点都"
+           "带着自己的左右偏向（13k 站着向左倾约 2°、重心偏 4 cm，在训练环境里也一样）。",
+           "Each step the policy also sees the mirrored observation and the two actions are averaged mirrored: the "
+           "policy is exactly left-right symmetric. Trained without a symmetry term, every checkpoint has its own "
+           "lean (13k: 2 deg to the left standing, the COM 4 cm off, in the training environment too)."),
+         onoff("站正（左倾 2° → 0.03°），跟踪回报略升（0.818 → 0.834）；推理算两次。",
+               "Upright (2 deg -> 0.03 deg), tracking return slightly up (0.818 -> 0.834); two inferences a step.",
+               "策略原样输出，带着它学到的左右偏向。", "The policy as trained, with its learnt lean."),
+         sub="stand"),
+    Item("root_translation", "motion", "retarget", "bool", True, "bridge", T("跟随走动", "Follow walking"),
+         T("人在画面里走动时，机器人是否跟过去。站着做动作时两者都是原地跟随；策略看不到位置，跟随靠生成的标准步子"
+           "（先移重心再迈步），每走一对步子按机器人的位置重新瞄准。",
+           "Whether the robot goes after the person walking about. Standing, both follow in place; the policy does not "
+           "see positions, so it walks on generated steps (the weight over first), re-aimed after each pair."),
+         onoff("人走几步，机器人跟着迈过去（真实走路录像上平均相距 25 cm，原地 38 cm）；踢腿不会被当成走动。"
+               "单目深度误差约 15 cm。", "A few steps of the person, and the robot steps after them (25 cm apart on "
+               "average on a real walk, 38 in place); kicks are not taken for walking. ~15 cm monocular depth error.",
+               "原地表演：人走开机器人不动。两种都会在机器人漂离超过 25 cm、人站稳时自己走回去。",
+               "In place: the robot stays when the person walks off. Either way a robot that drifted 25 cm walks back "
+               "while the person stands still."), sub="stand"),
     # ------------------------------------------------------------------------------------------------ motion: moves
     Item("kick_assist", "motion", "shaping", "bool", True, "live", T("踢腿辅助", "Kick assist"),
          T("让抬腿、踢腿这类动作做得出来：参考要抬脚时先把重心移到另一只脚上（抬脚门控），落脚时把脚收回原位垂直落下"
@@ -219,11 +245,17 @@ ITEMS = (
                        "Low latency: smooths with what has arrived and again when the rest comes; no delay, the "
                        "newest frames are noisier.")},
          choices=(("legacy", "标准", "Standard"), ("preview", "低时延", "Fast"))),
+    Item("extra_buffer", "latency", "shaping", "number", 0, "live", T("抗抖缓冲", "Jitter buffer"),
+         T("在前瞻之外再多缓冲几帧，应对动捕或网络卡顿。", "Extra frames buffered beyond the lookahead, against stalls."),
+         updown("卡顿时不容易断流，但每帧多 20 ms 延迟。", "Fewer underruns in a stall, 20 ms more delay per frame.",
+                "延迟最低；卡顿时可能缓冲不足。", "Lowest delay; a stall can run the buffer dry.", "不额外缓冲。",
+                "No extra buffer."),
+         min=0.0, max=25.0, step=1.0, unit="frames"),
     # ------------------------------------------------------------------------------------------------- flow, safety
     Item("trigger", "flow", "policy", "choice", "zone", "bridge", T("回合触发", "Round trigger"),
          T("什么启动一回合表演。", "What starts a round of the show."),
-         {"zone": T("新的人在站位区站稳约 3.5 秒自动开始，也可以按开始按钮（需要站位标定）。",
-                    "A new person standing in the zone ~3.5 s starts it, or the start button (needs the zone "
+         {"zone": T("新的人进入站位区约 1.5 秒自动开始，也可以按开始按钮（需要站位标定）。",
+                    "A new person in the zone ~1.5 s starts it, or the start button (needs the zone "
                     "calibration)."),
           "button": T("只用页面上的开始按钮。", "The page's start button only."),
           "auto": T("不分回合：一直跟随看到的人，没有时间限制；跌倒后原地复位。",
@@ -243,6 +275,14 @@ ITEMS = (
                 "Back sooner and safer, but a brief occlusion interrupts.", "一直保持最后的姿势。",
                 "Hold the last pose."),
          min=0.0, max=5.0, step=0.5, unit="s", zero=T("保持", "Hold")),
+    Item("zone", "flow", "mocap", "choice", "off", "bridge", T("区域守卫", "Zone guard"),
+         T("人走出开场位置为中心的 1 m 方框，或双脚长时间离地，就把帧标为无效，机器人回站姿（仅 PEAR）。",
+           "A person leaving the 1 m square around where they started, or off the floor too long, makes the frames "
+           "invalid and the robot goes back to its stand (PEAR only)."),
+         {"feet": T("出界就停止跟随；单目深度方向余量只有几厘米，可能误触发。",
+                    "Stops following out of the square; depth leaves only a few cm of margin and can trip it."),
+          "off": T("不判断出界（推荐）。", "No zone check (recommended).")},
+         choices=(("off", "关闭", "Off"), ("feet", "按双脚", "By the feet"))),
     # ------------------------------------------------------------------- the side panels' choices (saved, not shown)
     Item("perception", "", "mocap", "choice", "pear", "bridge", T("姿态估计", "Pose model"), T("", ""),
          choices=(("pear", "PEAR", "PEAR"), ("mediapipe", "MediaPipe", "MediaPipe")), panel=False),
@@ -253,18 +293,17 @@ KEYS = tuple(BY_KEY)
 
 # Where each value goes: BridgeOptions field (x2ultra's process) or ShowCfg field (the session).
 BRIDGE_FIELDS = {"camera_calib": "camera_calib", "level": "level", "floor": "floor", "heading": "heading",
-                 "perception": "perception"}
-SESSION_FIELDS = {"foot_lock": "foot_lock", "min_knee_deg": "foot_min_knee_deg", "foot_swing_gain": "foot_swing_gain",
+                 "root_translation": "root_translation", "zone": "zone", "perception": "perception"}
+SESSION_FIELDS = {"foot_lock": "foot_lock", "min_knee_deg": "foot_min_knee_deg", "symmetric": "symmetric", "foot_swing_gain": "foot_swing_gain",
                   "lookahead": "lookahead", "smoothing": "smoothing", "latency_mode": "latency_mode",
-                  "trigger": "trigger", "round_s": "round_s", "lost_stand_s": "lost_stand_s"}
+                  "extra_buffer": "extra_buffer", "trigger": "trigger", "round_s": "round_s", "lost_stand_s": "lost_stand_s"}
 # Kick assist: one switch for three foot-lock mechanisms (their values when on: ShowCfg's defaults).
 KICK_ON = {"foot_gate": True, "foot_retract_h": 0.12, "foot_home_radius": 0.20}
 KICK_OFF = {"foot_gate": False, "foot_retract_h": 0.0, "foot_home_radius": 0.0}
 # Settings the panel had before 2026-11-27; a saved file may still hold them: dropped silently, foot_gate kept as the
-# kick assist. They run at fixed values now (ShowCfg / BridgeOptions defaults; root_translation, zone and extra_buffer
-# remain command-line options of arena show).
+# kick assist. They run at fixed values now (ShowCfg / BridgeOptions defaults).
 RETIRED = {"level_still", "level_track_s", "level_max_deg", "foot_balance", "foot_square", "foot_settle", "contact",
-           "root_translation", "foot_retract_h", "foot_home_radius", "extra_buffer", "keypoint_smoothing", "zone",
+           "foot_retract_h", "foot_home_radius", "keypoint_smoothing",
            "entry_blend_s", "fall_pause_s", "foot_gate"}
 
 
@@ -332,13 +371,22 @@ def load(path: Path | None = None) -> dict:
     return values
 
 
+YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null", "~"}  # strings YAML reads as others
+
+
 def _yaml(value) -> str:
     if value is True or value is False:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return f"{value:g}" if isinstance(value, float) else str(value)
     text = str(value)
-    return text if text and all(c.isalnum() or c in "_-./" for c in text) else '"' + text.replace('"', '\\"') + '"'
+    plain = text and all(c.isalnum() or c in "_-./" for c in text) and text.lower() not in YAML_WORDS
+    try:
+        float(text)
+        plain = False  # a string that reads back as a number
+    except ValueError:
+        pass
+    return text if plain else '"' + text.replace('"', '\\"') + '"'
 
 
 def dump(values: dict) -> str:

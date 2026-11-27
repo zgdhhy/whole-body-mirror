@@ -28,12 +28,11 @@ from typing import ClassVar
 import numpy as np
 from aiohttp import WSMsgType, web
 
-from policy_arena.core.math_utils import yaw_of
 from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.ui.webapp import WebApp
 from policy_arena.play import silhouette as sil
-from policy_arena.play.game import figure_from_qpos
+from policy_arena.play.game import FORWARD_YAW, figure_from_qpos
 from policy_arena.play.holes import LEVELS, png_bytes
 from policy_arena.play.scene import WallView
 from policy_arena.play.stage import PlayStage
@@ -91,9 +90,9 @@ class PlayController(StageController):
         st = self.play
         if name == 'play':
             self.clock.toggle()
-        elif name == 'recenter':
+        elif name == 'recenter':  # the robot back at the origin, the follow offset dropped, then the view onto it
             st.recenter()
-            self.camera_request = True
+            self.camera_reset = True
         elif name == 'cameras':
             self.cameras = list_cameras()
             return {'ok': True, 'cameras': self.cameras}
@@ -124,6 +123,8 @@ class PlayController(StageController):
             st.mocap_pause()
         elif name == 'mocap_stop':
             st.mocap_stop()
+        elif name == 'mocap_auto':  # the warm-up's auto start: the page's switch on and the warm-up page shown
+            st.set_mocap_auto(bool(payload.get('on')))
         elif name == 'capture_start':
             if st.game.state == 'running':
                 st.game.stop()
@@ -204,7 +205,7 @@ def play_snapshot(st: PlayStage, controller: PlayController, bridge: BridgeProce
                     'delay_ms': s.delay_ms, 'round': s.round} if s else None,
         'bridge': bridge.snapshot(), 'cameras': controller.cameras, 'perceptions': list(PERCEPTIONS),
         'game': st.game.snapshot(), 'game_serial': st.game.games, 'capture': st.capture.snapshot(),
-        'mocap': st.mocap_snapshot(), 'knocked': st.knocked,
+        'mocap': st.mocap_snapshot(), 'knocked': st.knocked, 'held': held_kind(st),
         'holes': st.holes.items, 'levels': list(LEVELS), 'holes_dir': str(st.holes.root),
         'ranked': ranked_snapshot(st),
         'wall': {'rows': sil.ROWS, 'cols': sil.COLS, 'res': sil.RES}, 'max_dilate_cm': MAX_DILATE_CM,
@@ -212,18 +213,36 @@ def play_snapshot(st: PlayStage, controller: PlayController, bridge: BridgeProce
     })
 
 
+# The page's camera recordings, one folder per page under recordings/ (``kind``: the page that recorded it).
+RECORDING_FOLDERS = {'mocap': '热身', 'game': '游玩', 'capture': '采集'}
+
+
 async def save_game_recording(request: web.Request) -> web.Response:
-    """A game's camera recording: converted to MP4 as the show's (recordings/), then named by its start time, local
-    (``2026-11-26_10-42-13.mp4``; ``-2``, ``-3`` ... when taken)."""
+    """A camera recording of one of the page's three pages (``kind``: mocap | game | capture): converted to MP4 as the
+    show's (recordings/), then moved into that page's folder (recordings/热身, 游玩, 采集) and named by its start time,
+    local (``2026-11-26_10-42-13.mp4``; ``-2``, ``-3`` ... when taken)."""
+    folder = RECORDING_FOLDERS.get(request.query.get('kind', 'game'))
+    if folder is None:
+        return web.json_response({'ok': False, 'error': 'kind: mocap | game | capture'}, status=400)
     saved = json.loads((await save_recording(request)).text)
     source = Path(saved['path'])
     started = datetime.strptime(request.query['started'], '%Y-%m-%dT%H:%M:%S.%fZ').replace(tzinfo=timezone.utc).astimezone()
     stem = started.strftime('%Y-%m-%d_%H-%M-%S')
-    target, n = source.with_name(stem + '.mp4'), 2
+    directory = source.parent / folder
+    directory.mkdir(parents=True, exist_ok=True)
+    target, n = directory / (stem + '.mp4'), 2
     while target.exists():
-        target, n = source.with_name(f'{stem}-{n}.mp4'), n + 1
+        target, n = directory / f'{stem}-{n}.mp4', n + 1
     source.replace(target)
-    return web.json_response({'ok': True, 'name': target.name, 'path': str(target)})
+    return web.json_response({'ok': True, 'name': target.name, 'folder': folder, 'path': str(target)})
+
+
+def held_kind(st: PlayStage) -> str | None:
+    """The retargeting cut after a wall, and why (the page's hint): clean | graze | shatter, None when following."""
+    if not st.held:
+        return None
+    w = st.game.wall or {}
+    return 'shatter' if w.get('shattered') else 'graze' if w.get('pushed') else 'clean'
 
 
 def ranked_snapshot(st: PlayStage) -> dict:
@@ -315,15 +334,15 @@ class PlayWeb(WebApp):
             self.view.apply_view(*view, clients=[client])
 
     def best_view(self):
-        """The robot from behind (towards the coming walls) or from in front (it faces the person): the camera only
-        pitched so that the robot's middle sits at ``frame_y`` (the middle of what the page's floating dock leaves
-        free), backed off along its line when that space is short."""
+        """The robot from behind (looking where the walls come from) or from in front (where the person is), both
+        along the camera's frame (its forward, +x: a person facing the camera faces it), never turned with the robot:
+        the camera only pitched so that the robot's middle sits at ``frame_y`` (the middle of what the page's floating
+        dock leaves free), backed off along its line when that space is short."""
         a = self.play.agent
         if a is None:
             return None
-        w = self.play.game.wall
-        yaw = w['yaw'] if w is not None and self.controller.side == 'back' else yaw_of(a.robot.root_quat(a.data))
-        xy = a.robot.root_pos(a.data)[:2] - self.view.follow_offset[:2]
+        yaw = FORWARD_YAW
+        xy = a.robot.root_pos(a.data)[:2] - self.view.settled_offset()  # where it appears once following settles
         f = np.array([math.cos(yaw), math.sin(yaw)])
         fov, frame_y = self.fov(), self.controller.frame_y
         half_v = math.tan(fov / 2)

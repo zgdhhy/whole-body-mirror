@@ -388,22 +388,30 @@ def test_recenter_puts_the_robot_on_the_stand_at_the_origin(session_stage):
     assert stage.episodes[-1]["reason"] == "recenter"
 
 
-def test_session_aligns_the_heading_and_follows_a_rezero(session_stage):
+def test_session_keeps_the_camera_frame(session_stage):
+    """The reference is in the stream's frame (the camera's), wherever the robot is: the person's heading and position
+    as x2ultra gives them, not turned or moved onto the robot on entering; a re-zero is the stream's own; the ghost is
+    drawn where the reference is."""
     stage, bridge, agent = session_stage
-    stage.session._robot_pose = lambda: (0.0, np.zeros(2))  # the toy hopper turns as it tips: pin its heading
+
+    def ref_yaw():
+        q = agent.ref.root_quat[agent.ref.last]
+        return np.arctan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))
+
+    stage.session._robot_pose = lambda: (-0.7, np.array([0.5, -0.3]))  # a robot turned and off the origin: no matter
     for _ in range(40):
         bridge.push([0.3, 0.4, 0.3], yaw=1.0, xy=(2.0, 1.0))
         stage.step()
-    q = agent.ref.root_quat[agent.ref.last]
-    robot_yaw = np.arctan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))
-    assert abs(robot_yaw) < 0.05  # the person's heading at entry is the robot's (0)
-    assert np.allclose(agent.ref.root_pos[agent.ref.last][:2], 0, atol=0.05)  # and so is the position
+    assert abs(ref_yaw() - 1.0) < 0.05  # the person's heading in the camera's frame
+    assert np.allclose(agent.ref.root_pos[agent.ref.last][:2], [2.0, 1.0], atol=0.05)  # and their position
+    assert agent.ghost_shift is None
     for _ in range(30):
         bridge.push([0.3, 0.4, 0.3], yaw=2.0, epoch=1, xy=(2.0, 1.0))
         stage.step()
-    q = agent.ref.root_quat[agent.ref.last]
-    assert abs(np.arctan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))) < 0.1
+    assert abs(ref_yaw() - 2.0) < 0.1  # re-zeroed by x2ultra: its new frame, as it is
     assert any("re-zeroed" in m for m in stage.messages)
+    stage.session.reset_to_stand("test")  # the stand is in the same frame: the origin, facing forward
+    assert np.allclose(agent.ref.root_pos[agent.ref.last][:2], 0, atol=1e-6) and abs(ref_yaw()) < 1e-6
 
 
 def test_session_reports_a_lost_person_and_keeps_tracking(session_stage):
@@ -549,7 +557,7 @@ def test_web_round_commands(show_workspace, session_stage):
     controller.paused = True
     assert controller.dispatch({"command": "round_start"}) == {"ok": True, "message": "running", "changed": True}
     assert not controller.paused
-    assert controller.camera_request
+    assert controller.camera_reset  # the robot back at the origin, then the view reset onto it
     assert controller.dispatch({"command": "round_start"})["changed"] is False
     assert controller.dispatch({"command": "round_stop"}) == {"ok": True, "message": "idle", "changed": True}
 
@@ -788,7 +796,8 @@ def test_cli_show_builds_the_stage_and_the_bridge(show_workspace, monkeypatch):
     main()
     assert loaded["started"] and loaded["bridge_started"] and loaded["bridge_stopped"]
     o = loaded["bridge_options"]
-    assert (o.source, o.perception, o.root_translation) == ("webcam:1", "pear", False)
+    assert (o.source, o.perception) == ("webcam:1", "pear")
+    assert o.root_translation == livecfg.load()["root_translation"]  # the saved default (built in: on, the step follow)
     assert loaded["stage"].session.cfg.smoothing == 3.0 and loaded["stage"].session.mode == "waiting"
     assert loaded["stage"].session.deferred
     assert loaded["options"]["host"] == "127.0.0.1"
@@ -824,7 +833,8 @@ def test_livecfg_file_round_trip_and_bad_values(tmp_path, capsys):
     path = tmp_path / "config" / "live.yaml"
     assert livecfg.load(path) == livecfg.defaults()  # no file: the built-in defaults
     values = {**livecfg.defaults(), "foot_swing_gain": 1.45, "lookahead": 20, "level": "com", "smoothing": 2,
-              "kick_assist": False, "trigger": "button", "policy": str(livecfg.ROOT / "pyproject.toml")}
+              "kick_assist": False, "trigger": "button", "root_translation": True, "zone": "feet",
+              "extra_buffer": 3, "policy": str(livecfg.ROOT / "pyproject.toml")}
     livecfg.save(values, path)
     text = path.read_text()
     assert "foot_swing_gain: 1.45  # 摆动放大" in text and "policy: pyproject.toml" in text  # relative to PolicyArena
@@ -837,6 +847,14 @@ def test_livecfg_file_round_trip_and_bad_values(tmp_path, capsys):
     path.write_text("version: 1\nfoot_gate: false\nfoot_square: true\nlevel_track_s: 0.5\nzone: feet\n")
     old = livecfg.load(path)
     assert old["kick_assist"] is False and "foot_square" not in old and "unknown" not in capsys.readouterr().err
+    assert old["zone"] == "feet"
+    # 'off' is saved quoted (YAML reads a bare off as false); a bare one of an older file still reads as 'off'
+    livecfg.save({**values, "zone": "off"}, path)
+    assert 'zone: "off"' in path.read_text() and livecfg.load(path)["zone"] == "off"
+    path.write_text("version: 1\nzone: off\nroot_translation: true\nextra_buffer: 5\n")
+    bare = livecfg.load(path)
+    assert (bare["zone"], bare["root_translation"], bare["extra_buffer"]) == ("off", True, 5)
+    assert "zone" not in capsys.readouterr().err
     with pytest.raises(ValueError):
         livecfg.save({**values, "foot_swing_gain": 3.0}, path)
     # the mapping onto the bridge and the session, and back
@@ -844,6 +862,7 @@ def test_livecfg_file_round_trip_and_bad_values(tmp_path, capsys):
     show = ShowCfg(**livecfg.show_kwargs(values))
     assert show.foot_min_knee_deg == values["min_knee_deg"] and show.smoothing == 2.0 and options.level == "com"
     assert (show.foot_gate, show.foot_retract_h, show.foot_home_radius) == (False, 0.0, 0.0)  # kick assist off
+    assert options.root_translation and options.zone == "feet" and show.extra_buffer == 3
     assert {k: v for k, v in livecfg.current(options, show).items() if k != "policy"} == \
         {k: v for k, v in values.items() if k != "policy"}
 
@@ -909,3 +928,20 @@ def test_web_config_command(show_workspace, tmp_path, monkeypatch):
     state = c.dispatch({"command": "config", "action": "defaults"})["state"]
     assert stage.session.cfg.foot_swing_gain == 1.3 and state["pending"] == {"trigger": "zone"}
     json.dumps(c.config_state())  # the snapshot's part is plain JSON
+
+
+def test_scene_view_frames_where_following_settles():
+    """After a recenter the robot jumps and the follow offset eases after it: the reset view frames where it comes to
+    rest, and a camera reset drops the offset as at the start (show and play)."""
+    from policy_arena.core.ui.scene import SceneView
+
+    class Focus:
+        def focus_point(self):
+            return np.array([0.8, 0.1, 0.7])
+
+    view = object.__new__(SceneView)
+    view.display, view.follow_offset, view._follow_anchor = Focus(), np.array([0.3, 0.0, 0.0]), np.zeros(3)
+    assert np.allclose(view.settled_offset(), [0.8, 0.1])  # not the 0.3 the floor has slid so far
+    view.reset_follow()
+    assert not view.follow_offset.any() and view._follow_anchor is None
+    assert np.allclose(view.settled_offset(), [0.0, 0.0])

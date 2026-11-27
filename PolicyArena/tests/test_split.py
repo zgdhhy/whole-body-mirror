@@ -350,7 +350,7 @@ def test_the_page_is_served_by_the_sim_end_and_commanded_on_the_compute_end(show
         assert not page.controller.follow and ends.stage.session.cfg.extra_buffer == 2
         assert page.snapshot()["playback"]["extra_buffer"] == 2  # the compute end's snapshot after the command
         page.controller.dispatch({"command": "recenter"})
-        assert ends.stage.episodes[-1]["reason"] == "recenter" and page.controller.camera_request
+        assert ends.stage.episodes[-1]["reason"] == "recenter" and page.controller.camera_reset
         with pytest.raises(ValueError, match="Not available"):
             page.controller.dispatch({"command": "next"})
         with pytest.raises(ValueError):

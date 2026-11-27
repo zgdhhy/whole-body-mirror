@@ -35,7 +35,8 @@ Every live frame (robot joint order, world frame, after the session's smoothing)
   foot come back under the body before it touches down;
 * a released foot blends back to the shaped leg over ``release_s``;
 * ``min_knee_deg``: in double support the pelvis is lowered until both knees bend at least that much (people stand on
-  straighter legs than the policies balance on); a free foot keeps where it is.
+  straighter legs than the policies balance on); a free foot keeps where it is. The session's stand bends its knees
+  to exactly that (``bend_stand``), so the robot waits in the pose a person standing straight is shaped into.
 
 Root position is not seen by SuperMimic GenCoord (joints + root orientation only); the pelvis shifts reach it through
 the re-solved legs. Joint velocities of corrected legs and the root's linear velocity are finite differences of the
@@ -120,6 +121,15 @@ class FootLockCfg:
     min_knee_deg: float = 0.0  # in double support, lower the pelvis until both knees bend this much (0: off)
     knee_tau_s: float = 0.3  # the pelvis drop follows with this time constant
     max_drop: float = 0.12  # m
+    # The knee's monocular bias: a person standing straight comes out of PEAR + GMR with the knees 40-46 deg bent (the
+    # legs' depth; three real recordings). In double support the knees are brought to ``min_knee_deg`` plus what the
+    # person bends beyond how they are seen standing (``seen_knee_deg``, learned while they stand), the pelvis raised
+    # or lowered for it: a standing person stands at ``min_knee_deg``, a squat keeps its depth relative to that.
+    straighten: bool = True
+    seen_knee_deg: float = 42.0  # how a standing person's knees are seen at first; learned from then on
+    seen_tau_s: float = 10.0
+    seen_max_deg: float = 55.0  # only knees seen straighter than this teach it (a squat does not)
+    max_raise: float = 0.08  # m
 
 
 def has_legs(robot) -> bool:
@@ -127,6 +137,59 @@ def has_legs(robot) -> bool:
     names = set(robot.joint_names)
     return all(f"{s}_{j}_joint" in names for s in SIDES for j in LEG) and all(
         mujoco.mj_name2id(robot.model, mujoco.mjtObj.mjOBJ_BODY, f"{robot.prefix}{s}_ankle_roll_link") >= 0 for s in SIDES)
+
+
+def bend_stand(robot, root_quat, q, knee_deg: float) -> np.ndarray:
+    """The stand's joints with both knees at ``knee_deg``: what ``min_knee_deg`` makes of a person standing straight.
+
+    Hip and ankle pitch are chosen again so that each foot keeps its orientation (hip + knee + ankle pitch held: the
+    three pitch axes are parallel) and the COM stays where the stand has it along the heading, ahead of the ankle
+    midpoint (FootLockCfg.com_fwd, the balance's target). The pelvis keeps its orientation; its height follows from
+    the feet on the floor (the caller). The knee angle is clamped to the knees' soft range (the X2: 6.9 deg at the
+    least, as the lock's IK clamps it live). ValueError when no hip pitch within the joint range reaches that COM."""
+    m, P = robot.model, robot.prefix
+    d = mujoco.MjData(m)
+    feet = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{P}{s}_ankle_roll_link") for s in SIDES]
+    legs = [[robot.joint_names.index(f"{s}_{j}_joint") for j in ("hip_pitch", "knee", "ankle_pitch")] for s in SIDES]
+    lo, hi = robot.soft_joint_range[:, 0], robot.soft_joint_range[:, 1]
+    yaw = yaw_of(root_quat)
+    fwd = np.array([math.cos(yaw), math.sin(yaw)])
+
+    def com_fwd(joints) -> float:
+        d.qpos[robot.free_qadr:robot.free_qadr + 3] = (0.0, 0.0, 1.0)
+        d.qpos[robot.free_qadr + 3:robot.free_qadr + 7] = root_quat
+        d.qpos[robot.qadr] = joints
+        mujoco.mj_kinematics(m, d)
+        mujoco.mj_comPos(m, d)
+        return float((d.subtree_com[robot.root_body_id][:2] - d.xpos[feet][:, :2].mean(axis=0)) @ fwd)
+
+    knees = [k for _, k, _ in legs]
+    knee = float(np.clip(math.radians(knee_deg), lo[knees].max(), hi[knees].min()))
+    sums = [q[h] + q[k] + q[a] for h, k, a in legs]
+
+    def legs_at(hip) -> np.ndarray:
+        out = q.copy()
+        for (h, k, a), s in zip(legs, sums):
+            out[h], out[k], out[a] = hip, knee, s - knee - hip
+        return out
+
+    target = com_fwd(q)
+    # Hip pitches whose ankle (sum - knee - hip) stays within its range too: there the COM moves monotonically.
+    a = max(max(lo[h], s - knee - hi[an]) for (h, _, an), s in zip(legs, sums))
+    b = min(min(hi[h], s - knee - lo[an]) for (h, _, an), s in zip(legs, sums))
+    if a >= b:
+        raise ValueError(f"a stand with the knees at {knee_deg:g} deg leaves the leg joints' range")
+    fa, fb = com_fwd(legs_at(a)) - target, com_fwd(legs_at(b)) - target
+    if fa * fb > 0:
+        raise ValueError(f"no stand with the knees at {knee_deg:g} deg keeps the COM over the feet")
+    for _ in range(50):  # bisection: the COM moves monotonically with the hip pitch
+        mid = 0.5 * (a + b)
+        fm = com_fwd(legs_at(mid)) - target
+        if (fm > 0) == (fa > 0):
+            a, fa = mid, fm
+        else:
+            b = mid
+    return legs_at(0.5 * (a + b))
 
 
 class _Foot:
@@ -187,7 +250,8 @@ class FootLock:
         self.sway = np.zeros(3)  # horizontal pelvis shift
         self.tilt = np.zeros(3)  # rotation vector of the whole reference about the support
         self.pivot = None  # the support point the tilt turns about
-        self.drop = 0.0  # pelvis lowered by this (m) for the knee bend
+        self.drop = 0.0  # pelvis lowered by this (m) for the knee bend (negative: raised, ``straighten``)
+        self.seen_knee = math.radians(self.cfg.seen_knee_deg)  # the person's knees as seen standing (``straighten``)
         self.gate_err = math.inf  # last frame: the COM's distance to its place over the standing foot (gate)
         self.phase = "none"  # double | gate | single | none (page)
         self.prev = None  # previous output (root pos, joints) for velocities
@@ -328,7 +392,7 @@ class FootLock:
         if c.balance:
             self._balance(locked, gating, root_pos, root_quat, q)
         if c.min_knee_deg > 0:
-            self._knee_drop(locked, q)
+            self._knee_drop(locked, gating, q, min(pose.joint_pos[k] for k in self.knees))
         # Velocities of the corrected path (legs and root translation).
         jv = pose.joint_vel.copy()
         lin = pose.root_lin_vel_w.copy()
@@ -481,7 +545,7 @@ class FootLock:
                 q[h] = max(f.hip0 + g * (q[h] - f.hip0), self.lo[h])
         home = self._home(f)
         retract = single and c.retract_h > 0 and home is not None
-        if self.drop <= 1e-4 and not retract:
+        if abs(self.drop) <= 1e-4 and not retract:
             return
         pos, quat = self._fk(root_up, root_quat, q)  # where the reference means the foot (pelvis not lowered)
         target = pos[s].copy()
@@ -489,7 +553,7 @@ class FootLock:
         if retract:
             k = min(max((pos[s, 2] - self.floor_z - c.retract_low_h) / max(c.retract_h - c.retract_low_h, 1e-3), 0.0), 1.0)
             target[:2] = home[:2] + k * (pos[s, :2] - home[:2])
-        if self.drop <= 1e-4 and np.linalg.norm(target - pos[s]) < 1e-3:
+        if abs(self.drop) <= 1e-4 and np.linalg.norm(target - pos[s]) < 1e-3:
             return
         q_new, _ = self._solve_leg(s, root_pos, root_quat, q, target, quat[s])
         q[idx] = q_new[idx]
@@ -530,15 +594,24 @@ class FootLock:
         land.lock_pos = land.lock_base + land.sq
         self.stagger_cm = round(100 * float((land.lock_pos - stand.lock_pos) @ fwd), 1)
 
-    def _knee_drop(self, locked, q) -> None:
+    def _knee_drop(self, locked, gating, q, seen) -> None:
         """Update the pelvis drop: the robot balances badly on the straight legs people stand on (its own stand bends
-        the knees ~38 deg), so in double support the pelvis is lowered until both knees bend ``min_knee_deg``."""
+        the knees ~38 deg), so in double support the pelvis is lowered until both knees bend ``min_knee_deg``; with
+        ``straighten`` the knees go to ``min_knee_deg`` plus the bend ``seen`` (the stream's) has beyond the person's
+        standing one, the pelvis raised when the stream bends them more (the monocular bias)."""
         c = self.cfg
         if len(locked) < 2:
             return  # held: a step does not bob the pelvis
-        err = math.radians(c.min_knee_deg) - min(q[k] for k in self.knees)
+        target = math.radians(c.min_knee_deg)
+        low = 0.0
+        if c.straighten:
+            if seen < math.radians(c.seen_max_deg):
+                self.seen_knee += (1 - math.exp(-self.dt / c.seen_tau_s)) * (seen - self.seen_knee)
+            target += max(0.0, seen - self.seen_knee)
+            low = -c.max_raise
+        err = target - min(q[k] for k in self.knees)
         # Lowering the pelvis by dz bends a straight knee by about dz / 0.1 rad near the bends that matter.
-        self.drop = float(np.clip(self.drop + (1 - math.exp(-self.dt / c.knee_tau_s)) * 0.1 * err, 0.0, c.max_drop))
+        self.drop = float(np.clip(self.drop + (1 - math.exp(-self.dt / c.knee_tau_s)) * 0.1 * err, low, c.max_drop))
 
     def _balance(self, locked, gating, root_pos, root_quat, q) -> None:
         """Update the COM correction (for the next frame): over the stance in double support (``com_fwd`` ahead of the

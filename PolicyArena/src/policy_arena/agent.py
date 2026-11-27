@@ -99,6 +99,8 @@ class Agent:
         self.input_spec = resolve_inputs(spec, self.backend, nj)
         self.backend.check(self.input_spec)
         self.groups = {k: ObsGroup(k, v) for k, v in self.input_spec.items()}
+        self.mirror = None  # symmetry.Mirror while ``symmetric``
+        self.symmetric = False
 
         self.ref: RefTrack | None = None
         # ``frame`` is the reference frame the *next* step tracks (mjlab semantics: after a reset at frame f the
@@ -130,6 +132,15 @@ class Agent:
             same = run.config_dir is not None and run.config_dir == home.config_dir
             kw["name"] = f"{spec.name}@:{run.variant}" if same else f"{spec.name}@{run.name}"
         return cls(run, spec, home=home, **kw)
+
+    def set_symmetric(self, on: bool) -> None:
+        """Symmetrized inference (symmetry.py): the policy averaged with its mirror image. ValueError when the robot,
+        the policy's interface or its inputs cannot be mirrored (the agent stays as it was)."""
+        if on and self.mirror is None:
+            from policy_arena.symmetry import Mirror
+
+            Mirror(self)  # sets self.mirror; the observation terms need a clip (ref) for their sizes
+        self.symmetric = bool(on)
 
     @property
     def kind(self) -> str:
@@ -229,7 +240,10 @@ class Agent:
             return None
         self._step_started = time.perf_counter()
         inference_started = time.perf_counter()
-        raw = np.asarray(self.backend(self.inputs, self))
+        if self.symmetric:
+            raw = self.mirror.act(self.backend, self.inputs, self)
+        else:
+            raw = np.asarray(self.backend(self.inputs, self))
         self.inference_ms.append((time.perf_counter() - inference_started) * 1000)
         if raw.ndim != 1 or not np.isfinite(raw).all():
             raise ValueError(f"{self.name}: policy actions must be a finite one-dimensional vector")
