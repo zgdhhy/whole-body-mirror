@@ -11,7 +11,7 @@
     camera_and_session: ['摄像头与会话状态', 'Camera and session status'], inspector_details: ['策略诊断', 'Policy diagnostics'],
     no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], person: ['人体识别', 'Person'],
     person_hint_mediapipe: ['MediaPipe：画出识别到的骨架', 'MediaPipe: the detected skeleton'],
-    person_hint_pear: ['PEAR：画出识别到的人物框', 'PEAR: the detected person box'], status: ['状态', 'Status'],
+    person_hint_pear: ['PEAR：画出识别到的人物框', 'PEAR: the detected person box'],
     record_camera: ['摄像头录制', 'Record camera'], recording: ['录像中', 'Recording'],
     record_unavailable: ['当前浏览器不支持摄像头录像', 'Camera recording is unavailable in this browser'],
     record_live_only: ['使用实时摄像头时可录像', 'Recording is available with a live camera'],
@@ -22,8 +22,33 @@
     source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['解锁根节点', 'Unlock root node'],
     video_file: ['打开视频…', 'Open video…'], camera_n: ['摄像头 {n}', 'Camera {n}'],
     bridge_failed: ['重定向进程未运行', 'The retargeting process is not running'], retry: ['重新启动', 'Restart'],
-    session: ['控制与会话状态', 'Controls and session status'], camera_options: ['控制选项', 'Control options'],
-    session_input: ['输入与重定向', 'Input and retargeting'], session_latency: ['跟踪时延', 'Tracking latency'],
+    session: ['采集、动捕与重定向状态', 'Capture, mocap and retargeting status'], shaping_head: ['参考整形', 'Reference shaping'],
+    session_input: ['采集与重定向', 'Capture and retargeting'], session_latency: ['跟踪时延', 'Tracking latency'],
+    config_tab: ['控制面板', 'Control panel'], config_open_title: ['查看和调整实时管线的配置', 'See and tune the live pipeline\'s settings'],
+    config_summary: ['实时管线的配置。选中一项查看它做什么、修改后有什么效果；保存后 arena show 与 arena play 都以它启动。',
+      'The live pipeline\'s settings. Pick one for what it does and what a change does; once saved, arena show and arena play start with them.'], cfg_pipeline: ['实时管线', 'Live pipeline'], cfg_loading: ['正在读取配置…', 'Reading the settings…'],
+    cfg_unavailable: ['配置暂不可用：{m}', 'Settings unavailable: {m}'],
+    cfg_apply: ['应用并重启', 'Apply and restart'], cfg_discard: ['放弃', 'Discard'], cfg_revert: ['恢复已保存', 'Revert to saved'],
+    cfg_revert_title: ['把所有项恢复为配置文件里保存的值（需要重启的项会进入待应用）', 'Set every item back to the saved file (restart items are staged)'],
+    cfg_defaults: ['恢复出厂', 'Factory defaults'], cfg_defaults_title: ['把所有项恢复为内置默认值（需要重启的项会进入待应用；保存后才写入文件）',
+      'Set every item to the built-in default (restart items are staged; saving writes the file)'],
+    cfg_save: ['保存为默认', 'Save as default'], cfg_saved: ['已保存为默认配置', 'Saved as the default settings'],
+    cfg_save_title: ['写入 {path}；arena show 与 arena play 下次启动都用它', 'Writes {path}; arena show and arena play start from it'],
+    cfg_status_clean: ['与已保存的配置一致', 'Same as the saved settings'], cfg_status_dirty: ['{n} 项与已保存不同', '{n} differ from the saved settings'],
+    cfg_status_pending: ['{n} 项待重启应用', '{n} waiting for a restart'], cfg_status_restarting: ['重定向进程重启中…', 'Retargeting process restarting…'],
+    cfg_record: ['画面与记录', 'Image and recording'], cfg_record_summary: ['只作用于这个页面，不写入配置文件。', 'This page only; not saved in the settings.'],
+    cfg_on: ['开', 'On'], cfg_off: ['关', 'Off'], cfg_frames: ['{n} 帧 · {ms}', '{n} fr · {ms}'], cfg_full: ['全部 · {ms}', 'Full · {ms}'],
+    cfg_stage_of: ['作用于 · {stage}', 'Acts in · {stage}'], cfg_restart_short: ['需重启', 'Restart'], cfg_live_short: ['立即生效', 'Live'],
+    cfg_now: ['当前', 'Now'], cfg_staged: ['待应用', 'Staged'], cfg_saved_value: ['已保存', 'Saved'], cfg_default: ['出厂默认', 'Factory default'],
+    cfg_effect_of: ['设为 {v}', 'At {v}'], cfg_change_to: ['改为 {v}', 'Changing to {v}'], cfg_up: ['调大', 'Higher'], cfg_down: ['调小', 'Lower'],
+    cfg_vs_saved: ['（相对已保存的 {v}）', ' (against the saved {v})'], cfg_unsaved: ['未保存', 'Unsaved'], cfg_scope_show: ['仅 arena show，arena play 用自己的', 'arena show only; arena play keeps its own'],
+    cfg_select: ['点选一项查看介绍与修改效果', 'Pick an item for what it does and what a change does'],
+    cfg_groups: ['配置分组', 'Setting groups'], cfg_pending_tag: ['待重启', 'Restart'],
+    cfg_record_detail: ['摄像头录制把左栏的摄像头画面录成视频，回合结束或暂停时保存到 recordings/。只作用于这个页面，不写入配置文件。',
+      'Records the camera image of the left panel; a clip is saved to recordings/ when a round ends or pauses. This page only; not in the settings.'],
+    cfg_pending_note: ['修改已暂存。点击下方“应用并重启”后生效，表演会中断几秒。', 'Staged. It takes effect with "Apply and restart" below; the show pauses for a few seconds.'],
+    cfg_stage_filter: ['查看作用于这个阶段的配置', 'See the settings acting here'],
+    st_policy: ['{name} · 前瞻 {ms}', '{name} · lookahead {ms}'], st_ik: ['IK {ms}', 'IK {ms}'], st_lock_off: ['脚锁关', 'Foot lock off'],
     session_calibration: ['姿态校准', 'Pose calibration'], session_diagnostics: ['运行诊断', 'Run diagnostics'],
     ghost: ['重定向鬼影', 'Retarget ghost'], follow: ['相机跟随', 'Follow camera'], details: ['详细诊断', 'Details'],
     extra_buffer: ['抗抖缓冲', 'Jitter buffer'], smoothing: ['参考平滑', 'Smoothing'],
@@ -42,6 +67,7 @@
     fl_ankle: ['逐帧贴地', 'Lowest ankle on the floor'], fl_calibrating: ['标定中 {p}/{n}', 'Calibrating {p}/{n}'],
     fl_done: ['已标定 · 腾空 {rise}', 'Calibrated · airborne {rise}'],
     bl_off: ['关闭', 'Off'], bl_none: ['未锁脚', 'No foot locked'],
+    ph_double: ['双脚站立', 'Both feet'], ph_gate: ['移重心', 'Weight over'], ph_single: ['单脚站立', 'One foot'], ph_none: ['未锁脚', 'No foot locked'],
     bl_double: ['双脚 · 平移 {shift} · 倾 {lean}', 'Both feet · shift {shift} · lean {lean}'],
     bl_gate: ['移重心 · 平移 {shift} · 倾 {lean}', 'Weight over · shift {shift} · lean {lean}'],
     bl_single: ['单脚 · 平移 {shift} · 倾 {lean}', 'One foot · shift {shift} · lean {lean}'],
@@ -93,7 +119,7 @@
     e_fell: ['跌倒', 'Fell'], e_reset: ['重置', 'Reset'], e_start: ['开始', 'Start'], e_error: ['错误', 'Error'],
     switching: ['正在切换到', 'Switching to'],
     lookahead: ['前瞻', 'Lookahead'], lookahead_value: ['{n} 帧 · {ms}', '{n} fr · {ms}'], lookahead_full: ['全部 · {ms}', 'Full · {ms}'],
-    tracking_controls: ['跟踪控制', 'Tracking controls'],
+
     extra_buffer_title: ['在前瞻之外增加等待帧数，减少卡顿时的抖动。', 'Wait for extra frames beyond the lookahead to reduce jitter during stalls.'],
     lookahead_title: ['等待未来参考帧的数量。尚未收到的远端帧用最新一帧填补。', 'Number of future reference frames to wait for. The latest frame fills in for frames still missing.'],
     recenter: ['重置到中心', 'Recenter'], recenter_title: ['重置到中心：机器人回到场景中心的站姿，重新入场', 'Recenter: the robot goes back to its stand at the centre of the scene and enters again'],
@@ -119,7 +145,6 @@
   let state = null;
   let sourceKey = '';
   let policyKey = '';
-  let smoothingKey = '';
 
   let errorChart = null, latencyChart = null;
   // One person overlay whatever the pose model: MediaPipe gives a skeleton, PEAR a box. The older separate skeleton /
@@ -127,7 +152,7 @@
   const savedPerson = storage.get('overlay-person');
   const overlay = { person: savedPerson ? savedPerson !== 'off'
     : storage.get('overlay-skeleton') !== 'off' || storage.get('overlay-box') !== 'off',
-  status: storage.get('overlay-status') !== 'off', zone: storage.get('overlay-zone') !== 'off' };
+  zone: storage.get('overlay-zone') !== 'off' };  // the tracking badge is always shown
   const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false,
     source: null, generation: null, drawn: false };
   const cameraCanvas = $('#camera'), recordOption = $('#record-camera');
@@ -142,7 +167,7 @@
   const format = (value, digits = 2, factor = 1) => kit.formatNumber(value, digits, factor, language);
   const partName = (name) => kit.partName(name, language);
   const dropdowns = kit.Dropdowns({ floating: true });
-  const layout = kit.Panels({ store: storage, t, foldKey: 'folded', foldDefaults: ['controls', 'latency', 'stability', 'runtime'], changed: panelChanged });
+  const layout = kit.Panels({ store: storage, t, foldKey: 'folded', foldDefaults: ['latency', 'balance', 'diagnostics', 'stability', 'runtime'], changed: panelChanged });
   const panels = layout.open;
   const live = kit.Live('/api/live', { schema: 1, message: receive, change: connectionStatus });
   const importer = kit.Importer({
@@ -155,10 +180,13 @@
   const deg = (value, digits = 1) => format(value, digits, 180 / Math.PI) + '°';
   const cm = (value, digits = 1) => format(value, digits, 100) + ' cm';
   function facts(entries) {
+    // A long value wraps only between its ' · ' parts.
+    const parts = (value) => String(value).split(' · ').map((part) => '<span class="part">' + escapeHTML(part) + '</span>')
+      .join('<span class="sep"> · </span>');
     return entries.map(([key, value, cls]) => '<dt>' + escapeHTML(t(key)) + '</dt><dd' + (cls ? ' class="' + cls + '"' : '') + ' title="' +
-      escapeHTML(value) + '">' + escapeHTML(value) + '</dd>').join('');
+      escapeHTML(value) + '">' + parts(value) + '</dd>').join('');
   }
-  const degText = (value) => format(value, 1) + '°';
+  const degText = (value) => format(Math.abs(value ?? 0) < 0.05 ? 0 : value, 1) + '°';
   function levelFact(level) {
     if (!level) return ['f_level', t('lv_off')];
     const n = { p: level.progress ?? 0, n: level.frames ?? 0 };
@@ -177,7 +205,8 @@
     const locked = (b.locked || []).filter(Boolean).length;
     const phase = b.phase || (locked === 2 ? 'double' : locked === 1 ? 'single' : 'none');
     if (phase === 'none') return ['f_balance', t('bl_none')];
-    const pair = (a, c) => format(a ?? 0, 1) + ' / ' + format(c ?? 0, 1);
+    const one = (x) => format(Math.abs(x ?? 0) < 0.05 ? 0 : x, 1);  // no "-0.0"
+    const pair = (a, c) => one(a) + ' / ' + one(c);
     const v = { shift: pair(b.fwd_cm, b.side_cm) + ' cm', lean: pair(b.pitch_deg, b.roll_deg) + '°' };
     const stagger = b.square && locked === 2 && Math.abs(b.stagger_cm ?? 0) >= 0.5
       ? ' · ' + t('bl_stagger', { cm: format(b.stagger_cm, 1) }) : '';
@@ -290,6 +319,7 @@
     renderDock();
     renderInspector();
     renderDetails();
+    renderConfig();
     updateControls();
     syncRecording();
   }
@@ -340,7 +370,6 @@
     $$('[data-perception]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.perception === b.options?.perception)));
     const personHint = t(b.options?.perception === 'mediapipe' ? 'person_hint_mediapipe' : 'person_hint_pear');
     $('#overlay-person-toggle')?.setAttribute('title', personHint);
-    $('#root-translation').checked = !!b.options?.root_translation;
     const failed = b.state === 'error' || b.state === 'exited' || b.state === 'stalled';
     $('#bridge-error').hidden = !failed;
     text('#bridge-error-text', b.error || (b.state === 'stalled' ? t('b_stalled') : b.state === 'exited' ? t('b_exited') + (b.returncode !== null ? ' (' + b.returncode + ')' : '') : ''));
@@ -367,7 +396,8 @@
       ['total_latency', ms(s.total_ms)],
       ['smoothing_mode', smoothingMode(s.latency_mode)],
     ]));
-    html('#session-calibration', facts([levelFact(s.level), floorFact(s.floor), balanceFact(s.balance)]));
+    html('#session-calibration', facts([levelFact(s.level), floorFact(s.floor)]));
+    html('#session-balance', facts([balanceFact(s.balance)]));
     html('#session-diagnostics', facts([
       ['f_underruns', String(s.underruns ?? 0), s.underruns ? 'warn' : ''],
       ['f_jumps', String(s.jumps ?? 0)],
@@ -412,7 +442,6 @@
     text(title, sourceLabel(source));
     title.title = title.textContent;
     renderVideoProgress();
-    renderControls();
     $('#ghost').checked = p.ghost;
     $('#follow').checked = p.follow;
   }
@@ -453,57 +482,15 @@
       try { await document.documentElement.requestFullscreen?.(); } catch {}
     }
   }
-  // ------------------------------------------------------- tracking controls
-  const CONTROLS = {
-    lookahead: { max: () => state.session?.lookahead_max || 1, value: () => state.playback.lookahead || state.session?.lookahead_max || 1 },
-    'extra-buffer': { max: () => state.max_extra_buffer || 25, value: () => state.playback.extra_buffer || 0 },
-  };
-  function controlLabel(id, v) {
-    const dt = state?.session?.control_dt || .02;
-    if (id === 'lookahead') {
-      const max = state?.session?.lookahead_max || 0;
-      return v >= max ? t('lookahead_full', { ms: ms(v * dt * 1000) }) : t('lookahead_value', { n: v, ms: ms(v * dt * 1000) });
-    }
-    return t('lookahead_value', { n: v, ms: ms(v * dt * 1000) });
-  }
-  function controlFill(input) {
-    const lo = Number(input.min), hi = Number(input.max);
-    input.style.setProperty('--fill', ((Number(input.value) - lo) / Math.max(1, hi - lo) * 100).toFixed(1) + '%');
-    const label = controlLabel(input.id, Number(input.value));
-    text('#' + input.id + '-value', label);
-    input.setAttribute('aria-valuetext', label);
-  }
-  function renderControls() {
-    for (const [id, c] of Object.entries(CONTROLS)) {
-      const input = $('#' + id);
-      input.max = String(c.max());
-      if (document.activeElement !== input && !input.dataset.pending) input.value = String(c.value());
-      controlFill(input);
-    }
-    const levels = state.smoothing_levels || [0, 1, 2, 3];
-    const smoothing = $('#smoothing'), key = JSON.stringify([language, levels]);
-    if (key !== smoothingKey) {
-      smoothingKey = key;
-      smoothing.replaceChildren(...levels.map((level) => new Option(t('smooth_' + level), level)));
-    }
-    const p = state.playback;
-    if (!smoothing.dataset.pending) smoothing.value = String(p.smoothing);
-    const preview = $('#latency-preview');
-    if (!preview.dataset.pending) preview.checked = p.latency_mode === 'preview';
-    const level = Number(smoothing.value);
-    const radius = level > 0 ? Math.ceil(3 * level) + 1 : 0;
-    // preview: the target frame is read K - 1 steps after it was appended (session.smoothing_wait)
-    const delay = preview.checked ? Math.max(0, radius + 1 - (p.lookahead || 0)) : radius;
-    text('#smoothing-value', '+' + ms(delay * (state.session?.control_dt || .02) * 1000));
-  }
   function updateControls() {
     const unavailable = controlsUnavailable();
     $$('[data-command]').forEach((button) => { if (!button.dataset.pending) button.disabled = unavailable; });
     const bridgeBusy = !!state?.bridge?.busy;
-    ['#source-select', '#root-translation', '#extra-buffer', '#smoothing', '#ghost', '#follow', '#export', '#bridge-retry', '#policy-select', '#lookahead', '#latency-preview'].forEach((selector) => {
+    ['#source-select', '#ghost', '#follow', '#export', '#bridge-retry', '#policy-select'].forEach((selector) => {
       const element = $(selector);
-      if (element && !element.dataset.pending) element.disabled = unavailable || (bridgeBusy && ['#source-select', '#root-translation', '#bridge-retry'].includes(selector));
+      if (element && !element.dataset.pending) element.disabled = unavailable || (bridgeBusy && ['#source-select', '#bridge-retry'].includes(selector));
     });
+    updateConfigControls(unavailable);
     $$('[data-perception]').forEach((button) => { button.disabled = unavailable || bridgeBusy; });
     dropdowns.sync();
   }
@@ -666,6 +653,323 @@
     }
     return ({ error: '运行错误', warning: '运行警告' }[event.kind] || '运行信息') + ' · ' + event.message;
   }
+  // ------------------------------------------------- control panel (livecfg: the pipeline's saved settings)
+  // The items, their texts and stages come from the server (command config / schema); the values from each state
+  // (state.settings: values in effect, staged ones that wait for a restart, saved ones).
+  const cfg = { schema: null, loading: false, error: '', built: '', selected: null, preview: null, group: null };
+  const L = (text) => (text && (text[language] ?? text.zh)) || '';
+  const colon = () => (language === 'zh' ? '：' : ': ');
+  const cfgItems = () => cfg.schema?.items || [];
+  const cfgItem = (key) => cfgItems().find((item) => item.key === key);
+  const cfgSame = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-6 : a === b);
+  function cfgShown(key) {
+    const st = state?.settings;
+    if (!st) return undefined;
+    return key in st.pending ? st.pending[key] : st.values[key];
+  }
+  function cfgDirtyKeys() {
+    const st = state?.settings;
+    return st ? Object.keys(st.saved).filter((key) => key in st.values && !cfgSame(cfgShown(key), st.saved[key])) : [];
+  }
+  function cfgFormat(item, v) {
+    if (v === undefined || v === null) return '—';
+    if (item.kind === 'bool') return t(v ? 'cfg_on' : 'cfg_off');
+    if (item.kind === 'choice') {
+      const choice = item.choices.find((c) => c.value === v);
+      return choice ? L(choice.label) : String(v).split('/').pop();
+    }
+    const frame = (state?.session?.control_dt || .02) * 1000;
+    if (item.key === 'lookahead') {
+      const max = state?.session?.lookahead_max || item.max;
+      return v === 0 || v >= max ? t('cfg_full', { ms: ms(max * frame) }) : t('cfg_frames', { n: v, ms: ms(v * frame) });
+    }
+    if (v === 0 && item.zero) return L(item.zero);
+    if (item.unit === 'frames') return t('cfg_frames', { n: v, ms: ms(v * frame) });
+    const scale = item.scale || 1;
+    const digits = item.unit === '×' ? 2 : Math.round(item.step * scale * 100) % 100 ? 1 : 0;
+    const value = format(v * scale, digits);
+    return item.unit === '×' ? '×' + value : item.unit === '°' ? value + '°' : value + ' ' + item.unit;
+  }
+  // What a value does: bool / choice their own text; a number its direction from ``ref`` (null: at it).
+  function cfgEffect(item, v, ref) {
+    const e = item.effects || {};
+    if (item.kind === 'bool') return L(e[v ? 'on' : 'off']);
+    if (item.kind === 'choice') return L(e[String(v)]);
+    if (v === 0 && e.zero) return L(e.zero);
+    if (ref === undefined || ref === null || cfgSame(v, ref)) return null;
+    const up = v > ref;
+    return '<b>' + escapeHTML(t(up ? 'cfg_up' : 'cfg_down')) + '</b>' + colon() + escapeHTML(L(e[up ? 'up' : 'down']));
+  }
+  async function loadConfigSchema(retry = false) {
+    if (cfg.loading || cfg.schema || (cfg.error && !retry)) return;  // after a failure: only when the tab is opened again
+    cfg.loading = true;
+    try {
+      const result = await request('/api/command', { command: 'config', action: 'schema' });
+      if (!result?.schema?.items) throw new Error(t('no_data'));
+      cfg.schema = result.schema;
+      if (state && result.state) state.settings = result.state;
+      cfg.error = '';
+    } catch (error) {
+      cfg.error = error.message;
+    } finally {
+      cfg.loading = false;
+      if (state) renderConfig();
+    }
+  }
+  function cfgRow(item) {
+    const label = escapeHTML(L(item.label)), id = 'cfg-' + item.key;
+    let control;
+    if (item.kind === 'bool') {
+      control = '<input type="checkbox" role="switch" class="cfg-switch" id="' + id + '" data-cfg="' + item.key + '" aria-label="' + label + '">';
+    } else if (item.kind === 'choice') {
+      control = '<div class="segmented cfg-seg" role="group" aria-label="' + label + '">' + item.choices.map((c) =>
+        '<button type="button" data-cfg="' + item.key + '" data-value="' + escapeHTML(JSON.stringify(c.value)) + '" aria-pressed="false">' +
+        escapeHTML(L(c.label)) + '</button>').join('') + '</div>';
+    } else {
+      control = '<div class="cfg-range"><input type="range" class="range" id="' + id + '" data-cfg="' + item.key + '" min="' + item.min +
+        '" max="' + item.max + '" step="' + item.step + '" aria-label="' + label + '"><output for="' + id + '" class="numeric"></output></div>';
+    }
+    return '<div class="cfg-row" data-key="' + item.key + '" data-stage="' + item.stage + '" data-apply="' + item.apply + '">' +
+      '<button type="button" class="cfg-name" data-cfg-select="' + item.key + '"><span>' + label + '</span>' +
+      '<i class="cfg-dot" title="' + escapeHTML(t('cfg_unsaved')) + '"></i><i class="cfg-tag">' + escapeHTML(t('cfg_pending_tag')) + '</i></button>' +
+      '<div class="cfg-control">' + control + '</div></div>';
+  }
+  function buildConfig() {
+    const key = language + '|' + cfgItems().length;
+    if (!cfg.schema || cfg.built === key) return;
+    cfg.built = key;
+    const groups = cfg.schema.groups;
+    if (!cfg.group) cfg.group = groups[0]?.key || null;
+    // One group at a time, its items by subgroup.
+    html('#cfg-groups', groups.map((group) => {
+      const items = cfgItems().filter((item) => item.group === group.key);
+      const rows = group.subs.length ? group.subs.map((sub) => {
+        const subItems = items.filter((item) => item.sub === sub.key);
+        return subItems.length ? '<h4 class="cfg-sub">' + escapeHTML(L(sub.label)) + '</h4>' + subItems.map(cfgRow).join('') : '';
+      }).join('') : items.map(cfgRow).join('');
+      return '<section class="cfg-group" data-group="' + group.key + '" hidden><header><h3>' + escapeHTML(L(group.label)) + '</h3><p>' +
+        escapeHTML(L(group.summary)) + '</p></header>' + rows + '</section>';
+    }).join(''));
+    const nav = [...groups.map((group) => [group.key, L(group.label)]), ['record', t('cfg_record')]];
+    html('#cfg-nav', nav.map(([k, label]) => '<button type="button" data-cfg-group="' + k + '"><span>' + escapeHTML(label) +
+      '</span><i class="cfg-nav-count" hidden></i></button>').join(''));
+    html('#cfg-flow', cfg.schema.stages.map((stage) => '<li class="cfg-stage" data-stage="' + stage.key + '"><button type="button" data-cfg-stage="' +
+      stage.key + '" title="' + escapeHTML(L(stage.summary) + ' · ' + t('cfg_stage_filter')) + '"><b>' + escapeHTML(L(stage.label)) +
+      '</b><small id="cfg-st-' + stage.key + '"></small><span class="cfg-count" hidden></span></button></li>').join(''));
+    if (!cfgItem(cfg.selected)) cfg.selected = cfgItems().find((item) => item.group === cfg.group)?.key || null;
+  }
+  function stageStatus(key) {
+    const b = state.bridge || {}, s = state.session || {};
+    const frame = (s.control_dt || .02) * 1000;
+    if (key === 'camera') return sourceLabel(b.options?.source) + (Number.isFinite(s.camera_fps) ? ' · ' + format(s.camera_fps, 0) + ' fps' : '');
+    if (key === 'mocap') {
+      const model = { pear: 'PEAR', mediapipe: 'MediaPipe' }[b.options?.perception] || '—';
+      return model + (Number.isFinite(s.accepted_ratio) ? ' · ' + format(s.accepted_ratio, 0, 100) + ' %' : '');
+    }
+    if (key === 'retarget') return Number.isFinite(s.ik_ms) ? t('st_ik', { ms: ms(s.ik_ms, 1) }) : '—';
+    if (key === 'shaping') {
+      const balance = s.balance;
+      return !balance ? t('st_lock_off') : t('ph_' + (balance.phase || 'none'));
+    }
+    return t('cfg_frames', { n: s.lookahead ?? '—', ms: ms((s.lookahead || 0) * frame) });
+  }
+  function renderConfig() {
+    const st = state?.settings;
+    const dirty = cfgDirtyKeys();
+    const badge = $('#config-badge');
+    badge.hidden = !dirty.length;
+    text(badge, dirty.length ? String(dirty.length) : '');
+    if (!cfg.schema) {
+      const empty = $('#cfg-empty');
+      if (empty) text(empty, cfg.error ? t('cfg_unavailable', { m: cfg.error }) : t('cfg_loading'));
+      if ($('#config-dialog').open) loadConfigSchema();
+      return;
+    }
+    if (!$('#config-dialog').open) return;  // the badge only while the panel is closed
+    buildConfig();
+    if (!st) return;
+    const selected = cfgItem(cfg.selected);
+    for (const row of $$('#cfg-groups .cfg-row')) {
+      const item = cfgItem(row.dataset.key), value = cfgShown(item.key);
+      row.dataset.dirty = String(dirty.includes(item.key));
+      row.dataset.pending = String(item.key in st.pending);
+      row.dataset.selected = String(item.key === cfg.selected);
+      if (item.kind === 'bool') {
+        const input = row.querySelector('input');
+        if (!input.dataset.pending) input.checked = !!value;
+      } else if (item.kind === 'choice') {
+        row.querySelectorAll('[data-value]').forEach((button) => button.setAttribute('aria-pressed', String(cfgSame(JSON.parse(button.dataset.value), value))));
+      } else {
+        const input = row.querySelector('input');
+        if (item.key === 'lookahead') input.max = String(state.session?.lookahead_max || item.max);
+        if (!input.dataset.pending && !input.dataset.dragging) input.value = String(item.key === 'lookahead' && !value ? input.max : value);
+        cfgFill(input, item);
+      }
+    }
+    const counts = {}, pending = {};
+    const side = cfg.schema.side || [];  // the side panels' choices (pose model, policy): saved too
+    const entry = (key) => cfgItem(key) || side.find((x) => x.key === key);
+    for (const key of dirty) { const item = entry(key); if (item) counts[item.stage] = (counts[item.stage] || 0) + 1; }
+    for (const key of Object.keys(st.pending)) { const item = cfgItem(key); if (item) pending[item.stage] = true; }
+    const record = cfg.group === 'record';
+    for (const section of $$('#cfg-groups .cfg-group')) section.hidden = section.dataset.group !== cfg.group;
+    $('#cfg-record').hidden = !record;
+    const groupCounts = {};
+    for (const key of dirty) { const item = cfgItem(key); if (item) groupCounts[item.group] = (groupCounts[item.group] || 0) + 1; }
+    for (const button of $$('#cfg-nav [data-cfg-group]')) {
+      const key = button.dataset.cfgGroup;
+      if (key === cfg.group) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
+      const count = button.querySelector('.cfg-nav-count');
+      count.hidden = !groupCounts[key];
+      text(count, String(groupCounts[key] || ''));
+    }
+    for (const node of $$('#cfg-flow .cfg-stage')) {
+      const key = node.dataset.stage;
+      node.dataset.active = String(!record && selected?.stage === key);
+      node.dataset.pending = String(!!pending[key]);
+      const count = node.querySelector('.cfg-count');
+      count.hidden = !counts[key];
+      text(count, String(counts[key] || ''));
+      text('#cfg-st-' + key, stageStatus(key));
+    }
+    const staged = Object.keys(st.pending).length;
+    $('#cfg-apply').hidden = !staged;
+    $('#cfg-save').classList.toggle('primary', dirty.length > 0);
+    $('#cfg-save').title = t('cfg_save_title', { path: st.path || '' });
+    text('#cfg-status', st.restarting ? t('cfg_status_restarting') : [dirty.length ? t('cfg_status_dirty', { n: dirty.length }) : t('cfg_status_clean'),
+      staged ? t('cfg_status_pending', { n: staged }) : ''].filter(Boolean).join(' · '));
+    $('#cfg-status').dataset.state = st.restarting || staged ? 'pending' : dirty.length ? 'dirty' : 'clean';
+    $('#cfg-status').title = dirty.map((key) => L(entry(key)?.label) || key).join(language === 'zh' ? '、' : ', ');
+    renderConfigDetail();
+  }
+  function cfgFill(input, item) {
+    const lo = Number(input.min), hi = Number(input.max);
+    input.style.setProperty('--fill', ((Number(input.value) - lo) / Math.max(1e-9, hi - lo) * 100).toFixed(1) + '%');
+    const output = input.parentElement.querySelector('output');
+    const value = cfgSliderValue(input, item);
+    text(output, cfgFormat(item, value));
+    input.setAttribute('aria-valuetext', output.textContent);
+  }
+  function cfgSliderValue(input, item) {
+    const v = Number(input.value);
+    return item.key === 'lookahead' && v >= Number(input.max) ? 0 : v;
+  }
+  function renderConfigDetail() {
+    if (cfg.group === 'record') {
+      html('#cfg-detail', '<h3>' + escapeHTML(t('cfg_record')) + '</h3><p class="cfg-intro">' + escapeHTML(t('cfg_record_detail')) + '</p>');
+      return;
+    }
+    const item = cfgItem(cfg.selected), st = state?.settings;
+    if (!item || !st) { html('#cfg-detail', '<p class="empty-note">' + escapeHTML(t('cfg_select')) + '</p>'); return; }
+    const now = st.values[item.key], saved = st.saved[item.key];
+    const staged = item.key in st.pending ? st.pending[item.key] : undefined;
+    const preview = cfg.preview?.key === item.key ? cfg.preview.value : undefined;
+    const target = preview ?? staged ?? now;
+    const stage = cfg.schema.stages.find((x) => x.key === item.stage);
+    const changing = preview !== undefined || staged !== undefined;
+    let effect = cfgEffect(item, target, saved);
+    let head = t(changing ? 'cfg_change_to' : 'cfg_effect_of', { v: cfgFormat(item, target) });
+    if (item.kind === 'number' && effect && !(target === 0 && item.effects.zero)) head += t('cfg_vs_saved', { v: cfgFormat(item, saved) });
+    if (item.kind !== 'number' || (target === 0 && item.effects.zero)) effect = escapeHTML(effect || '');
+    const line = (label, body) => '<p class="cfg-effect"><b>' + escapeHTML(label) + '</b>' + colon() + body + '</p>';
+    const effects = effect ? line(head, effect) : line(t('cfg_up'), escapeHTML(L(item.effects.up))) + line(t('cfg_down'), escapeHTML(L(item.effects.down))) +
+      (item.effects.zero ? line(cfgFormat(item, 0), escapeHTML(L(item.effects.zero))) : '');
+    const values = [['cfg_now', now], ...(staged !== undefined ? [['cfg_staged', staged]] : []), ['cfg_saved_value', saved], ['cfg_default', item.default]];
+    html('#cfg-detail', '<h3>' + escapeHTML(L(item.label)) + '</h3>' +
+      '<p class="cfg-meta"><span>' + escapeHTML(t('cfg_stage_of', { stage: L(stage?.label) })) + '</span><span class="cfg-apply" data-apply="' +
+      item.apply + '">' + escapeHTML(L(cfg.schema.apply[item.apply])) + '</span></p>' +
+      '<p class="cfg-intro">' + escapeHTML(L(item.intro)) + '</p>' + effects +
+      (staged !== undefined ? '<p class="cfg-note">' + escapeHTML(t('cfg_pending_note')) + '</p>' : '') +
+      (item.scope === 'show' ? '<p class="cfg-note quiet">' + escapeHTML(t('cfg_scope_show')) + '</p>' : '') +
+      '<dl class="cfg-values">' + values.map(([k, v]) => '<div' + (k === 'cfg_staged' ? ' class="warn"' : '') + '><dt>' + escapeHTML(t(k)) +
+        '</dt><dd>' + escapeHTML(cfgFormat(item, v)) + '</dd></div>').join('') + '</dl>');
+  }
+  function updateConfigControls(unavailable) {
+    const restarting = !!state?.settings?.restarting;
+    $$('#detail-config [data-cfg], #detail-config [data-cfg-action]').forEach((element) => {
+      if (element.dataset.pending) return;
+      element.disabled = unavailable || !state?.settings || (restarting && (element.dataset.cfgAction === 'apply' ||
+        cfgItem(element.dataset.cfg)?.apply === 'bridge'));
+    });
+  }
+  async function configCommand(payload, trigger) {
+    const result = await command({ command: 'config', ...payload }, trigger);
+    if (result?.state && state) {
+      state.settings = result.state;
+      renderConfig();
+    }
+    return result;
+  }
+  function cfgSelect(key) {
+    const item = cfgItem(key);
+    if (!item || (cfg.selected === key && cfg.group === item.group)) return;
+    cfg.selected = key;
+    cfg.group = item.group;
+    cfg.preview = null;
+    renderConfig();
+  }
+  async function cfgSet(key, value, trigger) {
+    cfg.preview = null;
+    const item = cfgItem(key);
+    const result = await configCommand({ action: 'set', key, value }, trigger);
+    if (result && item?.apply === 'live') notify(L(item.label) + ' · ' + cfgFormat(item, value));
+    if (!result) renderConfig();  // refused: the controls go back to what runs
+  }
+  const configPanel = $('#detail-config');
+  $('#config-open').addEventListener('click', () => {
+    const dialog = $('#config-dialog');
+    if (!dialog.open) dialog.showModal();
+    loadConfigSchema(true);
+    if (state) renderConfig();
+  });
+  configPanel.addEventListener('click', async (event) => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    const data = button.dataset;
+    if (data.cfgSelect) cfgSelect(data.cfgSelect);
+    else if (data.cfgGroup) {
+      cfg.group = data.cfgGroup;
+      const first = cfgItems().find((item) => item.group === data.cfgGroup);
+      if (first) cfg.selected = first.key;
+      cfg.preview = null;
+      renderConfig();
+    } else if (data.cfgStage) {  // the stage's first setting
+      const pick = cfgItems().find((item) => item.stage === data.cfgStage);
+      if (pick) cfgSelect(pick.key);
+    }
+    else if (data.cfg && data.value !== undefined) {
+      cfgSelect(data.cfg);
+      const value = JSON.parse(data.value);
+      if (!cfgSame(value, cfgShown(data.cfg))) await cfgSet(data.cfg, value, button);
+    } else if (data.cfgAction) {
+      const result = await configCommand({ action: data.cfgAction }, button);
+      if (result && data.cfgAction === 'save') notify(t('cfg_saved'));
+      if (result && data.cfgAction === 'apply') notify(t('cfg_status_restarting'));
+    }
+  });
+  configPanel.addEventListener('focusin', (event) => {
+    const key = event.target.closest('.cfg-row')?.dataset.key;
+    if (key) cfgSelect(key);
+  });
+  configPanel.addEventListener('input', (event) => {
+    const input = event.target;
+    const item = input.matches('input[type="range"][data-cfg]') && cfgItem(input.dataset.cfg);
+    if (!item) return;
+    input.dataset.dragging = 'true';
+    cfgSelect(item.key);
+    cfg.preview = { key: item.key, value: cfgSliderValue(input, item) };
+    cfgFill(input, item);
+    renderConfigDetail();
+  });
+  configPanel.addEventListener('change', async (event) => {
+    const input = event.target, item = input.dataset?.cfg && cfgItem(input.dataset.cfg);
+    if (!item) return;
+    delete input.dataset.dragging;
+    const value = item.kind === 'bool' ? input.checked : cfgSliderValue(input, item);
+    if (!cfgSame(value, cfgShown(item.key))) await cfgSet(item.key, value, input);
+    else { cfg.preview = null; renderConfig(); }
+  });
+
   // ------------------------------------------------------------------ drawer
   function renderDetails() {
     if (!panels.drawer || document.body.hasAttribute('data-stage-fullscreen')) return;
@@ -953,7 +1257,6 @@
   }
   function applyOverlay() {
     for (const key of Object.keys(overlay)) $('#overlay-' + key).checked = overlay[key];
-    document.body.dataset.overlayStatus = overlay.status ? 'on' : 'off';
     drawCamera();
   }
 
@@ -1035,22 +1338,11 @@
     if (result) notify(t('policy_switched') + ' ' + result.message);
     else render();
   });
-  $('#root-translation').addEventListener('change', (event) => restartBridge({ root_translation: event.target.checked }, event.target));
   recordOption.addEventListener('change', syncRecording);
   $('#record-retry').addEventListener('click', () => unsavedRecordings.splice(0).forEach(saveRecording));
   for (const id of ['ghost', 'follow']) {
     $('#' + id).addEventListener('change', (event) => command({ command: 'settings', [id]: event.target.checked }, event.target));
   }
-  for (const id of Object.keys(CONTROLS)) $('#' + id).addEventListener('input', (event) => controlFill(event.target));
-  $('#lookahead').addEventListener('change', (event) => {
-    const n = Number(event.target.value), max = state?.session?.lookahead_max || 0;
-    command({ command: 'settings', lookahead: n >= max ? 0 : n }, event.target);
-  });
-  $('#smoothing').addEventListener('change', (event) => {
-    command({ command: 'settings', smoothing: Number(event.target.value) }, event.target);
-  });
-  $('#extra-buffer').addEventListener('change', (event) => command({ command: 'settings', extra_buffer: Number(event.target.value) }, event.target));
-  $('#latency-preview').addEventListener('change', (event) => command({ command: 'settings', latency_mode: event.target.checked ? 'preview' : 'legacy' }, event.target));
   $$('[data-overlay]').forEach((input) => input.addEventListener('change', () => {
     overlay[input.dataset.overlay] = input.checked;
     storage.set('overlay-' + input.dataset.overlay, input.checked ? 'on' : 'off');
@@ -1116,7 +1408,6 @@
   latencyChart = kit.attachCanvas($('#latency-chart'), () => state && drawLatencyChart(), $('#latency-chart').parentElement.querySelector('.chart-tip'));
   dropdowns.enhance($('#source-select'));
   dropdowns.enhance($('#policy-select'), 'right');
-  dropdowns.enhance($('#smoothing'), 'right');
   $('#calib-link').addEventListener('click', openCalibration);
   applyLanguage();
   applyOverlay();

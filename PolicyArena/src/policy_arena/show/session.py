@@ -46,11 +46,13 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+import mujoco
 import numpy as np
 
 from policy_arena.core.math_utils import (
     projected_gravity,
     quat_conj,
+    quat_from_rotvec,
     quat_from_yaw,
     quat_mul,
     rotvec,
@@ -63,7 +65,8 @@ TRIGGERS = ("auto", "button", "zone")
 NO_ACTOR = -1  # x2u.zone: nobody locked
 JUMP_FRAMES = 50  # further behind the stream than this (1 s at 50 Hz): jump to it
 CATCH_UP_FRAMES = 3  # more than extra + this behind: play two frames per step
-PAUSE_RESYNC_S = 0.5  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
+PAUSE_RESYNC_S = 0.5
+TRIM_SETTLE_S, TRIM_TAU_S, TRIM_MAX_DEG = 1.0, 2.0, 5.0  # stand trim: settle first, time constant, bound  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
 GHOST_EASE_S = 0.5  # time constant of the ghost following the robot (without root translation)
 
 
@@ -80,6 +83,7 @@ class ShowCfg:
     latency_mode: str = "legacy"  # legacy: wait for the smoothing's future (+r+1 frames); preview: re-smooth in place
     entry_blend_s: float = 0.5
     stand_blend_s: float = 1.0
+    stand_trim: bool = True  # on the stand, turn the reference against the robot's own steady lean (stand_trim below)
     fall_pause_s: float = 1.0
     fall_height: float = 0.3  # pelvis below this height (m) is a fall
     fall_tilt_deg: float = 60.0  # or pelvis tilt above this
@@ -173,21 +177,15 @@ class ShowSession:
         self.stand_pose = self._stand_pose()
         self.footlock = None
         self._preview_lock = None  # preview mode: the foot lock of the provisional frames
-        if self.cfg.foot_lock:
-            from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
-
-            if has_legs(robot):
-                lock_cfg = FootLockCfg(balance=self.cfg.foot_balance, gate=self.cfg.foot_gate,
-                                       swing_gain=self.cfg.foot_swing_gain, retract_h=self.cfg.foot_retract_h,
-                                       home_radius=self.cfg.foot_home_radius, min_knee_deg=self.cfg.foot_min_knee_deg,
-                                       square=self.cfg.foot_square, settle=self.cfg.foot_settle)
-                if self.cfg.foot_com_fwd is not None:
-                    lock_cfg.com_fwd = self.cfg.foot_com_fwd
-                self.footlock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
-                self._preview_lock = FootLock(robot, self.dt, self.stand_pose, lock_cfg)
-            else:
-                stage.log(f"foot lock off: {robot.name} has no X2 legs", "warning")
+        self._make_footlocks()
         self.mode = "waiting"
+        # Stand trim: a policy holding the upright stand settles a few degrees off it (SuperMimic 13k: the torso 2 deg to
+        # the left, the COM 4 cm). On the stand the reference's root is turned against the robot's measured torso tilt,
+        # slowly (TRIM_TAU_S) and at most TRIM_MAX_DEG, so the robot ends upright; learnt per policy (a new session).
+        self.trim = np.zeros(3)  # rotation vector (world) applied to the stand reference
+        self._stand_steps = 0
+        torso = mujoco.mj_name2id(robot.model, mujoco.mjtObj.mjOBJ_BODY, robot.prefix + "torso_link")
+        self._trim_body = torso if torso >= 0 else robot.root_body_id
         self.falls = self.underruns = self.jumps = self.resets = 0
         self.lost = False
         self.valid = False
@@ -222,6 +220,60 @@ class ShowSession:
         self._tell_bridge()
 
     # ------------------------------------------------------------------ setup
+
+    def _make_footlocks(self) -> None:
+        """(Re)build the foot locks from ``cfg`` (fresh state: the feet lock again within a few frames)."""
+        self.footlock = self._preview_lock = None
+        if not self.cfg.foot_lock:
+            return
+        from policy_arena.show.footlock import FootLock, FootLockCfg, has_legs
+
+        if not has_legs(self.robot):
+            self.stage.log(f"foot lock off: {self.robot.name} has no X2 legs", "warning")
+            return
+        c = self.cfg
+        lock_cfg = FootLockCfg(balance=c.foot_balance, gate=c.foot_gate, swing_gain=c.foot_swing_gain,
+                               retract_h=c.foot_retract_h, home_radius=c.foot_home_radius,
+                               min_knee_deg=c.foot_min_knee_deg, square=c.foot_square, settle=c.foot_settle)
+        if c.foot_com_fwd is not None:
+            lock_cfg.com_fwd = c.foot_com_fwd
+        self.footlock = FootLock(self.robot, self.dt, self.stand_pose, lock_cfg)
+        self._preview_lock = FootLock(self.robot, self.dt, self.stand_pose, lock_cfg)
+
+    def configure(self, **changes) -> None:
+        """Change ShowCfg fields while the show runs (the page's control panel): the lookahead, the latency mode and
+        the trigger through their own handling, any ``foot_*`` field rebuilds the foot locks."""
+        unknown = [key for key in changes if not hasattr(self.cfg, key)]
+        if unknown:
+            raise ValueError(f"unknown session settings: {', '.join(unknown)}")
+        foot = False
+        for key, value in changes.items():
+            if key == "lookahead":
+                self.set_lookahead(value)
+            elif key == "latency_mode":
+                self.set_latency_mode(value)
+            elif key == "trigger":
+                self.set_trigger(value)
+            elif getattr(self.cfg, key) != value:
+                setattr(self.cfg, key, value)
+                foot = foot or key.startswith("foot_")
+        if foot:
+            self._make_footlocks()
+            self.stage.log("foot lock settings changed: the feet lock again", "info")
+
+    def set_trigger(self, trigger: str) -> None:
+        """Change what starts a round; the round in progress ends (``auto``: following starts at once)."""
+        if trigger not in TRIGGERS:
+            raise ValueError(f"trigger must be one of {', '.join(TRIGGERS)}, got {trigger!r}")
+        if trigger == self.cfg.trigger:
+            return
+        self.cfg.trigger = trigger
+        self.round = "running" if trigger == "auto" else "idle"
+        self.round_source = "auto" if trigger == "auto" else None
+        self._round_started = self.stage.time
+        self._candidate = None
+        self._tell_bridge()
+        self.stage.log(f"round trigger: {trigger}", "info")
 
     def _effective_lookahead(self) -> int:
         want = self.cfg.lookahead
@@ -645,9 +697,30 @@ class ShowSession:
         elif self.mode == "stand" and not self._bridge_up():
             self.mode = "waiting"
 
+    def _update_trim(self) -> None:
+        """On the stand (settled for TRIM_SETTLE_S, no blend): integrate the robot's torso tilt into the trim."""
+        standing = self.mode in ("stand", "waiting") and self._blend is None and self.cfg.stand_trim
+        self._stand_steps = self._stand_steps + 1 if standing else 0
+        if self._stand_steps * self.dt < TRIM_SETTLE_S:
+            return
+        z = self.agent.data.xmat[self._trim_body].reshape(3, 3)[:, 2]
+        err = np.cross(z, np.array([0.0, 0.0, 1.0]))  # the turn that brings the torso upright (small angles)
+        err[2] = 0.0
+        trim = self.trim + (1 - math.exp(-self.dt / TRIM_TAU_S)) * err
+        n = float(np.linalg.norm(trim))
+        limit = math.radians(TRIM_MAX_DEG)
+        self.trim = trim if n <= limit else trim * limit / n
+
+    def _trimmed(self, pose: Pose) -> Pose:
+        if not np.any(self.trim):
+            return pose
+        return Pose(pose.root_pos, quat_mul(quat_from_rotvec(self.trim), pose.root_quat), pose.joint_pos, pose.joint_vel,
+                    pose.root_lin_vel_w, pose.root_ang_vel_w)
+
     def produce(self) -> None:
         """Append frames until the track holds the policy's lookahead past the frame the agent tracks next."""
         a = self.agent
+        self._update_trim()
         self._finalize()
         while self.track.last < a.frame + self.K:
             if self.mode == "stand" and self._blend is None and self.round == "running" and self._ready():
@@ -680,7 +753,7 @@ class ShowSession:
                     if self._entered_steps >= round(self.cfg.entry_blend_s / self.dt):
                         self.mode = "live"
             else:
-                self._append(self._stand_at)
+                self._append(self._trimmed(self._stand_at))
         self._finalize()
 
     def _lost_too_long(self, frame) -> bool:
@@ -767,6 +840,7 @@ class ShowSession:
         if info:
             total = self.delay_ms + float(info.get("sample_age_ms") or 0) + float(capture or 0) + float(info.get("transport_ms") or 0)
         return {"mode": self.mode, "lost": self.lost and self.mode in ("entering", "live"), "valid": self.valid,
+                "stand_trim_deg": [round(math.degrees(float(v)), 2) for v in self.trim[:2]],
                 "falls": self.falls, "underruns": self.underruns, "jumps": self.jumps, "resets": self.resets,
                 "lookahead": self.K, "lookahead_max": self.K_policy, "extra_buffer": self.cfg.extra_buffer, "smoothing": self.cfg.smoothing,
                 "smoothing_frames": self.smoothing_wait,

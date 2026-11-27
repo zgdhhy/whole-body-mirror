@@ -14,9 +14,12 @@
 <body data-tab="play" data-phase="loading">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="p-wall" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="8.2" r="2" fill="currentColor"/><path d="M7.5 11h9l-2 1.8h-1.6v5.2h-1.8v-5.2H9.5z" fill="currentColor"/></symbol>
+  <symbol id="p-warm" viewBox="0 0 24 24"><circle cx="12" cy="4.4" r="2" fill="currentColor"/><path d="M6.6 5.6 10 10h4l3.4-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 10h4l.4 4.4H9.6z" fill="currentColor"/><path d="M9.9 14.2 8.6 20.4M14.1 14.2l1.3 6.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.4 9.2a7 7 0 0 0 0 6.4M20.6 9.2a7 7 0 0 1 0 6.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="p-make" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="18.4" cy="5.6" r="2.4" fill="currentColor"/><circle cx="12" cy="8.4" r="1.9" fill="currentColor"/><path d="M7.8 11.2h8.4l-1.9 1.7h-1.5v4.9h-1.6v-4.9H9.7z" fill="currentColor"/></symbol>
   <symbol id="p-cam" viewBox="0 0 16 16"><rect x="1.5" y="4" width="9" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 7 4-2v6l-4-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
   <symbol id="p-center" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.9" fill="currentColor"/><path d="M5.4 1.6 8 4.2l2.6-2.6M5.4 14.4 8 11.8l2.6 2.6M1.6 5.4 4.2 8l-2.6 2.6M14.4 5.4 11.8 8l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="p-behind" viewBox="0 0 16 16"><path d="M2 13.5 6 9.5M14 13.5 10 9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="4.5" y="2" width="7" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="12.6" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="p-front" viewBox="0 0 16 16"><circle cx="8" cy="4" r="1.9" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.2 7.5h7.6M8 7.5v3.2m0 0-2 3.6m2-3.6 2 3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="p-expand" viewBox="0 0 16 16"><path d="M6 2H2v4m8-4h4v4m0 4v4h-4m-4 0H2v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="p-shrink" viewBox="0 0 16 16"><path d="M2 6h4V2m4 0v4h4m0 4h-4v4m-4 0v-4H2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="p-rec" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6" fill="currentColor"/></symbol>
@@ -29,20 +32,29 @@
   <symbol id="p-plus" viewBox="0 0 16 16"><path d="M3.5 8h9M8 3.5v9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="p-caret" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="p-prev" viewBox="0 0 16 16"><path d="m10 3.5-4.5 4.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="p-trophy" viewBox="0 0 16 16"><path d="M5 2.5h6v3.2a3 3 0 0 1-6 0zM5 3.5H2.8v1a2.2 2.2 0 0 0 2.4 2.2M11 3.5h2.2v1a2.2 2.2 0 0 1-2.4 2.2M8 8.7v2.3M5.5 13.5h5M6.5 11h3l.5 2.5h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="p-ranked" viewBox="0 0 16 16"><path d="M2.5 12.5h11M3.5 12.5V9h2.5v3.5M6.75 12.5V5h2.5v7.5M10 12.5V7.5h2.5v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
   <symbol id="p-next" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <header class="bar">
-  <div class="brand"><svg class="brand-mark" aria-hidden="true"><use href="#p-wall"/></svg><h1>墙来了</h1></div>
+  <div class="brand"><svg class="brand-mark" aria-hidden="true"><use id="brand-logo" href="#p-wall"/></svg><h1 id="brand-name">墙来了</h1></div>
   <div class="mode-switch" role="tablist" aria-label="模式">
-    <button role="tab" id="tab-play" data-tab="play" aria-selected="true" aria-controls="pane-play">游玩</button>
-    <button role="tab" id="tab-capture" data-tab="capture" aria-selected="false" aria-controls="pane-capture">采集</button>
+    <button role="tab" id="tab-mocap" data-tab="mocap" aria-selected="false"><svg aria-hidden="true"><use href="#p-warm"/></svg>热身</button>
+    <button role="tab" id="tab-play" data-tab="play" aria-selected="true"><svg aria-hidden="true"><use href="#p-wall"/></svg>游玩</button>
+    <button role="tab" id="tab-capture" data-tab="capture" aria-selected="false"><svg aria-hidden="true"><use href="#p-make"/></svg>采集</button>
   </div>
   <div class="bar-end">
+    <div class="bar-tools" role="toolbar" aria-label="视图">
+      <button id="play" class="tool" data-view="play" data-playing="true"><svg class="when-paused" aria-hidden="true"><use href="#i-play"/></svg><svg class="when-playing" aria-hidden="true"><use href="#i-pause"/></svg><span>定格</span></button>
+      <button class="tool" data-view="recenter"><svg aria-hidden="true"><use href="#p-center"/></svg><span>回中</span></button>
+      <button class="tool" data-view="camera"><svg aria-hidden="true"><use href="#p-behind"/></svg><span>视角</span></button>
+      <button id="fullscreen" class="tool" data-view="fullscreen"><svg aria-hidden="true"><use href="#p-expand"/></svg><span>全屏</span></button>
+    </div>
     <button id="link-button" class="link-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="link-popover" data-tone="wait">
-      <i aria-hidden="true"></i><span id="link-text">连接中</span><small id="link-meta" class="numeric"></small><svg aria-hidden="true"><use href="#p-caret"/></svg>
+      <i aria-hidden="true"></i><span id="link-text">连接中</span><svg aria-hidden="true"><use href="#p-caret"/></svg>
     </button>
-    <button id="help-open" class="icon-button" aria-label="快捷键" title="快捷键（?）"><kbd aria-hidden="true">?</kbd></button>
+    <button id="help-open" class="icon-button" aria-label="快捷键"><kbd aria-hidden="true">?</kbd></button>
   </div>
 </header>
 
@@ -56,34 +68,74 @@
 </div>
 
 <main class="layout">
-  <section class="play-stage" id="stage" tabindex="-1" aria-label="场景">
+  <section class="play-stage" id="stage" tabindex="-1" aria-label="场景" data-corner="small">
     <iframe id="scene" src="/scene/" title="3D 场景" allow="fullscreen"></iframe>
     <div class="rec-frame" aria-hidden="true"></div>
 
-    <figure class="target" id="target">
-      <figcaption class="target-head"><span id="target-title">你的轮廓</span><span id="target-tag" class="level-tag" hidden></span></figcaption>
+    <!-- top left: the camera -->
+    <div class="pip corner" id="pip">
+      <div class="pip-view" id="camera-box" data-state="none">
+        <canvas id="camera" role="img" aria-label="摄像头画面（镜像）"></canvas>
+        <p class="pip-empty">没有画面</p>
+      </div>
+      <div class="pip-bar">
+        <button id="record-dot" class="record-dot" data-rec="off" aria-pressed="false" aria-label="自动录像"><i aria-hidden="true"></i></button>
+        <div class="pip-overlays" role="group" aria-label="画面叠加">
+          <button data-overlay="person" aria-pressed="true">人体识别</button>
+          <button data-overlay="zone" aria-pressed="true">站位区</button>
+        </div>
+        <button id="pip-size" class="pip-tool"><svg aria-hidden="true"><use href="#p-expand"/></svg><span>放大</span></button>
+      </div>
+    </div>
+
+    <!-- top right: the robot's outline on the wall, with the scene's view switches -->
+    <figure class="target corner" id="target">
+      <figcaption class="target-head">
+        <span id="target-title">你的轮廓</span><span id="target-tag" class="level-tag" hidden></span>
+        <span class="view-toggles" role="group" aria-label="场景">
+          <button id="ghost" class="view-toggle" aria-pressed="false"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span>鬼影</span></button>
+          <button id="follow" class="view-toggle" aria-pressed="false"><svg aria-hidden="true"><use href="#i-follow"/></svg><span>跟随</span></button>
+        </span>
+      </figcaption>
       <canvas id="wall-canvas" width="300" height="240" role="img" aria-label="墙面视图：空隙与机器人此刻的轮廓"></canvas>
       <div class="fit" id="fit" hidden>
         <div class="fit-bar"><i id="fit-fill"></i><span class="tick" style="--at:80%"></span><span class="tick" style="--at:92%"></span><span class="tick" style="--at:98%"></span></div>
         <b id="fit-value" class="numeric">—</b>
       </div>
-      <p class="target-note" id="target-note">红色是会撞墙的部分</p>
     </figure>
 
+    <!-- top centre: the coming wall (the round's walls are in the bar at the bottom) -->
     <div class="round-pill" id="round-pill" hidden>
-      <div class="dots" id="dots"></div>
-      <span id="round-text" class="numeric"></span>
+      <svg class="pill-wall" aria-hidden="true"><use href="#p-wall"/></svg>
       <span class="approach"><i id="approach-fill"></i></span>
       <b id="distance" class="numeric"></b>
     </div>
 
-    <div class="rec-pill" id="rec-pill" hidden>
-      <span class="rec-dot" aria-hidden="true"></span><b>采集中</b><span id="rec-time" class="numeric"></span>
-      <span class="rec-bar"><i id="rec-fill"></i></span>
-      <button id="rec-stop" class="small"><svg aria-hidden="true"><use href="#p-stop"/></svg>停止</button>
+    <div class="report" id="report" role="dialog" aria-modal="true" aria-labelledby="report-score" hidden>
+      <canvas class="confetti" id="confetti" aria-hidden="true"></canvas>
+      <div class="report-rail" id="report-rail" aria-hidden="true" hidden><i></i></div>
+      <div class="report-card" id="report-card">
+        <svg class="cracks" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M210 0 L196 46 L222 78 L188 126 L214 170 L176 230 L198 300"/><path d="M196 46 L150 60 L118 40"/><path d="M188 126 L250 150 L300 132 L340 160"/>
+          <path d="M214 170 L160 196 L120 186 L70 214"/><path d="M222 78 L270 70 L312 92"/>
+        </svg>
+        <button class="icon-button report-close" id="report-close" aria-label="关闭总结"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+        <header class="report-hero">
+          <div class="report-kind" id="report-kind"></div>
+          <div class="report-score"><b id="report-score" class="numeric">0</b><span>分</span></div>
+          <strong class="report-grade" id="report-grade"></strong>
+          <p class="report-verdict" id="report-verdict"></p>
+          <div class="report-rank" id="report-rank" hidden></div>
+          <div class="report-actions"><button id="report-again" class="primary">再来一局</button><button id="report-dismiss" class="quiet">关闭</button></div>
+        </header>
+        <ol class="report-walls" id="report-walls"></ol>
+        <div class="report-analysis">
+          <section><h3>撞墙部位</h3><div class="parts" id="report-parts"></div></section>
+          <section><h3>这一局</h3><ul class="insights" id="report-insights"></ul></section>
+          <section id="report-board-wrap" hidden><h3>排位榜</h3><ol class="board" id="report-board"></ol></section>
+        </div>
+      </div>
     </div>
-
-    <p class="hint" id="hint" role="status" hidden></p>
 
     <div class="splash" id="splash" hidden>
       <img id="splash-image" alt="" aria-label="这面墙的结果：红色是撞墙的部分">
@@ -92,141 +144,108 @@
       <small id="splash-detail"></small>
     </div>
 
-    <div class="pip" id="pip" data-size="small">
-      <div class="pip-view" id="camera-box" data-state="none">
-        <canvas id="camera" role="img" aria-label="摄像头画面（镜像）"></canvas>
-        <p class="pip-empty">没有画面</p>
-        <span class="pip-rec" id="recording-indicator" hidden><i></i>录像 <span id="record-time" class="numeric"></span></span>
-      </div>
-      <div class="pip-overlays" role="group" aria-label="画面叠加">
-        <button data-overlay="skeleton" aria-pressed="true" title="在画面上画出姿态估计的骨架">骨架</button>
-        <button data-overlay="box" aria-pressed="true" title="在画面上框出被跟踪的人">人物框</button>
-        <button data-overlay="zone" aria-pressed="true" title="在画面上画出标定好的站位区域">站位区</button>
-      </div>
-      <div class="pip-bar">
-        <button id="record-toggle" class="pip-record" aria-pressed="false" title="把摄像头画面录成 MP4，保存到 recordings 文件夹"><svg aria-hidden="true"><use href="#p-rec"/></svg><span>录像</span></button>
-        <span id="record-feedback" class="pip-note" role="status"></span>
-        <button id="pip-size" class="icon-button" aria-label="放大摄像头画面" title="放大 / 缩小"><svg aria-hidden="true"><use href="#p-expand"/></svg></button>
-        <button id="pip-hide" class="icon-button" aria-label="收起摄像头画面" title="收起"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
-      </div>
-    </div>
-    <button id="pip-show" class="pip-show" hidden><svg aria-hidden="true"><use href="#p-cam"/></svg>摄像头</button>
+    <!-- bottom centre: the floating panel over the control bar -->
+    <div class="play-dock" id="dock" data-open="true">
+      <div class="panel" id="panel">
+        <div class="cols" id="cols">
+          <!-- play -->
+          <section class="col round-col" id="round-col" hidden>
+            <h2>本局 <span id="round-count" class="muted numeric"></span></h2>
+            <ol class="queue" id="queue"></ol>
+          </section>
+          <section class="col setup-col" id="setup" hidden>
+            <div class="kind-switch" role="tablist" aria-label="模式" id="kind-switch">
+              <button role="tab" data-round-kind="match" aria-selected="true">匹配</button>
+              <button role="tab" data-round-kind="ranked" aria-selected="false"><svg aria-hidden="true"><use href="#p-ranked"/></svg>排位</button>
+            </div>
+            <div class="kind-pane" data-pane="ranked">
+              <ol class="ranked-set" id="ranked-set" aria-label="排位关卡"></ol>
+              <div class="setup-row">
+                <label class="field player-field"><span class="field-name">玩家</span><input id="player" maxlength="16" autocomplete="off" spellcheck="false" placeholder="名字"></label>
+                <div class="field">
+                  <span class="field-name">速度</span>
+                  <div class="segmented" role="radiogroup" aria-label="排位速度" id="ranked-speed"><button data-ranked-speed="slow" aria-pressed="false">慢</button><button data-ranked-speed="normal" aria-pressed="true">中</button><button data-ranked-speed="fast" aria-pressed="false">快</button></div>
+                </div>
+              </div>
+            </div>
+            <div class="kind-pane" data-pane="match">
+            <div class="choice" role="radiogroup" aria-label="挑战方式" id="pick-mode">
+              <button role="radio" data-pick="random" aria-checked="true"><svg aria-hidden="true"><use href="#p-shuffle"/></svg><b>随机关卡</b></button>
+              <button role="radio" data-pick="hole" aria-checked="false"><svg aria-hidden="true"><use href="#p-target"/></svg><b>指定空隙</b></button>
+            </div>
+            <div class="levels" id="levels" role="radiogroup" aria-label="等级" data-when="random"></div>
+            <div class="picked" id="picked" data-when="hole"></div>
+            <div class="setup-row">
+              <div class="field" data-when="random">
+                <span class="field-name">墙数</span>
+                <div class="stepper" role="group" aria-label="墙数"><button id="count-down" aria-label="减少"><svg aria-hidden="true"><use href="#p-minus"/></svg></button><output id="count" class="numeric">5</output><button id="count-up" aria-label="增加"><svg aria-hidden="true"><use href="#p-plus"/></svg></button></div>
+              </div>
+              <div class="field">
+                <span class="field-name">速度</span>
+                <div class="segmented" role="radiogroup" aria-label="速度" id="speed"><button data-speed="slow" aria-pressed="false">慢</button><button data-speed="normal" aria-pressed="true">中</button><button data-speed="fast" aria-pressed="false">快</button></div>
+              </div>
+            </div>
+            </div>
+          </section>
+          <section class="col board-col" id="board" hidden>
+            <h2><svg aria-hidden="true"><use href="#p-trophy"/></svg>排位榜</h2>
+            <ol class="board" id="board-list"></ol>
+          </section>
 
-    <div class="rail" role="toolbar" aria-label="场景控制" aria-orientation="vertical">
-      <button id="play" class="rail-play" aria-label="暂停" title="暂停 / 继续（空格）" data-playing="true">
-        <svg class="when-paused" aria-hidden="true"><use href="#i-play"/></svg><svg class="when-playing" aria-hidden="true"><use href="#i-pause"/></svg>
-      </button>
-      <button data-command="recenter" aria-label="机器人回到中心" title="机器人回到中心（C）"><svg aria-hidden="true"><use href="#p-center"/></svg></button>
-      <button data-command="camera" aria-label="回到身后视角" title="回到身后视角（V）"><svg aria-hidden="true"><use href="#p-behind"/></svg></button>
-      <button id="fullscreen" aria-label="全屏" title="全屏（M）"><svg class="when-normal" aria-hidden="true"><use href="#p-expand"/></svg><svg class="when-full" aria-hidden="true"><use href="#p-shrink"/></svg></button>
+          <!-- capture -->
+          <section class="col review" id="review" hidden>
+            <h2>挑选姿势 <button id="capture-discard" class="small quiet">放弃本次采集</button></h2>
+            <div class="preview">
+              <figure><img id="review-camera" alt="" aria-label="这一帧的摄像头画面"></figure>
+              <figure><img id="review-pose" alt="" aria-label="这一帧做成的空隙">
+                <div class="dilate-row">
+                  <input id="dilate-default" class="slider" type="range" min="0" max="20" step="1" value="5" aria-label="膨胀量">
+                  <output id="dilate-default-value" class="numeric">5 cm</output>
+                </div>
+              </figure>
+            </div>
+            <div class="scrubber">
+              <canvas id="review-strip" height="1" aria-hidden="true"></canvas>
+              <div class="marks" id="review-marks" aria-hidden="true"></div>
+              <input id="review-slider" type="range" min="0" max="0" step="1" value="0" aria-label="选择帧（← → 逐帧）">
+            </div>
+            <div class="scrub-row">
+              <button id="review-prev" class="icon-button" aria-label="上一帧"><svg aria-hidden="true"><use href="#p-prev"/></svg></button>
+              <span class="scrub-time"><b id="review-time" class="numeric">0.0 s</b><small id="review-state"></small></span>
+              <button id="review-next" class="icon-button" aria-label="下一帧"><svg aria-hidden="true"><use href="#p-next"/></svg></button>
+              <button id="review-pick" class="pick-button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-check"/></svg><span>选中这一帧</span></button>
+            </div>
+          </section>
+          <section class="col picks-col" id="picks-card" hidden>
+            <h2>候选</h2>
+            <ol class="picks" id="picks"></ol>
+          </section>
+
+          <!-- both: the hole library -->
+          <section class="col library-col" id="library" hidden>
+            <h2>空隙库
+              <button id="holes-refresh" class="small quiet"><svg aria-hidden="true"><use href="#p-refresh"/></svg>刷新</button></h2>
+            <div class="filters" id="lib-filter" role="radiogroup" aria-label="按等级筛选"></div>
+            <div class="selected-hole" id="selected-hole" hidden></div>
+            <div class="hole-grid" id="hole-grid"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="dock-bar">
+        <button id="panel-toggle" class="panel-handle" aria-expanded="true" aria-controls="panel"><svg aria-hidden="true"><use href="#p-caret"/></svg><span id="panel-label">设置</span></button>
+        <div class="dock-badge" id="dock-badge" aria-hidden="true">
+          <svg class="dock-ring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" pathLength="100"/><circle id="dock-ring" cx="22" cy="22" r="20" pathLength="100"/></svg>
+          <svg class="dock-logo"><use id="dock-logo" href="#p-wall"/></svg>
+        </div>
+        <div class="dock-status"><strong id="dock-title">—</strong><small id="dock-detail" role="status"></small></div>
+        <div class="dock-meter" id="dock-meter" aria-hidden="true"></div>
+        <button id="report-open" class="dock-secondary" hidden><svg aria-hidden="true"><use href="#p-trophy"/></svg>总结</button>
+        <button id="secondary" class="dock-secondary" hidden><svg aria-hidden="true"><use href="#p-stop"/></svg>结束</button>
+        <button id="primary" class="dock-primary" data-kind="start"><svg aria-hidden="true"><use id="primary-icon" href="#i-play"/></svg><span id="primary-label">开始</span></button>
+      </div>
     </div>
   </section>
-
-  <aside class="sheet" aria-label="操作面板">
-    <!-- ================================================================ play -->
-    <div class="pane" id="pane-play" role="tabpanel" aria-labelledby="tab-play">
-      <section class="card summary" id="summary" hidden>
-        <div class="summary-top">
-          <div><small>本局平均</small><b id="summary-score" class="numeric">—</b></div>
-          <strong id="summary-grade"></strong>
-        </div>
-        <ul class="grade-counts" id="grade-counts"></ul>
-        <div class="card-actions"><button id="summary-close" class="quiet">调整设置</button><button id="summary-again" class="primary">再来一局</button></div>
-      </section>
-
-      <section class="card" id="round-card" hidden>
-        <div class="card-head"><h2>本局</h2><span id="round-count" class="muted numeric"></span><button id="game-stop" class="small danger-quiet">结束本局</button></div>
-        <ol class="queue" id="queue"></ol>
-      </section>
-
-      <section class="card" id="setup">
-        <div class="card-head"><h2>新的一局</h2></div>
-        <div class="choice" role="radiogroup" aria-label="挑战方式" id="pick-mode">
-          <button role="radio" data-pick="random" aria-checked="true"><svg aria-hidden="true"><use href="#p-shuffle"/></svg><span><b>随机关卡</b><small>按等级随机抽墙</small></span></button>
-          <button role="radio" data-pick="hole" aria-checked="false"><svg aria-hidden="true"><use href="#p-target"/></svg><span><b>指定空隙</b><small>反复练一个姿势</small></span></button>
-        </div>
-        <div class="levels" id="levels" role="radiogroup" aria-label="等级" data-when="random"></div>
-        <div class="field" data-when="random">
-          <span class="field-name">墙数</span>
-          <div class="stepper" role="group" aria-label="墙数"><button id="count-down" aria-label="减少"><svg aria-hidden="true"><use href="#p-minus"/></svg></button><output id="count" class="numeric">5</output><button id="count-up" aria-label="增加"><svg aria-hidden="true"><use href="#p-plus"/></svg></button></div>
-        </div>
-        <div class="picked" id="picked" data-when="hole"></div>
-        <div class="field">
-          <span class="field-name">速度</span>
-          <div class="segmented" role="radiogroup" aria-label="速度" id="speed"><button data-speed="slow" aria-pressed="false">慢</button><button data-speed="normal" aria-pressed="true">中</button><button data-speed="fast" aria-pressed="false">快</button></div>
-        </div>
-        <button id="game-start" class="start"><span>开始</span><small id="start-detail"></small></button>
-        <p class="field-help start-help">点开始后机器人才会跟着你动；每过一面墙它会回到中心重新跟上你，整局结束后回到待命。</p>
-      </section>
-
-      <section class="card holes-card">
-        <div class="card-head"><h2>空隙库</h2><span id="holes-total" class="muted numeric"></span>
-          <button id="holes-refresh" class="icon-button" aria-label="重新读取空隙文件夹" title="重新读取空隙文件夹"><svg aria-hidden="true"><use href="#p-refresh"/></svg></button></div>
-        <div class="filters" id="lib-filter" role="radiogroup" aria-label="按等级筛选"></div>
-        <div class="selected-hole" id="selected-hole" hidden></div>
-        <div class="hole-grid" id="hole-grid"></div>
-        <p class="folder muted" id="holes-dir"></p>
-      </section>
-    </div>
-
-    <!-- ============================================================= capture -->
-    <div class="pane" id="pane-capture" role="tabpanel" aria-labelledby="tab-capture" hidden>
-      <ol class="steps" id="steps"><li data-step="record">录制</li><li data-step="pick">挑选</li><li data-step="save">保存</li></ol>
-
-      <section class="card" id="capture-idle">
-        <button id="capture-start" class="rec-button"><span class="rec-core" aria-hidden="true"></span><b>开始采集</b><small>最长 60 秒</small></button>
-        <ul class="tips">
-          <li>站到全身都在摄像头画面里的位置，等机器人开始跟随。</li>
-          <li>每摆好一个姿势保持一秒左右，回看时更容易挑到干净的帧。</li>
-          <li>一次可以连续做好几个姿势，停止后一起挑。</li>
-          <li>点开始后机器人才会跟着你动，停止后回到待命。</li>
-        </ul>
-      </section>
-
-      <section class="card" id="capture-live" hidden>
-        <div class="live-timer"><span class="rec-dot" aria-hidden="true"></span><b id="capture-time" class="numeric">0.0</b><small>/ 60 s</small></div>
-        <div class="live-bar"><i id="capture-fill"></i></div>
-        <button id="capture-stop" class="stop-button"><svg aria-hidden="true"><use href="#p-stop"/></svg>停止，开始挑选</button>
-      </section>
-
-      <section class="card review" id="review" hidden>
-        <div class="preview">
-          <figure><img id="review-camera" alt="" aria-label="这一帧的摄像头画面"><figcaption>摄像头</figcaption></figure>
-          <figure><img id="review-pose" alt="" aria-label="这一帧做成的空隙"><figcaption>空隙预览 · <span id="review-dilate" class="numeric"></span></figcaption></figure>
-        </div>
-        <div class="scrubber">
-          <canvas id="review-strip" height="1" aria-hidden="true"></canvas>
-          <div class="marks" id="review-marks" aria-hidden="true"></div>
-          <input id="review-slider" type="range" min="0" max="0" step="1" value="0" aria-label="选择帧（← → 逐帧）">
-        </div>
-        <div class="scrub-row">
-          <button id="review-prev" class="icon-button" aria-label="上一帧"><svg aria-hidden="true"><use href="#p-prev"/></svg></button>
-          <span class="scrub-time"><b id="review-time" class="numeric">0.0 s</b><small id="review-state"></small></span>
-          <button id="review-next" class="icon-button" aria-label="下一帧"><svg aria-hidden="true"><use href="#p-next"/></svg></button>
-          <button id="review-pick" class="pick-button" aria-pressed="false"><svg aria-hidden="true"><use href="#i-check"/></svg><span>选中这一帧</span></button>
-        </div>
-        <div class="field slider-field">
-          <span class="field-name">膨胀</span>
-          <input id="dilate-default" class="slider" type="range" min="0" max="20" step="1" value="5" aria-label="新候选的膨胀量">
-          <output id="dilate-default-value" class="numeric">5 cm</output>
-        </div>
-        <p class="field-help">空隙比姿势外扩的距离，越大越容易穿过。新选中的帧用这个值，之后也能单独调。</p>
-      </section>
-
-      <section class="card" id="picks-card" hidden>
-        <div class="card-head"><h2>候选</h2><span id="picks-count" class="muted numeric"></span></div>
-        <ol class="picks" id="picks"></ol>
-        <p class="empty-note" id="picks-empty">在上面拖动时间轴，点「选中这一帧」把喜欢的姿势加进来。</p>
-      </section>
-
-      <div class="save-bar" id="save-bar" hidden>
-        <button id="capture-discard" class="quiet">放弃本次采集</button>
-        <button id="capture-save" class="primary" disabled>保存</button>
-      </div>
-    </div>
-
-    <details class="log"><summary>事件记录</summary><ol id="events"></ol></details>
-  </aside>
 </main>
 
 <dialog id="confirm-dialog" class="confirm" aria-labelledby="confirm-title">
@@ -240,11 +259,13 @@
 <dialog id="help-dialog" aria-labelledby="help-title">
   <div class="dialog-heading"><h2 id="help-title">快捷键</h2><button data-close-dialog="help-dialog" class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
   <div class="dialog-body"><dl class="shortcuts">
-    <dt><kbd>Space</kbd></dt><dd>暂停 / 继续</dd>
-    <dt><kbd>Enter</kbd></dt><dd>游玩：开始 / 结束一局；采集：开始 / 停止采集</dd>
-    <dt><kbd>1</kbd> <kbd>2</kbd></dt><dd>切换到游玩 / 采集</dd>
+    <dt><kbd>Space</kbd></dt><dd>定格 / 恢复整个画面</dd>
+    <dt><kbd>Enter</kbd></dt><dd>底部的主按钮（开始、暂停、结束、保存……）</dd>
+    <dt><kbd>P</kbd></dt><dd>收起 / 展开面板</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>热身 / 游玩 / 采集</dd>
     <dt><kbd>C</kbd></dt><dd>机器人回到中心</dd>
-    <dt><kbd>V</kbd></dt><dd>回到身后视角</dd>
+    <dt><kbd>V</kbd></dt><dd>视角回到默认（游玩、采集：面板收起时在身后，展开时在正面；热身：正面）</dd>
+    <dt><kbd>G</kbd> <kbd>F</kbd></dt><dd>重定向鬼影 / 相机跟随</dd>
     <dt><kbd>M</kbd></dt><dd>全屏</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>采集回看：逐帧移动（按住 Shift 一次 1 秒）</dd>
     <dt><kbd>A</kbd></dt><dd>采集回看：选中 / 取消当前帧</dd>

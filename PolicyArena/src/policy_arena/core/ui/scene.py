@@ -178,6 +178,11 @@ class SceneView:
         self.scene: SceneSync | None = None
         self.follow_offset = np.zeros(3)
         self._follow_anchor = None
+        # best_view's framing: nearest distance (m), height above the floor it looks at (m), angle from above (deg)
+        self.view_distance = 3.2
+        self.view_look_height = 0.5
+        self.view_elevation_deg = 18.0
+        self.view_margin = 0.8  # m around the row of robots the view keeps in frame
         server.initial_camera.look_at = (0.0, 0.0, 0.75)
         server.initial_camera.position = (3.0, 3.0, 3.75)
         self.setup_world()
@@ -251,10 +256,10 @@ class SceneView:
             headings.append(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
         heading = np.arctan2(np.mean(np.sin(headings)), np.mean(np.cos(headings)))
         azimuth = heading  # the camera sits in front of the robots, looking back at them
-        half_width = float(np.max(np.linalg.norm(points - center, axis=1))) + 0.8
-        distance = max(3.2, 1.15 * half_width / np.tan(np.radians(25)))
-        elevation = np.radians(18)
-        look_at = np.array([center[0], center[1], 0.5])
+        half_width = float(np.max(np.linalg.norm(points - center, axis=1))) + self.view_margin
+        distance = max(self.view_distance, 1.15 * half_width / np.tan(np.radians(25)))
+        elevation = np.radians(self.view_elevation_deg)
+        look_at = np.array([center[0], center[1], self.view_look_height])
         direction = np.array([np.cos(azimuth) * np.cos(elevation), np.sin(azimuth) * np.cos(elevation), np.sin(elevation)])
         return look_at + distance * direction, look_at
 

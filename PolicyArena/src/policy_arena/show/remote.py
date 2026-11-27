@@ -37,6 +37,7 @@ from policy_arena.show.web import (
     STATIC,
     VIDEO_SUFFIXES,
     ShowController,
+    frame_show_view,
     ghost_on,
     release_memory,
     show_snapshot,
@@ -265,6 +266,7 @@ class RemotePage(WebApp):
         self.calibration = CalibrationService(host, default_x2u_python())
         super().__init__(self.remote, host, port, PAGE / 'show.html', STATIC, 'live-show-report.json',
                          'Live Show Scene')
+        frame_show_view(self.view)
         self.root_marks = RootMarks(self.server)
 
     # ------------------------------------------------------------------ from the compute end (any thread)

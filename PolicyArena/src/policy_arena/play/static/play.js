@@ -16,10 +16,19 @@
     [15, 21], [17, 19], [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20], [11, 23], [12, 24], [23, 24], [23, 25], [24, 26],
     [25, 27], [26, 28], [27, 29], [28, 30], [29, 31], [30, 32], [27, 31], [28, 32]];  // MediaPipe's 33 landmarks (the show's)
   const MAX_DILATE = 20;
+  const PANEL_MS = 800;  // the panel opens / folds in this long
+  const CAMERA_MS = 2200;  // the camera turns round the robot in this long (slow: a fast half circle makes one dizzy)
+  const PART_NAMES = { head: '头', torso: '躯干', left_arm: '左臂', right_arm: '右臂', left_leg: '左腿', right_leg: '右腿' };
+  const VERDICTS = { perfect: '完美！每一面墙都干净利落。', great: '非常棒，几乎每一面都完美穿过。', pass: '顺利过关，再贴合一点就更好了。',
+    crash: '撞墙有点多，看看下面哪里最需要调整。' };
+  const TABS = ['mocap', 'play', 'capture'];  // warm up, play; making walls last
+  // each page's own logo, name and colour (the brand, the tab title, the favicon)
+  const PAGES = { mocap: { name: '跟我动', logo: 'p-warm', color: '#2f9467' }, play: { name: '墙来了', logo: 'p-wall', color: '#e27440' },
+    capture: { name: '造墙', logo: 'p-make', color: '#c8423a' } };
 
   let state = null;
   const ui = {
-    tab: ['#capture', '#play'].includes(location.hash) ? location.hash.slice(1) : store.get('tab') === 'capture' ? 'capture' : 'play',
+    tab: TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS.includes(store.get('tab')) ? store.get('tab') : 'mocap',
     pick: store.get('pick') === 'hole' ? 'hole' : 'random',
     level: LEVELS[store.get('level')] ? store.get('level') : 'all',
     libFilter: LEVELS[store.get('lib-filter')] ? store.get('lib-filter') : 'all',
@@ -29,14 +38,22 @@
     dilate: Math.min(MAX_DILATE, Math.max(0, Number(store.get('dilate') ?? 5))),
     pickLevel: ['easy', 'normal', 'hard'].includes(store.get('pick-level')) ? store.get('pick-level') : 'normal',
     picks: [], review: 0, captureKey: undefined,
-    summaryClosed: null, splashFor: null, gameWas: null,
+    splashFor: null, gameWas: null,
     fresh: new Map(),  // hole id -> time saved (marked "新" for a while)
-    pip: store.get('pip') === 'large' ? 'large' : 'small', pipHidden: store.get('pip-hidden') === 'true',
-    overlay: { skeleton: store.get('overlay-skeleton') !== 'off', box: store.get('overlay-box') !== 'off', zone: store.get('overlay-zone') !== 'off' },
+    pip: store.get('pip') === 'large' ? 'large' : 'small',
+    recordArmed: store.get('record-armed') === 'on',
+    kind: store.get('kind') === 'ranked' ? 'ranked' : 'match',  // the next round: a match or a ranked one
+    player: store.get('player') || '',
+    applied: undefined, moving: false,  // the panel as shown (open / folded), a fold or a camera move running
+    panel: store.get('panel') !== 'closed', flow: null,  // red dot: a game or a capture records the camera by itself
+    // One person overlay whatever the pose model (MediaPipe: a skeleton, PEAR: a box); the older separate skeleton / box
+    // switches: off only if both were off.
+    overlay: { person: store.get('overlay-person') ? store.get('overlay-person') !== 'off'
+      : store.get('overlay-skeleton') !== 'off' || store.get('overlay-box') !== 'off', zone: store.get('overlay-zone') !== 'off' },
   };
 
   kit.installChrome();
-  const SCHEMA = 2;  // web.py SCHEMA_VERSION: a page newer or older than the server says so instead of misbehaving
+  const SCHEMA = 5;  // web.py SCHEMA_VERSION: a page newer or older than the server says so instead of misbehaving
   const live = kit.Live('/api/live', { message: receive, change: renderLink });
 
   // =================================================================== helpers
@@ -187,7 +204,7 @@
       const key = JSON.stringify([all, current]);
       if (list.dataset.renderKey === key) return;
       const focused = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
-      list.innerHTML = all.length ? all.map((it) => '<li role="option" tabindex="-1" data-value="' + escapeHTML(it.value) + '" title="' + escapeHTML(it.label + (it.detail ? '\n' + it.detail : '')) + '" aria-selected="' +
+      list.innerHTML = all.length ? all.map((it) => '<li role="option" tabindex="-1" data-value="' + escapeHTML(it.value) + '" aria-selected="' +
         (it.value === current) + '"' + (it.disabled ? ' aria-disabled="true"' : '') + '><span>' + escapeHTML(it.label) + '</span>' +
         (it.detail ? '<small>' + escapeHTML(it.detail) + '</small>' : '') + '</li>').join('') : '<li aria-disabled="true">没有可选项</li>';
       list.dataset.renderKey = key;
@@ -229,24 +246,47 @@
     state = incoming;
     ui.stale = incoming.schema_version !== SCHEMA;
     render();
+    if (!ui.framed) {  // a server (re)connected: tell it where the robot goes and from which side
+      ui.framed = true;
+      frameSent = null;
+      scheduleFrame(0);
+    }
   }
   function render() {
+    attr(document.body, 'data-tab', ui.tab);
+    renderPageName();
     if (!state) return;
     document.body.dataset.phase = 'ready';
-    attr(document.body, 'data-tab', ui.tab);
     attr(document.body, 'data-pick', ui.pick);
+    attr(document.body, 'data-kind', ui.kind);
     attr(document.body, 'data-recording', state.capture.state === 'recording');
     for (const tab of $$('.mode-switch [data-tab]')) attr(tab, 'aria-selected', tab.dataset.tab === ui.tab);
-    show($('#pane-play'), ui.tab === 'play');
-    show($('#pane-capture'), ui.tab === 'capture');
     for (const id of [...ui.fresh.keys()]) if (Date.now() - ui.fresh.get(id) > 15000) ui.fresh.delete(id);
     renderLink();
     renderStage();
     renderPlay();
     renderCapture();
-    renderEvents();
+    renderPanel();
+    renderDock();
     renderOverlays();
     syncRecording();
+  }
+
+  let pageShown = null;
+  function renderPageName() {
+    if (pageShown === ui.tab) return;
+    pageShown = ui.tab;
+    const page = PAGES[ui.tab];
+    text('#brand-name', page.name);
+    $('#brand-logo').setAttribute('href', '#' + page.logo);
+    document.title = page.name;
+    // the favicon: the page's logo in white on its colour
+    const art = document.getElementById(page.logo).innerHTML.replaceAll('currentColor', '#fff');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="' + page.color +
+      '"/><g transform="translate(2.4 2.4) scale(.8)">' + art + '</g></svg>';
+    let icon = document.querySelector('link[rel="icon"]');
+    if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.appendChild(icon); }
+    icon.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
   }
 
   // ---------------------------------------------------------- link (top bar)
@@ -278,9 +318,10 @@
   function renderLink() {
     const chip = $('#link-button');
     if (live.unavailable()) {
+      ui.framed = false;
+      frameSent = null;
       attr(chip, 'data-tone', live.receivedAt ? 'bad' : 'wait');
       text('#link-text', live.receivedAt ? '与服务器断开' : '连接中');
-      text('#link-meta', '');
       return;
     }
     if (!state) return;
@@ -288,7 +329,6 @@
     const b = state.bridge, s = state.session || {};
     attr(chip, 'data-tone', level);
     text('#link-text', label);
-    text('#link-meta', b.state === 'running' && Number.isFinite(b.stats?.camera_fps) ? fmt(b.stats.camera_fps, 0) + ' fps' : '');
     // popover content (updated in place: an open popover and its menu stay open)
     text('#source-label', sourceName(b.options?.source));
     disable($('#source-button'), b.busy);
@@ -312,30 +352,21 @@
   // -------------------------------------------------------------------- stage
   function renderStage() {
     const g = state.game, c = state.capture;
-    $('#play').dataset.playing = String(!state.playback.paused);
-    attr($('#play'), 'aria-label', state.playback.paused ? '继续' : '暂停');
+    for (const id of ['ghost', 'follow']) attr($('#' + id), 'aria-pressed', !!state.playback[id]);
+    for (const b of $$('.bar-tools [data-view]')) {
+      const key = b.dataset.view;
+      if (key === 'play') { attr(b, 'data-playing', !state.playback.paused); text($('span', b), state.playback.paused ? '恢复' : '定格'); }  // the whole scene (rounds pause on their own)
+      else if (key in state.playback) attr(b, 'aria-pressed', !!state.playback[key]);
+    }
+    text($('#fullscreen span'), document.body.hasAttribute('data-stage-fullscreen') ? '退出' : '全屏');
     // round progress
     const running = g.state === 'running';
     show($('#round-pill'), running);
-    if (running) {
-      const key = JSON.stringify([g.queue.length, g.index, g.results.map((r) => r.grade)]);
-      patch($('#dots'), key, () => g.queue.map((_, i) => {
-        const r = g.results[i];
-        return r ? '<i data-grade="' + r.grade + '" title="第 ' + (i + 1) + ' 面 · ' + fmt(r.score, 0) + ' 分"></i>'
-          : '<i' + (i === g.index ? ' data-state="current"' : '') + '></i>';
-      }).join(''));
-      text('#round-text', '第 ' + Math.min(g.index + 1, g.count) + ' / ' + g.count + ' 面');
-    }
-    // capture timer
-    const recording = c.state === 'recording';
-    show($('#rec-pill'), recording);
-    if (recording) {
-      text('#rec-time', fmt(c.duration, 1) + ' / ' + fmt(c.max_s, 0) + ' s');
-      $('#rec-fill').parentElement.style.setProperty('--p', Math.min(100, 100 * c.duration / c.max_s) + '%');
-    }
     renderHint();
     renderSplash();
   }
+  /* What the player should know or do right now: shown in the control bar's second line (the scene stays clear for
+     the robot). */
   function renderHint() {
     const b = state.bridge, s = state.session || {};
     let message = '', level = '';
@@ -343,20 +374,19 @@
     else if (b.state === 'error' || (b.state === 'exited' && b.returncode)) { message = '重定向进程没有运行：点右上角的状态查看原因并重启'; level = 'bad'; }
     else if (b.busy || b.state === 'starting') message = '正在启动重定向…（PEAR 第一次加载需要一些时间）';
     else if (b.state === 'stalled') { message = '重定向进程没有响应'; level = 'bad'; }
-    else if (state.playback.paused) message = '已暂停 · 按空格继续';
+    else if (state.playback.paused) message = '画面已定格 · 按空格恢复';
+    else if (state.knocked) { message = '墙被撞碎了！机器人被撞飞，马上回到中心'; level = 'bad'; }
     else if (s.mode === 'fallen') { message = '机器人摔倒了，马上复位'; level = 'bad'; }
     else if (s.round !== 'running') {  // between rounds: say what starts one
-      if (ui.tab === 'play' && state.game.state === 'idle') message = '机器人待命中：在右侧设置好这一局，点「开始」后才会跟着你动';
-      else if (ui.tab === 'capture' && state.capture.state === 'idle') message = '机器人待命中：点「开始采集」后才会跟着你动';
+      const m = state.mocap || {};  // only what the buttons do not say already
+      if (ui.tab === 'mocap' && m.state !== 'paused' && m.last === 'time') message = '时间到！';
     } else if (s.mode === 'stand' || s.mode === 'waiting') {
       message = state.game.state === 'running' && state.game.results.length ? '机器人已回到中心：回到画面里，跟上后下一面墙就来'
         : '走进摄像头画面，全身可见后机器人开始跟着你动';
     } else if (s.mode === 'entering') message = '机器人正在跟上你…';
     else if (s.lost) message = '看不到你了，回到摄像头画面里';
-    const hint = $('#hint');
-    text(hint, message);
-    attr(hint, 'data-level', level);
-    show(hint, !!message && $('#splash').hidden);
+    else if (state.capture.state === 'recording') message = '每摆好一个姿势保持一秒，可以连续做好几个';
+    ui.hint = { message, level };
   }
   let splashTimer = null;
   function splash({ image, score, grade, title, detail, ms }) {
@@ -382,10 +412,19 @@
     splashTimer = setTimeout(hideSplash, ms);
     renderHint();
   }
+  /* The scene shakes when a wall shatters (the camera is the server's: the page shakes the frame around it). */
+  function quake() {
+    const stage = $('#stage');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    stage.classList.remove('quake');
+    void stage.offsetWidth;
+    stage.classList.add('quake');
+    setTimeout(() => stage.classList.remove('quake'), 700);
+  }
   function hideSplash() {
     clearTimeout(splashTimer);
     $('#splash').hidden = true;
-    if (state) renderHint();
+    if (state) { renderHint(); renderDock(); }
   }
   function renderSplash() {
     const g = state.game, serial = state.game_serial;
@@ -394,55 +433,65 @@
       const key = serial + ':' + last.n;
       if (ui.splashFor !== key) {
         ui.splashFor = key;
-        splash({ image: '/api/play/result/' + last.n + '.png?g=' + serial, score: last.score, grade: last.grade, title: GRADES[last.grade],
-          detail: last.hit_cm2 ? '撞墙面积 ' + last.hit_cm2 + ' cm²' : '完全穿过', ms: 2300 });
+        splash({ image: '/api/play/result/' + last.n + '.png?g=' + serial, score: last.score, grade: last.grade,
+          title: last.shattered ? '撞碎了！' : GRADES[last.grade],
+          detail: last.shattered ? '超过三分之一没进空隙，墙被撞碎了' : '', ms: 2300 });
+        if (last.shattered) quake();
       }
     }
     const was = ui.gameWas;
     ui.gameWas = g.state + ':' + serial;
-    if (g.state === 'done' && was === 'running:' + serial && g.results.length) {
-      const counts = Object.keys(GRADES).map((k) => [k, g.results.filter((r) => r.grade === k).length]).filter(([, n]) => n);
-      setTimeout(() => splash({ score: g.total, grade: gradeOf(g.total), title: '本局完成 · ' + GRADES[gradeOf(g.total)],
-        detail: g.results.length + ' 面墙 · ' + counts.map(([k, n]) => GRADES[k] + ' ' + n).join(' · '), ms: 3500 }), $('#splash').hidden ? 0 : 2300);
+    if (g.state === 'done' && was === 'running:' + serial && g.report) {  // the round ended here: its report
+      setTimeout(openReport, $('#splash').hidden ? 250 : 2300);
     }
   }
 
-  // ------------------------------------------------------------------ play pane
-  function renderPlay() {
-    const g = state.game, items = holes();
-    const counts = { all: items.length };
+  // ------------------------------------------------------------------ play columns
+  function levelCounts() {
+    const items = holes(), counts = { all: items.length };
     for (const l of state.levels) counts[l] = items.filter((h) => h.level === l).length;
-    if (ui.hole && !holeById(ui.hole)) ui.hole = null;
-    const running = g.state === 'running', done = g.state === 'done';
-    // summary
-    const summaryOn = done && ui.summaryClosed !== state.game_serial && g.results.length > 0;
-    show($('#summary'), summaryOn);
-    if (summaryOn) {
-      text('#summary-score', fmt(g.total, 0));
-      const grade = gradeOf(g.total);
-      text('#summary-grade', GRADES[grade]);
-      $('#summary-grade').style.setProperty('--g', 'var(--' + grade + ')');
-      patch($('#grade-counts'), JSON.stringify(g.results.map((r) => r.grade)), () => Object.keys(GRADES).map((k) =>
-        '<li style="--g:var(--' + k + ')"><b class="numeric">' + g.results.filter((r) => r.grade === k).length + '</b>' + GRADES[k] + '</li>').join(''));
+    return counts;
+  }
+  /* Why the round as set cannot start ('' when it can). */
+  function startProblem(counts) {
+    if (state.capture.state === 'recording') return '正在采集，先停止采集';
+    if (ui.kind === 'ranked') {
+      if (!state.ranked?.holes.length) return '还没有排位关卡：在空隙库里选中空隙，点「加入排位」';
+      if (!ui.player.trim()) return '填写玩家名字，成绩才能进排位榜';
+      return '';
     }
-    // round
-    show($('#round-card'), running);
-    if (running) {
+    if (!holes().length) return '还没有空隙：先去「采集」里做几个';
+    if (ui.pick === 'hole' && !ui.hole) return '先在空隙库里选一个空隙';
+    if (ui.pick === 'random' && !counts[ui.level]) return lvName(ui.level) + '等级还没有空隙';
+    if (state.capture.state === 'recording') return '正在采集，先停止采集';
+    return '';
+  }
+  function roundSummary() {
+    if (ui.kind === 'ranked') {
+      const r = state.ranked || { holes: [], speed: 'normal' };
+      return '排位 · ' + r.holes.length + ' 面墙 · ' + SPEED_NAMES[r.speed] + '速' + (ui.player.trim() ? ' · ' + ui.player.trim() : '');
+    }
+    return ui.pick === 'hole' ? '单面挑战 · ' + SPEED_NAMES[ui.speed] + '速' : ui.count + ' 面墙 · ' + lvName(ui.level) + ' · ' + SPEED_NAMES[ui.speed] + '速';
+  }
+  function renderPlay() {
+    const g = state.game, counts = levelCounts();
+    if (ui.hole && !holeById(ui.hole)) ui.hole = null;
+    renderRanked();
+    if (g.state === 'running') {
       text('#round-count', g.results.length + ' / ' + g.count);
-      patch($('#queue'), JSON.stringify([g.queue, g.index, g.results, g.phase === 'ready', items.map((h) => h.id)]), () => g.queue.map((id, i) => {
+      const queue = $('#queue');
+      if (patch(queue, JSON.stringify([g.queue, g.index, g.results, holes().map((h) => [h.id, h.mtime])]), () => g.queue.map((id, i) => {
         const r = g.results[i];
         const st = r ? 'done' : i === g.index ? 'current' : 'pending';
-        return '<li data-state="' + st + '"><span class="n">' + (i + 1) + '</span><img src="' + holeUrl(id) + '" alt="">' +
-          '<span class="what"><span>' + lvName(levelOf(id)) + '</span><small>' + escapeHTML(prettyId(id)) + '</small></span>' +
-          '<span class="score"' + (r ? ' data-grade="' + r.grade + '"' : '') + '>' + (r ? fmt(r.score, 0) + ' · ' + GRADES[r.grade] : st === 'current' ? (g.phase === 'ready' ? '等你入画' : '进行中') : '') + '</span></li>';
-      }).join(''));
+        return '<li data-state="' + st + '"><img src="' + holeUrl(id) + '" alt="' + escapeHTML(lvName(levelOf(id)) + ' · ' + prettyId(id)) + '">' +
+          '<div class="row"><span class="n">' + (i + 1) + '</span><span class="score"' + (r ? ' data-grade="' + r.grade + '">' + fmt(r.score, 0) + ' · ' + GRADES[r.grade] : '>') +
+          '</span></div></li>';
+      }).join(''))) queue.querySelector('[data-state="current"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-    // setup
-    show($('#setup'), !running && !summaryOn);
     for (const b of $$('#pick-mode [data-pick]')) attr(b, 'aria-checked', b.dataset.pick === ui.pick);
     patch($('#levels'), JSON.stringify([counts, ui.level]), () => ['all', ...state.levels].map((l) =>
       '<button role="radio" data-key="lv-' + l + '" data-choose-level="' + l + '" data-lv="' + l + '" aria-checked="' + (l === ui.level) + '"' +
-      (counts[l] ? '' : ' disabled') + '><b>' + lvName(l) + '</b><small>' + (counts[l] ? counts[l] + ' 个空隙' : '还没有') + '</small></button>').join(''));
+      (counts[l] ? '' : ' disabled') + '><b>' + lvName(l) + '</b></button>').join(''));
     text('#count', String(ui.count));
     disable($('#count-down'), ui.count <= 1);
     disable($('#count-up'), ui.count >= (g.max_count || 20));
@@ -450,24 +499,12 @@
     patch($('#picked'), JSON.stringify([ui.hole, ui.hole && holeById(ui.hole)?.mtime]), () => {
       $('#picked').classList.toggle('empty', !ui.hole);
       return ui.hole ? '<img src="' + holeUrl(ui.hole) + '" alt=""><div><b>' + lvName(levelOf(ui.hole)) + '</b><small>' + escapeHTML(prettyId(ui.hole)) +
-        '</small></div>' : '在下方空隙库里点一个空隙';
+        '</small></div>' : '在空隙库里点一个空隙';
     });
-    let reason = '';
-    if (!items.length) reason = '还没有空隙：先去「采集」里做几个';
-    else if (ui.pick === 'hole' && !ui.hole) reason = '先在空隙库里选一个空隙';
-    else if (ui.pick === 'random' && !counts[ui.level]) reason = lvName(ui.level) + '等级还没有空隙';
-    else if (state.capture.state === 'recording') reason = '正在采集，先停止采集';
-    const start = $('#game-start');
-    disable(start, !!reason);
-    text(start.querySelector('span'), done ? '再来一局' : '开始');
-    text('#start-detail', reason || (ui.pick === 'hole' ? '单面挑战 · ' + SPEED_NAMES[ui.speed] + '速'
-      : ui.count + ' 面墙 · ' + lvName(ui.level) + ' · ' + SPEED_NAMES[ui.speed] + '速'));
     renderLibrary(counts);
   }
   function renderLibrary(counts) {
     const items = holes();
-    text('#holes-total', items.length ? items.length + ' 个' : '');
-    text('#holes-dir', '文件夹：' + state.holes_dir);
     if (!counts[ui.libFilter]) ui.libFilter = 'all';
     patch($('#lib-filter'), JSON.stringify([counts, ui.libFilter]), () => ['all', ...state.levels].map((l) =>
       '<button role="radio" data-key="f-' + l + '" data-filter="' + l + '" aria-checked="' + (l === ui.libFilter) + '"' + (l !== 'all' && !counts[l] ? ' disabled' : '') +
@@ -475,36 +512,51 @@
     const shown = items.filter((h) => ui.libFilter === 'all' || h.level === ui.libFilter).sort((a, b) => b.mtime - a.mtime);
     patch($('#hole-grid'), JSON.stringify([shown.map((h) => [h.id, h.mtime]), ui.hole, [...ui.fresh.keys()]]), () => shown.length ?
       shown.map((h) => '<button class="hole-tile' + (ui.fresh.has(h.id) ? ' is-new' : '') + '" data-key="' + escapeHTML(h.id) + '" data-hole="' + escapeHTML(h.id) +
-        '" data-lv="' + h.level + '" aria-pressed="' + (h.id === ui.hole) + '" title="' + escapeHTML(lvName(h.level) + ' · ' + pretty(h.name)) + '"><img loading="lazy" src="' +
-        holeUrl(h.id) + '" alt=""><span>' + escapeHTML(short(h.name)) + '</span></button>').join('')
+        '" data-lv="' + h.level + '" aria-pressed="' + (h.id === ui.hole) + '" aria-label="' + escapeHTML(lvName(h.level) + ' · ' + pretty(h.name)) + '"><img loading="lazy" src="' +
+        holeUrl(h.id) + '" alt=""><span aria-hidden="true"></span></button>').join('')
       : '<div class="empty" style="grid-column:1/-1">还没有空隙<button class="small" data-goto-tab="capture">去采集</button></div>');
     const sel = $('#selected-hole');
     show(sel, !!ui.hole);
     if (ui.hole) {
-      patch(sel, JSON.stringify([ui.hole, holeById(ui.hole)?.mtime, state.game.state]), () => '<img src="' + holeUrl(ui.hole) + '" alt=""><div class="info"><b>' +
+      const inRanked = !!state.ranked?.holes.includes(ui.hole);
+      patch(sel, JSON.stringify([ui.hole, holeById(ui.hole)?.mtime, state.game.state, inRanked]), () => '<img src="' + holeUrl(ui.hole) + '" alt=""><div class="info"><b>' +
         escapeHTML(prettyId(ui.hole)) + '</b><div class="segmented" role="group" aria-label="移到等级">' + state.levels.map((l) =>
           '<button data-key="mv-' + l + '" data-move="' + l + '" aria-pressed="' + (l === levelOf(ui.hole)) + '">' + lvName(l) + '</button>').join('') +
         '</div><div class="row"><button class="small primary" data-key="solo" data-solo' + (state.game.state === 'running' ? ' disabled' : '') + '>单独挑战</button>' +
+        '<button class="small rank-toggle" data-key="rk" data-rank-toggle aria-pressed="' + inRanked + '">' + (inRanked ? '移出排位' : '加入排位') + '</button>' +
         '<button class="small danger-quiet" data-key="del" data-delete><svg aria-hidden="true"><use href="#p-trash"/></svg>删除</button></div></div>');
     }
   }
 
-  // --------------------------------------------------------------- capture pane
+  /* The ranked set (in order), its speed, the player and the set's board. */
+  function renderRanked() {
+    const r = state.ranked || { holes: [], speed: 'normal', board: [] };
+    for (const b of $$('#kind-switch [data-round-kind]')) attr(b, 'aria-selected', b.dataset.roundKind === ui.kind);
+    const set = $('#ranked-set');
+    set.dataset.empty = '在空隙库里选中空隙，点「加入排位」';
+    patch(set, JSON.stringify([r.holes, holes().map((h) => [h.id, h.mtime])]), () => r.holes.map((id, i) =>
+      '<li><img src="' + holeUrl(id) + '" alt="' + escapeHTML(lvName(levelOf(id)) + ' · ' + prettyId(id)) + '"><span class="n">' + (i + 1) +
+      '</span><button data-key="ur-' + escapeHTML(id) + '" data-unrank="' + escapeHTML(id) + '" aria-label="移出排位"><svg aria-hidden="true"><use href="#i-close"/></svg></button></li>').join(''));
+    for (const b of $$('#ranked-speed [data-ranked-speed]')) attr(b, 'aria-pressed', b.dataset.rankedSpeed === r.speed);
+    const input = $('#player');
+    if (document.activeElement !== input && input.value !== ui.player) input.value = ui.player;
+    patch($('#board-list'), JSON.stringify([r.board, ui.player.trim()]), () => boardRows(r.board, ui.player.trim()) ||
+      '<p class="empty-note">还没有成绩，来做第一个上榜的人</p>');
+  }
+  function boardRows(board, me) {
+    return board.map((e) => '<li' + (me && e.name === me ? ' class="me"' : '') + '><span>' + escapeHTML(e.name) + '</span><b>' + fmt(e.total, 1) + '</b></li>').join('');
+  }
+  async function setRanked(list, speed, trigger) {
+    const r = state.ranked;
+    if (r.board.length && !await confirmDialog({ title: '修改排位关卡？', body: '排位关卡或速度一变，就会开始一张新的排位榜（之前的成绩仍保存在文件里，改回原来的关卡还能看到）。', ok: '修改' })) return null;
+    const result = await command({ command: 'ranked_set', holes: list, speed }, trigger);
+    return result;
+  }
+
+  // --------------------------------------------------------------- capture columns
   function renderCapture() {
     const c = state.capture;
-    const recording = c.state === 'recording', review = c.state === 'review';
-    show($('#capture-idle'), c.state === 'idle');
-    show($('#capture-live'), recording);
-    show($('#review'), review);
-    show($('#picks-card'), review);
-    show($('#save-bar'), review);
-    if (recording) {
-      text('#capture-time', fmt(c.duration, 1));
-      $('#capture-fill').parentElement.style.setProperty('--p', Math.min(100, 100 * c.duration / c.max_s) + '%');
-    }
-    const steps = { record: recording || c.state === 'idle' ? 'now' : 'done', pick: review ? (ui.picks.length ? 'done' : 'now') : '', save: review && ui.picks.length ? 'now' : '' };
-    for (const li of $$('#steps li')) attr(li, 'data-state', steps[li.dataset.step] || '');
-    if (!review) {
+    if (c.state !== 'review') {
       if (ui.captureKey !== undefined) { ui.captureKey = undefined; ui.picks = []; }
       return;
     }
@@ -531,9 +583,8 @@
     $('#review-slider').value = String(ui.review);
     text('#review-time', fmt(i * c.dt, 1) + ' s');
     const st = $('#review-state');
-    text(st, isLive ? '跟踪中' : '未在跟踪：这一帧可能不准');
+    text(st, isLive ? '' : '这一帧机器人没在跟踪，姿势可能不准');
     attr(st, 'data-live', isLive);
-    text('#review-dilate', ui.dilate + ' cm');
     const picked = ui.picks.some((p) => p.index === i);
     attr($('#review-pick'), 'aria-pressed', picked);
     text($('#review-pick').querySelector('span'), picked ? '已选中' : '选中这一帧');
@@ -568,34 +619,262 @@
     else ui.picks.push({ index: i, level: ui.pickLevel, dilate: ui.dilate });
     ui.picks.sort((a, b) => a.index - b.index);
     renderPicks();
-    renderCapture();
     showFrame();
   }
   function renderPicks() {
-    const c = state.capture, n = ui.picks.length;
-    text('#picks-count', n ? n + ' 个' : '');
-    show($('#picks-empty'), !n);
-    const save = $('#capture-save');
-    disable(save, !n);
-    text(save, n ? '保存 ' + n + ' 个空隙' : '保存');
+    const c = state.capture;
     const max = Math.max(1, c.frames - 1);
     patch($('#review-marks'), JSON.stringify([ui.picks.map((p) => p.index), c.started]), () =>
       ui.picks.map((p) => '<i style="--at:' + (100 * p.index / max) + '%"></i>').join(''));
     // the list is keyed by the picked frames only: level and dilation change in place, never rebuilding it
     patch($('#picks'), JSON.stringify([ui.picks.map((p) => p.index), c.started]), () => ui.picks.map((p) =>
-      '<li data-key="' + p.index + '"><img src="' + poseUrl(p.index, p.dilate) + '" alt="" title="回到这一帧" data-goto="' + p.index + '">' +
+      '<li data-key="' + p.index + '"><img src="' + poseUrl(p.index, p.dilate) + '" alt="回到这一帧" data-goto="' + p.index + '">' +
       '<div class="pick-body"><div class="pick-top"><b class="numeric">' + fmt(p.index * c.dt, 1) + ' s</b>' +
-      '<button class="icon-button remove" data-unpick aria-label="移除这个候选" title="移除"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>' +
+      '<button class="icon-button remove" data-unpick aria-label="移除这个候选"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>' +
       '<div class="segmented pick-levels" role="group" aria-label="等级">' +
       ['easy', 'normal', 'hard'].map((l) => '<button data-lv="' + l + '" data-pick-level="' + l + '" aria-pressed="' + (l === p.level) + '">' + lvName(l) + '</button>').join('') +
       '</div><div class="slider-row"><input class="slider" type="range" min="0" max="' + MAX_DILATE + '" step="1" value="' + p.dilate + '" data-pick-dilate aria-label="膨胀量" style="--fill:' +
       (100 * p.dilate / MAX_DILATE) + '%"><output class="numeric">' + p.dilate + ' cm</output></div></div></li>').join(''));
+    renderPanel();
+    renderDock();
   }
 
-  function renderEvents() {
-    const events = (state.events || []).slice().reverse();
-    patch($('#events'), JSON.stringify(events.map((e) => e.timestamp + e.message)), () => events.map((e) =>
-      '<li data-kind="' + escapeHTML(e.kind) + '"><time>' + new Date(e.timestamp * 1000).toLocaleTimeString('zh-CN', { hour12: false }) + '</time>' + escapeHTML(e.message) + '</li>').join(''));
+  // ------------------------------------------------------------ panel and dock
+  /* Which columns the panel shows; it folds away by itself when a game or a capture starts (room for the robot) and
+     comes back when there is something to look at (a round's summary, a capture to pick from). */
+  function renderPanel() {
+    const g = state.game, c = state.capture, play = ui.tab === 'play', capture = ui.tab === 'capture', running = g.state === 'running';
+    const columns = {  // the mocap mode has no panel (only the camera floats on the scene)
+      'round-col': play && running,
+      setup: play && !running,
+      review: capture && c.state === 'review',
+      'picks-card': capture && c.state === 'review' && ui.picks.length > 0,
+      board: play && !running && ui.kind === 'ranked',
+      library: (play && !running) || (capture && c.state === 'idle'),
+    };
+    for (const [id, on] of Object.entries(columns)) show($('#' + id), on);
+    const empty = !Object.values(columns).some(Boolean);
+    const flow = ui.tab + ':' + g.state + ':' + c.state;
+    if (flow !== ui.flow) {
+      const busy = (play && running) || (capture && c.state === 'recording');
+      if (busy) ui.panel = false;  // also on opening the page in the middle of one
+      else if (ui.flow !== null && ((play && g.state === 'done') || (capture && c.state === 'review'))) ui.panel = true;
+      ui.flow = flow;
+    }
+    const open = ui.panel && !empty;
+    if (open !== ui.applied) applyPanel(open, empty, ui.applied !== undefined);
+    else attr($('#dock'), 'data-empty', empty);
+    const toggle = $('#panel-toggle');
+    attr(toggle, 'aria-expanded', open);
+    text('#panel-label', play ? (running ? '本局' : '设置') : capture ? (c.state === 'review' ? '挑选' : '空隙库') : '');
+  }
+  /* Show the panel open or folded. Animated: the dock grows / shrinks over PANEL_MS from behind the control bar while
+     the camera moves (the same time) to the view that puts the robot in the middle of what stays free above it. The
+     scene takes no drags while that runs, nor while the panel is open. */
+  /* The open panel stays under the corner cards. Its height is what is left between them and the action bar, at most
+     the usual 48 % of the window. When that leaves less than CROWDED_PX (a low window), the panel takes its usual
+     height and the corner cards make room while it is open: the outline card fades out (no wall while setting up) and
+     the camera shrinks; folded, both come back. */
+  const CROWDED_PX = 300;
+  function fitPanel() {
+    const stage = $('#stage'), dock = $('#dock'), box = stage.getBoundingClientRect();
+    if (!box.height) return;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const bar = $('.dock-bar').getBoundingClientRect().height || 72;
+    const most = Math.min(innerHeight * 0.48, 26 * rem);
+    const room = (cards) => {
+      const bottoms = cards.filter((el) => el.offsetParent !== null).map((el) => el.getBoundingClientRect().bottom);
+      return box.bottom - (bottoms.length ? Math.max(...bottoms) : box.top) - 0.875 * rem * 2 - bar;
+    };
+    attr(stage, 'data-crowded', false);
+    let free = room($$('.corner'));
+    if (ui.applied && free < CROWDED_PX) {
+      attr(stage, 'data-crowded', true);
+      // the camera's size once shrunk (it is still animating there): 10rem wide, the picture alone
+      const pip = $('#pip').getBoundingClientRect(), view = $('#camera-box');
+      const aspect = parseFloat(view.style.getPropertyValue('--camera-aspect')) || 4 / 3;
+      const bottom = pip.top + Math.min(pip.width, 10 * rem) / aspect;
+      free = Math.max(free, box.bottom - bottom - 0.875 * rem * 2 - bar);
+    }
+    dock.style.setProperty('--panel-max', Math.round(Math.max(200, Math.min(most, free))) + 'px');
+  }
+  function applyPanel(open, empty, animate) {
+    const dock = $('#dock');
+    const first = dock.getBoundingClientRect();
+    ui.applied = open;
+    fitPanel();
+    attr(dock, 'data-open', open);
+    attr(dock, 'data-empty', empty);
+    $('#panel').inert = !open;
+    const last = dock.getBoundingClientRect();
+    aim(last.top, animate ? CAMERA_MS : 0);
+    if (animate && first.height && (Math.abs(first.height - last.height) > 2 || Math.abs(first.width - last.width) > 2)) {
+      dock.getAnimations().forEach((a) => a.cancel());
+      if (!open) dock.dataset.closing = 'true';
+      const run = dock.animate([{ width: first.width + 'px', height: first.height + 'px' }, { width: last.width + 'px', height: last.height + 'px' }],
+        { duration: PANEL_MS, easing: 'cubic-bezier(.3, .7, .2, 1)' });
+      const done = () => { if (dock.dataset.closing && ui.applied === open) delete dock.dataset.closing; };
+      run.onfinish = done;
+      run.oncancel = done;
+    }
+    if (animate) setMoving(CAMERA_MS);
+    renderStill();
+  }
+  /* No drags on the scene while the camera moves (``ms``; a later move extends it). */
+  let movingTimer = null;
+  function setMoving(ms) {
+    clearTimeout(movingTimer);
+    ui.moving = ms > 0;
+    attr($('#stage'), 'data-moving', ui.moving);
+    if (ui.moving) movingTimer = setTimeout(() => setMoving(0), ms);
+  }
+  /* The scene takes drags only with the panel folded and no report over it. */
+  function renderStill() {
+    attr($('#stage'), 'data-still', !!ui.applied || !$('#report').hidden);
+  }
+  function togglePanel() {
+    ui.panel = !ui.panel;
+    store.set('panel', ui.panel ? 'open' : 'closed');
+    renderPanel();
+  }
+  /* The bar: its badge (the page's logo in a progress ring), its title, the picture in the middle and its main button. */
+  const PRIMARY_ICONS = { start: '#i-play', pause: '#i-pause', stop: '#p-stop', record: '#p-rec', save: '#i-check', again: '#i-restart' };
+  function renderDock() {
+    const g = state.game, c = state.capture, primary = $('#primary');
+    let title, label, kind = 'start', icon = null, problem = '', ring = null, sub = '', grade = null, live = false, rec = false;
+    let meter = { key: '', html: () => '' }, ticks = null;
+    if (ui.tab === 'play') {
+      if (g.state === 'running') {
+        title = (g.mode?.kind === 'ranked' ? '排位 · ' : '') + '第 ' + Math.min(g.index + 1, g.count) + ' / ' + g.count + ' 面' +
+          (g.phase === 'ready' ? ' · 等你入画' : '');
+        label = '结束本局'; kind = 'stop';
+        ring = g.results.length / Math.max(1, g.count);
+        live = true;
+      } else {
+        problem = startProblem(levelCounts());
+        if (g.state === 'done' && g.results.length) {
+          grade = gradeOf(g.total);
+          title = fmt(g.total, 0) + ' 分 · ' + GRADES[grade];
+          sub = '下一局：' + roundSummary();
+          ring = 1; label = '再来一局'; icon = 'again';
+        } else {
+          title = roundSummary();
+          label = '开始';
+        }
+      }
+      meter = wallsMeter(g);
+    } else if (ui.tab === 'mocap') {
+      const m = state.mocap || { state: 'idle', left: 60, duration: 60 };
+      title = (m.state === 'paused' ? '已暂停 ' : '') + timeLeft(m.state === 'idle' ? m.duration : m.left);  // the clock says it all
+      label = m.state === 'running' ? '暂停' : m.state === 'paused' ? '继续' : '开始';
+      kind = m.state === 'running' ? 'pause' : 'start';
+      ring = m.state === 'idle' ? null : 1 - m.left / m.duration;
+      live = m.state === 'running';
+      ticks = { n: Math.round(m.duration), p: ring || 0, head: m.state !== 'idle' };
+    } else if (c.state === 'recording') {
+      title = fmt(c.duration, 1) + ' / ' + fmt(c.max_s, 0) + ' s';
+      ring = c.duration / c.max_s;
+      label = '停止采集'; kind = 'stop';
+      live = rec = true;
+      ticks = { n: Math.round(c.max_s), p: ring, head: true, color: 'var(--bad)' };
+    } else if (c.state === 'review') {
+      const n = ui.picks.length;
+      title = '回看 ' + fmt(c.duration, 1) + ' s' + (n ? ' · 已选 ' + n + ' 帧' : '');
+      label = n ? '保存 ' + n + ' 个空隙' : '保存'; icon = 'save';
+      if (!n) problem = ' ';  // nothing picked: disabled, no words needed
+      meter = picksMeter();
+    } else {
+      title = '最长 ' + fmt(c.max_s, 0) + ' 秒';
+      label = '开始采集'; kind = 'record';
+      ticks = { n: Math.round(c.max_s), p: 0, head: false };
+    }
+    if (ticks) meter = { key: 'ticks', html: () => '<div class="ticks"></div>' };
+    patch($('#dock-meter'), meter.key, meter.html);
+    if (ticks) {
+      const el = $('#dock-meter .ticks');
+      el.style.setProperty('--n', String(Math.max(1, ticks.n)));
+      el.style.setProperty('--p', (100 * Math.min(1, Math.max(0, ticks.p))).toFixed(2) + '%');
+      el.style.setProperty('--head', ticks.head ? '1' : '0');
+      el.style.setProperty('--tick-on', ticks.color || 'var(--page)');
+    }
+    const titleEl = $('#dock-title');
+    text(titleEl, title);
+    attr(titleEl, 'data-clock', ui.tab === 'mocap');  // the warm-up's clock, big
+    if (grade) { titleEl.dataset.grade = grade; titleEl.style.setProperty('--g', 'var(--' + grade + ')'); } else delete titleEl.dataset.grade;
+    const detail = $('#dock-detail'), hint = ui.hint || {};
+    text(detail, problem.trim() || hint.message || sub);
+    attr(detail, 'data-level', problem.trim() ? 'warn' : hint.message ? hint.level || '' : '');
+    const badge = $('#dock-badge');
+    $('#dock-logo').setAttribute('href', '#' + PAGES[ui.tab].logo);
+    attr(badge, 'data-ring', ring !== null);
+    attr(badge, 'data-live', live);
+    attr(badge, 'data-rec', rec);
+    badge.style.setProperty('--ring', grade ? 'var(--' + grade + ')' : rec ? 'var(--bad)' : 'var(--page)');
+    if (ring !== null) badge.style.setProperty('--p', (100 * Math.min(1, Math.max(0, ring))).toFixed(1));
+    text('#primary-label', label);
+    $('#primary-icon').setAttribute('href', PRIMARY_ICONS[icon || kind]);
+    attr(primary, 'data-kind', kind);
+    disable(primary, !!problem);
+    show($('#secondary'), ui.tab === 'mocap' && !!state.mocap?.on);
+    show($('#report-open'), ui.tab === 'play' && g.state === 'done' && !!g.report);  // the last round's summary, again
+  }
+  /* The round's walls as little cards: played ones in their grade's colour with the score, the next one lifted; before a
+     round, the walls it will bring (random ones as dashed cards of the level, a picked hole, the ranked set). */
+  function wallsMeter(g) {
+    const MAX = 12;
+    const tiles = [];
+    if ((g.state === 'running' || g.state === 'done') && g.queue?.length) {
+      g.queue.forEach((id, i) => {
+        const r = g.results[i];
+        tiles.push(r ? { s: 'done', id, grade: r.grade, score: fmt(r.score, 0) } : { s: g.state === 'running' && i === g.index ? 'current' : 'pending', id });
+      });
+    } else if (ui.kind === 'ranked') {
+      for (const id of state.ranked?.holes || []) tiles.push({ s: 'idle', id });
+      if (!tiles.length) tiles.push({ s: 'empty' });
+    } else if (ui.pick === 'hole') {
+      tiles.push(ui.hole ? { s: 'idle', id: ui.hole } : { s: 'empty' });
+    } else {
+      for (let i = 0; i < ui.count; i++) tiles.push({ s: 'unknown' });
+    }
+    const shown = tiles.length > MAX ? tiles.slice(0, MAX) : tiles;
+    const lv = ui.level === 'all' ? 'var(--ink-3)' : 'var(--' + ui.level + ')';
+    return {
+      key: JSON.stringify([shown, tiles.length, lv]),
+      html: () => '<div class="walls">' + shown.map((t) => '<i data-s="' + t.s + '"' + (t.grade ? ' style="--g:var(--' + t.grade + ')"' : t.s === 'unknown' ? ' style="--lv:' + lv + '"' : '') + '>' +
+        (t.id ? '<img src="' + holeUrl(t.id) + '" alt="">' : '') + (t.score ? '<b>' + t.score + '</b>' : t.s === 'unknown' ? '<b>?</b>' : '') + '</i>').join('') +
+        (tiles.length > MAX ? '<span class="more">+' + (tiles.length - MAX) + '</span>' : '') + '</div>',
+    };
+  }
+  /* The capture review: the picked frames as cards, an empty slot after them for the next one. */
+  function picksMeter() {
+    const MAX = 6, picks = ui.picks.slice(0, MAX);
+    const slots = Math.max(3, Math.min(MAX, picks.length + 1));
+    return {
+      key: JSON.stringify(['picks', picks.map((p) => [p.index, p.dilate]), slots, ui.picks.length]),
+      html: () => '<div class="walls">' + Array.from({ length: slots }, (_, i) => picks[i]
+        ? '<i data-s="idle"><img src="' + poseUrl(picks[i].index, picks[i].dilate) + '" alt=""></i>' : '<i data-s="empty"></i>').join('') +
+        (ui.picks.length > MAX ? '<span class="more">+' + (ui.picks.length - MAX) + '</span>' : '') + '</div>',
+    };
+  }
+  function timeLeft(seconds) {  // 0:42
+    const whole = Math.max(0, Math.ceil(seconds));
+    return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+  }
+  async function primaryAction() {
+    const button = $('#primary');
+    if (button.disabled) return;
+    if (ui.tab === 'play') { await toggleGame(); return; }
+    if (ui.tab === 'mocap') {
+      const m = state.mocap?.state;
+      if (m === 'running') await command({ command: 'mocap_pause' }, button);
+      else if (m === 'paused') await command({ command: 'mocap_start' }, button);
+      else await startWarmup(button);
+      return;
+    }
+    const c = state.capture.state;
+    if (c === 'recording') await command({ command: 'capture_stop' }, button);
+    else if (c === 'review') await saveCapture();
+    else await startCapture();
   }
 
   // ================================================================ wall view
@@ -648,11 +927,10 @@
         ctx.drawImage(scratch, 0, 0);
       }
     }
-    text('#target-title', wall ? '目标空隙' : '你的轮廓');
+    text('#target-title', wall ? '' : '你的轮廓');  // a wall: its level tag says it
     const tag = $('#target-tag');
     show(tag, !!wall);
     if (wall) { attr(tag, 'data-lv', levelOf(wall)); text(tag, lvName(levelOf(wall))); }
-    text('#target-note', wall ? '灰色是机器人，红色是会撞墙的部分' : '机器人此刻的轮廓（从身后看）');
     const has = !!wall && Number.isFinite(view?.fit);
     show($('#fit'), has);
     if (has) {
@@ -683,60 +961,62 @@
   const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false,
     source: null, generation: null, drawn: false };
   const cameraCanvas = $('#camera');
-  const recordButton = $('#record-toggle');
+  const recordDot = $('#record-dot');
   const recordingSupported = typeof MediaRecorder === 'function' && typeof cameraCanvas.captureStream === 'function';
-  let recordWanted = false, recording = null, saving = 0, savedPath = '';
-  const unsaved = [];
+  /* Automatic recording. The dot only shows a state and arms it: yellow off, red armed. Armed, a game (from its start
+     to its end or its stop) and a capture (from its start to its stop) record the camera picture by themselves; the
+     MP4 is saved silently to the recordings folder, named by its start time. A failed save turns the dot into a retry. */
+  let recording = null;  // { recorder, key, source, generation, startedAt }
 
-  function renderRecord() {
-    const source = state?.bridge?.options?.source;
-    const usable = recordingSupported && isLiveCamera(source);
-    disable(recordButton, !usable && !recordWanted);
-    attr(recordButton, 'aria-pressed', recordWanted);
-    recordButton.title = !recordingSupported ? '当前浏览器不支持录像' : !isLiveCamera(source) ? '使用实时摄像头时才能录像' : '把摄像头画面录成 MP4，保存到 recordings 文件夹';
-    text(recordButton.querySelector('span'), recordWanted ? '停止录像' : '录像');
-    const note = saving ? '正在保存 MP4…' : unsaved.length ? '保存失败，点这里重试' : savedPath ? '已保存 ' + savedPath.split('/').pop() : '';
-    const el = $('#record-feedback');
-    text(el, note);
-    el.title = savedPath;
-    el.style.cursor = unsaved.length ? 'pointer' : '';
-    show($('#recording-indicator'), !!recording);
-    if (recording) {
-      const s = Math.floor((Date.now() - recording.startedAt) / 1000);
-      text('#record-time', String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'));
-    }
+  function recordProblem() {
+    if (!recordingSupported) return '当前浏览器不支持录像';
+    if (!isLiveCamera(state?.bridge?.options?.source)) return '用实时摄像头时才能录像（视频和回放输入不录）';
+    return '';
   }
-  async function saveRecording(clip) {
-    saving++;
-    renderRecord();
+  function recordKey() {  // what is being recorded right now, if anything
+    if (state?.game?.state === 'running') return 'game-' + state.game_serial;
+    if (state?.capture?.state === 'recording') return 'capture-' + state.capture.started;
+    if (state?.mocap?.on) return 'mocap-' + state.mocap.serial;  // paused too: the recording pauses with it
+    return null;
+  }
+  function renderRecord() {
+    attr(recordDot, 'data-rec', ui.recordArmed ? 'on' : 'off');
+    attr(recordDot, 'aria-pressed', ui.recordArmed);
+    attr(recordDot, 'aria-label', ui.recordArmed ? '自动录像：开' : '自动录像：关');
+  }
+  /* Saved silently; a failed save is tried again a few times, silently too (then left: the console says so). */
+  async function saveRecording(clip, attempt = 1) {
     try {
-      const response = await fetch('/api/recordings?' + new URLSearchParams({ started: clip.started }), { method: 'POST', body: clip.blob });
+      const response = await fetch('/api/play/recordings?' + new URLSearchParams({ started: clip.started }), { method: 'POST', body: clip.blob });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || response.statusText);
-      savedPath = result.path;
-      notify('录像已保存：' + result.path);
     } catch (error) {
-      unsaved.push(clip);
-      notify('录像保存失败 · ' + error.message, 'error');
-    } finally { saving--; renderRecord(); }
+      if (attempt < 4) setTimeout(() => saveRecording(clip, attempt + 1), 8000 * attempt);
+      else console.warn('recording not saved:', clip.started, error.message);
+    }
   }
   function syncRecording() {
-    const bridge = state?.bridge, source = bridge?.options?.source, generation = bridge?.generation;
-    const active = recordWanted && recordingSupported && !camera.closed && isLiveCamera(source) && state && !state.playback.paused &&
-      bridge.state === 'running' && !bridge.busy && !live.unavailable();
-    if (recording && (!active || recording.source !== source || recording.generation !== generation)) stopRecording();
-    if (active && !recording && camera.drawn && camera.source === source && camera.generation === generation && Date.now() - camera.receivedAt < 1500) {
-      startRecording(source, generation);
+    if (!state) return;
+    const bridge = state.bridge, source = bridge?.options?.source, generation = bridge?.generation, key = recordKey();
+    const want = ui.recordArmed && key && !recordProblem() && !camera.closed && bridge.state === 'running' && !bridge.busy && !live.unavailable();
+    if (recording && (!want || recording.key !== key || recording.source !== source || recording.generation !== generation)) stopRecording();
+    if (want && !recording && camera.drawn && camera.source === source && camera.generation === generation && Date.now() - camera.receivedAt < 1500) {
+      startRecording(key, source, generation);
     }
+    const recorder = recording?.recorder, held = state.mocap?.state === 'paused' && key?.startsWith('mocap-');
+    try {
+      if (recorder?.state === 'recording' && held) recorder.pause();
+      else if (recorder?.state === 'paused' && !held) recorder.resume();
+    } catch { /* an old recorder: it records on */ }
     renderRecord();
   }
   function stopRecording() {
     if (!recording) return;
     const recorder = recording.recorder;
     recording = null;
-    if (recorder.state !== 'inactive') recorder.stop();
+    if (recorder.state !== 'inactive') recorder.stop();  // its stop event saves it
   }
-  function startRecording(source, generation) {
+  function startRecording(key, source, generation) {
     let stream;
     try {
       stream = cameraCanvas.captureStream(30);
@@ -750,16 +1030,22 @@
         saveRecording({ started, blob: new Blob(chunks, { type: recorder.mimeType || chunks[0].type || 'video/webm' }) });
       }, { once: true });
       recorder.addEventListener('error', () => {
-        if (recording?.recorder === recorder) { recordWanted = false; stopRecording(); }
-        notify('摄像头录像失败', 'error');
+        if (recording?.recorder === recorder) stopRecording();
+        notify('摄像头录像出错，这一段没有录下来', 'error');
       }, { once: true });
       recorder.start(1000);
-      recording = { recorder, source, generation, startedAt: Date.now() };
+      recording = { recorder, key, source, generation, startedAt: Date.now() };
     } catch {
       stream?.getTracks().forEach((t) => t.stop());
-      recordWanted = false;
-      notify('摄像头录像失败', 'error');
+      notify('摄像头录像无法开始', 'error');
     }
+  }
+  function clickRecordDot() {
+    const problem = recordProblem();
+    if (problem) { notify(problem); return; }
+    ui.recordArmed = !ui.recordArmed;  // turning it off while recording ends the recording: it is saved
+    store.set('record-armed', ui.recordArmed ? 'on' : 'off');
+    syncRecording();
   }
   function connectCamera() {
     if (camera.closed || (camera.socket && camera.socket.readyState <= 1)) return;
@@ -802,7 +1088,7 @@
     ctx.save();
     if (isLiveCamera(camera.source)) { ctx.translate(width, 0); ctx.scale(-1, 1); }  // a mirror, as the show
     ctx.drawImage(camera.image, 0, 0);
-    // overlays as the show's camera panel: the standing zone, the person's box, the skeleton
+    // overlays as the show's camera panel: the standing zone, the person (MediaPipe's skeleton, else PEAR's box)
     const meta = camera.meta;
     const accent = meta.tracking ? '#4cc38a' : '#e8a33a';
     const line = Math.max(1.5, width / 320);
@@ -811,14 +1097,14 @@
     if (ui.overlay.zone && zone?.calibrated) drawZone(ctx, width, height, line, zone, zoneColor);
     const lockedBox = zone?.calibrated && zone.present && zoneColor && zone.bbox;
     const personBox = lockedBox || meta.bbox;
-    if (ui.overlay.box && personBox) {
+    const pts = meta.perception === 'mediapipe' ? meta.landmarks : null;
+    if (ui.overlay.person && !pts && personBox) {
       const [x0, y0, x1, y1] = personBox;
       ctx.strokeStyle = lockedBox ? zoneColor : accent;
       ctx.lineWidth = line * 1.4;
       ctx.strokeRect(x0 * width, y0 * height, (x1 - x0) * width, (y1 - y0) * height);
     }
-    const pts = meta.landmarks;
-    if (ui.overlay.skeleton && pts) {
+    if (ui.overlay.person && pts) {
       ctx.lineCap = 'round';
       ctx.strokeStyle = 'rgba(255, 255, 255, .85)';
       ctx.lineWidth = line * 1.3;
@@ -863,11 +1149,13 @@
     }
     ctx.restore();
   }
-  /* Why the standing zone cannot be drawn right now ('' when it can). */
-  function zoneProblem() {
-    const b = state?.bridge, zone = b?.zone;
+  /* Why an overlay cannot be drawn right now ('' when it can). The person is drawn with either pose model (MediaPipe
+     sends 2D landmarks, PEAR a person box); the standing zone needs PEAR and the zone calibration. */
+  function overlayProblem(kind) {
+    const b = state?.bridge, zone = b?.zone, perception = b?.options?.perception;
     if (!b) return '还没有连接到服务端';
-    if (b.options?.perception !== 'pear') return '站位区域需要 PEAR 姿态估计（在右上角状态里切换）';
+    if (kind === 'person') return '';
+    if (perception !== 'pear') return '站位区域需要 PEAR 姿态估计，可在右上角状态里切换';
     if (b.state !== 'running') return '重定向进程没有在运行';
     if (!b.options?.zone_file) return '服务端没有加载站位标定文件：请重启 arena play';
     if (!zone) return '还没有收到站位区域数据';
@@ -877,33 +1165,43 @@
     return '';
   }
   function renderOverlays() {
-    for (const b of $$('[data-overlay]')) attr(b, 'aria-pressed', !!ui.overlay[b.dataset.overlay]);
-    const zoneButton = $('[data-overlay="zone"]');
-    const problem = zoneProblem();
-    attr(zoneButton, 'aria-disabled', !!problem);
-    zoneButton.title = problem || '在画面上画出标定好的站位区域（虚线是检测范围，四边形是站位区，锁定到人时变绿）';
+    for (const b of $$('[data-overlay]')) {
+      const problem = overlayProblem(b.dataset.overlay);
+      attr(b, 'aria-pressed', !!ui.overlay[b.dataset.overlay]);
+      attr(b, 'aria-disabled', !!problem);
+    }
   }
   function renderPip() {
-    const pip = $('#pip');
-    attr(pip, 'data-size', ui.pip);
-    show(pip, !ui.pipHidden);
-    show($('#pip-show'), ui.pipHidden);
-    $('#pip-size').innerHTML = '<svg aria-hidden="true"><use href="#p-' + (ui.pip === 'large' ? 'shrink' : 'expand') + '"/></svg>';
-    attr($('#pip-size'), 'aria-label', ui.pip === 'large' ? '缩小摄像头画面' : '放大摄像头画面');
+    attr($('#stage'), 'data-corner', ui.pip);
+    $('#pip-size').innerHTML = '<svg aria-hidden="true"><use href="#p-' + (ui.pip === 'large' ? 'shrink' : 'expand') + '"/></svg><span>' +
+      (ui.pip === 'large' ? '缩小' : '放大') + '</span>';
   }
 
   // ================================================================ actions
-  function setTab(tab) {
+  /* Leaving the warm-up ends it (the robot stops following); the camera turns to the page's side (the warm-up: in
+     front of the robot; the others: behind it, in front with their panel open). */
+  async function setTab(tab) {
     if (tab === ui.tab) return;
+    const from = ui.tab;
     ui.tab = tab;
     store.set('tab', tab);
     history.replaceState(null, '', '#' + tab);
     render();
+    if (!state) return;
+    if (from === 'mocap' && state.mocap?.on) await command({ command: 'mocap_stop' });
+    aim($('#dock').getBoundingClientRect().top, CAMERA_MS);
+    setMoving(CAMERA_MS);
+  }
+  async function startWarmup(trigger) {
+    if (state.game.state === 'running' && !await confirmDialog({ title: '开始热身？', body: '开始热身会结束当前这一局，已经打完的墙会保留成绩。', ok: '结束并开始热身' })) return;
+    if (state.capture.state === 'recording' && !await confirmDialog({ title: '开始热身？', body: '开始热身会停止当前采集，录下的内容可以回到「采集」里挑选。', ok: '停止采集并开始热身' })) return;
+    await command({ command: 'mocap_start' }, trigger);
   }
   async function startGame(trigger, solo) {
-    if (solo) return command({ command: 'game_start', hole: solo, speed: ui.speed }, trigger);
-    const payload = ui.pick === 'hole' ? { command: 'game_start', hole: ui.hole, speed: ui.speed }
-      : { command: 'game_start', level: ui.level, count: ui.count, speed: ui.speed };
+    if (solo) return command({ command: 'game_start', kind: 'match', hole: solo, speed: ui.speed }, trigger);
+    const payload = ui.kind === 'ranked' ? { command: 'game_start', kind: 'ranked', player: ui.player.trim() }
+      : ui.pick === 'hole' ? { command: 'game_start', kind: 'match', hole: ui.hole, speed: ui.speed }
+        : { command: 'game_start', kind: 'match', level: ui.level, count: ui.count, speed: ui.speed };
     const r = await command(payload, trigger);
     if (r) hideSplash();
     return r;
@@ -911,25 +1209,20 @@
   async function toggleGame() {
     const g = state.game;
     if (g.state === 'running') {
-      if (await confirmDialog({ title: '结束本局？', body: '已经打完的墙会保留成绩。', ok: '结束本局', danger: true })) await command({ command: 'game_stop' }, $('#game-stop'));
+      if (await confirmDialog({ title: '结束本局？', body: '已经打完的墙会保留成绩。', ok: '结束本局', danger: true })) await command({ command: 'game_stop' }, $('#primary'));
       return;
     }
-    if (!$('#game-start').disabled) await startGame($('#game-start'));
+    if (!$('#primary').disabled) await startGame($('#primary'));
   }
   async function startCapture() {
     if (state.game.state === 'running' && !await confirmDialog({ title: '开始采集？', body: '开始采集会结束当前这一局。', ok: '结束并开始采集' })) return;
     if (state.capture.state === 'review' && ui.picks.length &&
         !await confirmDialog({ title: '重新采集？', body: '还有 ' + ui.picks.length + ' 个候选没有保存，重新采集会丢掉它们。', ok: '丢掉并重新采集', danger: true })) return;
-    await command({ command: 'capture_start' }, $('#capture-start'));
-  }
-  async function toggleCapture() {
-    const c = state.capture;
-    if (c.state === 'recording') await command({ command: 'capture_stop' }, $('#capture-stop'));
-    else await startCapture();
+    await command({ command: 'capture_start' }, $('#primary'));
   }
   async function saveCapture() {
     const items = ui.picks.map((p) => ({ index: p.index, level: p.level, dilate_cm: p.dilate }));
-    const r = await command({ command: 'capture_save', items }, $('#capture-save'));
+    const r = await command({ command: 'capture_save', items }, $('#primary'));
     if (!r) return;
     const now = Date.now();
     r.saved.forEach((id) => ui.fresh.set(id, now));
@@ -938,7 +1231,6 @@
     notify('已保存 ' + r.saved.length + ' 个空隙：' + Object.entries(by).map(([l, n]) => lvName(l) + ' ' + n).join('，'));
     ui.picks = [];
     renderPicks();
-    renderCapture();
     showFrame();
   }
   function setFullscreen(on) {
@@ -948,27 +1240,299 @@
     if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   }
 
+  // ============================================================== framing
+  /* The robot goes in the middle of the scene the floating dock leaves free above it (the panel open: higher up;
+     closed: just above the control bar). The page measures that, the server pitches the camera from behind the robot
+     (``frame``); sent again when the dock or the scene change size. */
+  let frameSent = null, aimTimer = null;
+  function measureFrame() {
+    const stage = $('#stage').getBoundingClientRect(), dock = $('#dock').getBoundingClientRect();
+    if (!stage.height || !dock.height) return null;
+    return Math.min(0.9, Math.max(0.05, (dock.top - stage.top) / 2 / stage.height));
+  }
+  function scheduleFrame(delay = 260) {
+    clearTimeout(aimTimer);
+    aimTimer = setTimeout(() => {
+      const y = measureFrame();
+      if (y === null || !state || live.unavailable()) return;
+      if (frameSent !== null && Math.abs(y - frameSent) < 0.015) return;
+      frameSent = y;
+      kit.request('/api/command', { command: 'frame', y: Math.round(y * 1000) / 1000, side: viewSide() }).catch(() => { frameSent = null; });
+    }, delay);
+  }
+  function aim(top, ms) {  // the view for a dock top at ``top`` (px), reached in ``ms``
+    clearTimeout(aimTimer);
+    const stage = $('#stage').getBoundingClientRect();
+    if (!stage.height || !state || live.unavailable()) return;
+    const y = Math.min(0.9, Math.max(0.05, (top - stage.top) / 2 / stage.height));
+    frameSent = y;
+    kit.request('/api/command', { command: 'frame', y: Math.round(y * 1000) / 1000, side: viewSide(), ms }).catch(() => { frameSent = null; });
+  }
+  /* The robot seen from in front (the warm-up; an open panel: it turns to face the player) or from behind. */
+  const viewSide = () => (ui.tab === 'mocap' || ui.applied ? 'front' : 'back');
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => fitPanel()).observe($('#target'));  // the corner cards grow with 放大 and with the fit line
+    const watch = new ResizeObserver(() => { if (!ui.moving) scheduleFrame(); });
+    watch.observe($('#stage'));
+    watch.observe($('#dock'));
+  }
+
+
+  // ============================================================== the round's report
+  /* The summary when a round ends: the total counted up, then the grade stamped with its tier's effect (perfect:
+     a shine and a big burst of confetti; great: a glow and confetti; pass: a pulse and a few sparks; crash: the card
+     cracks and shakes), the walls flipping in one by one with how the player got there, where they hit, a few
+     findings and, ranked, the place on the board. */
+  let reportTimers = [], confettiRun = null;
+  const later = (ms, f) => reportTimers.push(setTimeout(f, ms));
+  function openReport() {
+    const g = state?.game, rep = g?.report;
+    if (!rep) return;
+    hideSplash();
+    reportTimers.forEach(clearTimeout);
+    reportTimers = [];
+    const box = $('#report'), card = $('#report-card');
+    card.classList.remove('landed');
+    attr(card, 'data-grade', rep.grade);
+    const kind = $('#report-kind');
+    attr(kind, 'data-kind', rep.kind);
+    kind.innerHTML = rep.kind === 'ranked' ? '<svg aria-hidden="true"><use href="#p-ranked"/></svg>排位 · ' + escapeHTML(rep.player || '') : '匹配';
+    text('#report-score', '0');
+    text('#report-grade', GRADES[rep.grade]);
+    text('#report-verdict', rep.complete ? VERDICTS[rep.grade] : '中途结束：打了 ' + rep.walls + ' / ' + rep.planned + ' 面墙。');
+    renderReportRank(rep);
+    renderReportWalls(g, rep);
+    renderReportParts(rep);
+    renderReportInsights(g, rep);
+    const boardWrap = $('#report-board-wrap');
+    show(boardWrap, rep.kind === 'ranked');
+    if (rep.kind === 'ranked') kit.html('#report-board', boardRows(rep.ranked?.board || [], rep.player) || '<p class="empty-note">还没有成绩</p>');
+    attr(card, 'data-ranked', rep.kind === 'ranked');
+    card.scrollTop = 0;
+    box.hidden = false;
+    for (const el of [box, card]) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }  // replay the entrance
+    placeRail();
+    renderStill();
+    $('#report-again').focus({ preventScroll: true });
+    // the total counts up, then lands
+    const start = performance.now(), target = rep.total, digits = target % 1 ? 1 : 0;
+    const count = (now) => {
+      if (box.hidden) return;
+      const t = Math.min(1, (now - start - 250) / 1100);
+      if (t > 0) text('#report-score', fmt(target * (1 - Math.pow(1 - t, 4)), t < 1 ? 0 : digits));
+      if (t < 1) requestAnimationFrame(count);
+      else { card.classList.add('landed'); confetti(rep.grade); }
+    };
+    requestAnimationFrame(count);
+    $$('#report-walls li').forEach((li, i) => later(450 + i * 140, () => li.classList.add('in')));
+    later(900, () => $$('#report-parts .part').forEach((p) => p.style.setProperty('--w', p.dataset.w)));
+    $$('#report-insights li').forEach((li, i) => later(1300 + i * 160, () => li.classList.add('in')));
+  }
+  /* The report's scroll rail (only when it does not fit): beside the card, its tone, longer as it scrolls (the show's). */
+  function placeRail() {
+    const box = $('#report'), card = $('#report-card'), rail = $('#report-rail');
+    if (box.hidden) return;
+    const range = card.scrollHeight - card.clientHeight;
+    show(rail, range > 4);
+    if (range <= 4) return;
+    const b = box.getBoundingClientRect(), r = card.getBoundingClientRect();
+    rail.style.left = (r.right - b.left + 8) + 'px';
+    rail.style.top = (r.top - b.top + 14) + 'px';
+    rail.style.height = (r.height - 28) + 'px';
+    rail.style.setProperty('--p', (100 * card.scrollTop / range).toFixed(1) + '%');
+    rail.style.setProperty('--rail', getComputedStyle(card).getPropertyValue('--tone').trim() || '#e27440');
+  }
+  $('#report-card').addEventListener('scroll', placeRail, { passive: true });
+  window.addEventListener('resize', placeRail);
+  window.addEventListener('resize', fitPanel);
+  function closeReport() {
+    if ($('#report').hidden) return;
+    reportTimers.forEach(clearTimeout);
+    reportTimers = [];
+    if (confettiRun) cancelAnimationFrame(confettiRun);
+    confettiRun = null;
+    const canvas = $('#confetti');
+    canvas.getContext?.('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    $('#report').hidden = true;
+    renderStill();
+  }
+  function renderReportRank(rep) {
+    const el = $('#report-rank'), r = rep.ranked;
+    show(el, !!r);
+    if (!r) return;
+    if (r.void) { el.innerHTML = '<span class="void">中途结束的排位不计入排位榜</span>'; return; }
+    let delta = '';
+    if (r.best_before !== null && r.best_before !== undefined) {
+      const d = rep.total - r.best_before;
+      delta = d > 0 ? '<span class="delta">比之前最好 +' + fmt(d, 1) + '</span>' : '<span class="delta" data-down="true">之前最好 ' + fmt(r.best_before, 1) + '</span>';
+    }
+    el.innerHTML = '<span class="place">第 ' + r.rank + ' 名</span><span class="muted">共 ' + r.of + ' 人</span>' +
+      (r.record ? '<span class="record">' + (r.best_before === null || r.best_before === undefined ? '首次上榜' : '个人新纪录') + '</span>' : '') + delta;
+  }
+  function renderReportWalls(g, rep) {
+    const best = rep.best, readyFit = g.ready_fit || 0.9;
+    kit.html('#report-walls', g.results.map((r) => {
+      const ready = r.ready_s !== null && r.ready_s !== undefined;
+      return '<li data-grade="' + r.grade + '"' + (r.n === best && rep.walls > 1 ? ' class="best"' : '') + '>' +
+        '<div class="wall-top"><small>第 ' + r.n + ' 面 · ' + lvName(r.level || levelOf(r.hole)) + '</small><b>' + fmt(r.score, 0) + '</b></div>' +
+        '<img src="/api/play/result/' + r.n + '.png?g=' + state.game_serial + '" alt="">' +
+        '<span class="wall-grade">' + (r.shattered ? '撞碎' : GRADES[r.grade]) + '</span>' +
+        readyStrip(r.curve || [], readyFit) +
+        '<span class="ready" data-late="' + !ready + '">' + (ready ? '提前 ' + fmt(r.ready_s, 1) + ' 秒摆到位' : '墙到时还没摆到位') + '</span></li>';
+    }).join(''));
+  }
+  /* The last seconds before the wall, left to right up to the wall (the bar at the end): green while in place. Its green
+     tail is what "提前 X 秒摆到位" under it says, no axis to read. */
+  function readyStrip(values, readyFit) {
+    return '<div class="ready-strip" aria-hidden="true">' + values.map((v, i) =>
+      '<i data-in="' + (v >= readyFit) + '" style="--i:' + i + '"></i>').join('') + '<em></em></div>';
+  }
+  function renderReportParts(rep) {
+    const parts = Object.entries(rep.parts || {}).sort((a, b) => b[1] - a[1]);
+    const most = parts.length ? parts[0][1] : 0;
+    kit.html('#report-parts', most <= 0 ? '<p class="clean">每一面都没有哪个部位撞墙，漂亮！</p>' : parts.map(([part, cm2], i) =>
+      '<div class="part' + (i === 0 ? ' top' : '') + (cm2 ? '' : ' none') + '" data-w="' + (100 * cm2 / most).toFixed(1) + '%"><span>' +
+      (PART_NAMES[part] || part) + '</span><i></i></div>').join(''));  // the bars compare the parts, no numbers needed
+  }
+  function renderReportInsights(g, rep) {
+    const res = g.results, byN = (n) => res.find((r) => r.n === n);
+    const items = [];
+    const best = byN(rep.best);
+    if (best) items.push(['★', '最好的一面：<b>第 ' + best.n + ' 面 · ' + fmt(best.score, 0) + ' 分</b>（' + GRADES[best.grade] + '）']);
+    const worst = rep.worst ? byN(rep.worst) : null;
+    if (worst) {
+      const part = Object.entries(worst.parts || {}).sort((a, b) => b[1] - a[1])[0];
+      items.push(['↓', '最需要改进：<b>第 ' + worst.n + ' 面 · ' + fmt(worst.score, 0) + ' 分</b>' + (part ? '，主要是' + (PART_NAMES[part[0]] || part[0]) + '撞墙' : '')]);
+    }
+    if (rep.ready_avg !== null && rep.ready_avg !== undefined) {
+      items.push(['⏱', '平均提前 <b>' + fmt(rep.ready_avg, 1) + ' 秒</b>摆到位（' + rep.ready_n + ' / ' + rep.walls + ' 面）' +
+        (rep.ready_n < rep.walls ? '，其余几面墙到时还在调整' : '')]);
+    } else items.push(['⏱', '没有一面在墙到之前摆到位：看到空隙就先摆好姿势，会稳很多']);
+    if (rep.clean) items.push(['✓', '<b>' + rep.clean + ' 面</b>完全没有碰到墙']);
+    if (rep.shattered) items.push(['✸', '<b>' + rep.shattered + ' 面</b>墙被撞碎（碰到时超过三分之一没进空隙）']);
+    kit.html('#report-insights', items.map(([icon, body]) => '<li><i aria-hidden="true">' + icon + '</i><span>' + body + '</span></li>').join(''));
+  }
+  /* Confetti over the report: a burst from the top centre (perfect: from both sides too). */
+  function confetti(grade) {
+    const amount = { perfect: 220, great: 110, pass: 34 }[grade];
+    const canvas = $('#confetti'), ctx = canvas.getContext?.('2d');
+    if (!amount || !ctx || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const scale = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const palette = { perfect: ['#e8b83a', '#e27440', '#fff1b8', '#2c7a53', '#e5484d', '#4c8bf5'], great: ['#3f8f6a', '#9fcfb5', '#ffffff', '#e8b83a'],
+      pass: ['#e8b83a', '#c27c12', '#fff1b8'] }[grade];
+    const parts = [];
+    const shoot = (x, y, angle, spread, speed, n) => {
+      for (let i = 0; i < n; i++) {
+        const a = angle + (Math.random() - 0.5) * spread, v = speed * (0.55 + Math.random() * 0.6);
+        parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4,
+          s: 5 + Math.random() * 6, c: palette[i % palette.length], life: 1 });
+      }
+    };
+    shoot(w / 2, h * 0.28, -Math.PI / 2, Math.PI * 1.1, grade === 'pass' ? 7 : 12, grade === 'perfect' ? amount * 0.5 : amount);
+    if (grade === 'perfect') {
+      shoot(0, h * 0.75, -Math.PI / 3, 0.7, 17, amount * 0.25);
+      shoot(w, h * 0.75, -Math.PI * 2 / 3, 0.7, 17, amount * 0.25);
+    }
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(2, (now - last) / 16.7);
+      last = now;
+      ctx.clearRect(0, 0, w, h);
+      let alive = 0;
+      for (const p of parts) {
+        p.vy += 0.32 * dt; p.vx *= 0.99; p.vy *= 0.99;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.life -= 0.0055 * dt;
+        if (p.life <= 0 || p.y > h + 20) continue;
+        alive++;
+        ctx.save(); ctx.globalAlpha = Math.min(1, p.life * 2); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+        ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+      }
+      confettiRun = alive && !$('#report').hidden ? requestAnimationFrame(tick) : null;
+      if (!confettiRun) ctx.clearRect(0, 0, w, h);
+    };
+    confettiRun = requestAnimationFrame(tick);
+  }
+
+  // ============================================================== scroll rails
+  /* As the show's panels: no scrollbar; a thin rail beside a scrolling area fills (the wall's orange) as it scrolls,
+     only while there is something to scroll. ``axis``: y (rail on the right) or x (along the bottom). */
+  function railify(scroller, axis = 'y') {
+    const host = document.createElement('div');
+    host.className = 'rail-host';
+    host.dataset.axis = axis;
+    scroller.parentNode.insertBefore(host, scroller);
+    host.appendChild(scroller);
+    scroller.classList.add('rail-scroll');
+    const rail = document.createElement('div');
+    rail.className = 'scroll-progress';
+    rail.dataset.axis = axis;
+    rail.setAttribute('aria-hidden', 'true');
+    rail.hidden = true;
+    host.appendChild(rail);
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const range = axis === 'x' ? scroller.scrollWidth - scroller.clientWidth : scroller.scrollHeight - scroller.clientHeight;
+      const visible = range > 2 && (axis === 'x' ? scroller.clientWidth : scroller.clientHeight) > 0;
+      if (rail.hidden === visible) rail.hidden = !visible;
+      const at = axis === 'x' ? scroller.scrollLeft : scroller.scrollTop;
+      rail.style.setProperty('--scroll-progress', (visible ? 100 * Math.min(1, Math.max(0, at / range)) : 0).toFixed(1) + '%');
+    };
+    const later = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+    scroller.addEventListener('scroll', later, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(later).observe(scroller);
+    if (typeof MutationObserver === 'function') new MutationObserver(later).observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    later();
+  }
+  /* The panel's columns: a fixed header (their h2), the rest scrolls; the row of columns scrolls sideways. */
+  for (const col of $$('.cols > .col')) {
+    const body = document.createElement('div');
+    body.className = 'col-body';
+    for (const child of [...col.children]) if (!(child.tagName === 'H2' && child === col.firstElementChild)) body.appendChild(child);
+    col.appendChild(body);
+    railify(body, 'y');
+  }
+  railify($('#cols'), 'x');
+  railify($('#queue'), 'x');
+  railify($('#ranked-set'), 'x');
+
   // ============================================================== events
   document.addEventListener('click', async (event) => {
     const t = event.target;
     if (t.closest('#splash')) { hideSplash(); return; }
+    if (t === $('#report')) { closeReport(); return; }  // the dimmed scene around the report
     const goto = t.closest('[data-goto]');
     if (goto) { ui.review = Math.round(Number(goto.dataset.goto) / state.capture.stride); showFrame(); return; }
-    if (t.closest('#record-feedback') && unsaved.length) { unsaved.splice(0).forEach(saveRecording); return; }
     const b = t.closest('button');
     if (!b || b.disabled || !state) return;
     const d = b.dataset;
     if (d.overlay) {
-      if (b.getAttribute('aria-disabled') === 'true') { notify(zoneProblem()); return; }
+      if (b.getAttribute('aria-disabled') === 'true') { notify(overlayProblem(d.overlay)); return; }
       ui.overlay[d.overlay] = !ui.overlay[d.overlay];
       store.set('overlay-' + d.overlay, ui.overlay[d.overlay] ? 'on' : 'off');
       renderOverlays();
       drawCamera();
-    } else if (d.tab) setTab(d.tab);
+    } else if (d.tab) await setTab(d.tab);
+    else if (d.view === 'play' || d.view === 'recenter' || d.view === 'camera') {
+      if (d.view === 'camera') frameSent = null;
+      await command({ command: d.view }, b);
+    } else if (d.view === 'fullscreen') { setFullscreen(!document.body.hasAttribute('data-stage-fullscreen')); render(); }
+    else if (d.view) await command({ command: 'settings', [d.view]: !state.playback[d.view] }, b);
     else if (d.gotoTab) setTab(d.gotoTab);
     else if (d.command) await command({ command: d.command }, b);
     else if (d.perception) { if (d.perception !== state.bridge.options?.perception) await command({ command: 'bridge', perception: d.perception }, b); }
     else if (d.pick) { ui.pick = d.pick; store.set('pick', d.pick); render(); }
+    else if (d.roundKind) { ui.kind = d.roundKind; store.set('kind', ui.kind); render(); }
+    else if (d.rankedSpeed) {
+      if (d.rankedSpeed !== state.ranked.speed) await setRanked(state.ranked.holes, d.rankedSpeed, b);
+    } else if (d.unrank) await setRanked(state.ranked.holes.filter((h) => h !== d.unrank), state.ranked.speed, b);
+    else if (d.rankToggle !== undefined) {
+      const list = state.ranked.holes, inRanked = list.includes(ui.hole);
+      const r = await setRanked(inRanked ? list.filter((h) => h !== ui.hole) : [...list, ui.hole], state.ranked.speed, b);
+      if (r && !inRanked) notify('已加入排位关卡（第 ' + r.ranked.holes.length + ' 面）');
+    }
     else if (LEVELS[d.chooseLevel]) { ui.level = d.chooseLevel; store.set('level', d.chooseLevel); render(); }
     else if (d.speed) { ui.speed = d.speed; store.set('speed', d.speed); render(); }
     else if (d.filter) { ui.libFilter = d.filter; store.set('lib-filter', d.filter); render(); }
@@ -998,21 +1562,29 @@
     } else if (d.closeDialog) $('#' + d.closeDialog).close();
     else switch (b.id) {
       case 'play': await command({ command: 'play' }, b); break;
-      case 'fullscreen': setFullscreen(!document.body.hasAttribute('data-stage-fullscreen')); break;
       case 'link-button': linkLayer.toggle(); break;
       case 'bridge-retry': await command({ command: 'bridge' }, b); break;
       case 'help-open': $('#help-dialog').showModal(); break;
       case 'count-down': case 'count-up':
         ui.count = Math.min(state.game.max_count || 20, Math.max(1, ui.count + (b.id === 'count-up' ? 1 : -1)));
         store.set('count', ui.count); render(); break;
-      case 'game-start': await startGame(b); break;
-      case 'game-stop': await toggleGame(); break;
-      case 'summary-again': await startGame(b); break;
-      case 'summary-close': ui.summaryClosed = state.game_serial; render(); break;
+      case 'primary': await primaryAction(); break;
+      case 'secondary':
+        if (ui.tab === 'mocap') await command({ command: 'mocap_stop' }, b);
+        break;
+      case 'report-open': openReport(); break;
+      case 'report-close': case 'report-dismiss': closeReport(); break;
+      case 'report-again': {
+        closeReport();
+        const kind = state.game.report?.kind || ui.kind;
+        if (kind !== ui.kind) { ui.kind = kind; store.set('kind', kind); render(); }
+        if (!startProblem(levelCounts())) await startGame($('#primary'));
+        else notify(startProblem(levelCounts()), 'error');
+        break;
+      }
+      case 'panel-toggle': togglePanel(); break;
+      case 'ghost': case 'follow': await command({ command: 'settings', [b.id]: !state.playback[b.id] }, b); break;
       case 'holes-refresh': if (await command({ command: 'holes_refresh' }, b)) notify('已重新读取空隙文件夹'); break;
-      case 'capture-start': await startCapture(); break;
-      case 'capture-stop': case 'rec-stop': await command({ command: 'capture_stop' }, b); break;
-      case 'capture-save': await saveCapture(); break;
       case 'capture-discard':
         if (!ui.picks.length || await confirmDialog({ title: '放弃本次采集？', body: ui.picks.length + ' 个候选还没有保存。', ok: '放弃', danger: true })) {
           await command({ command: 'capture_discard' }, b);
@@ -1021,12 +1593,17 @@
       case 'review-prev': stepFrame(-1); break;
       case 'review-next': stepFrame(1); break;
       case 'review-pick': togglePick(); break;
-      case 'record-toggle': recordWanted = !recordWanted; if (!recordWanted) stopRecording(); syncRecording(); break;
+      case 'record-dot': clickRecordDot(); break;
       case 'pip-size': ui.pip = ui.pip === 'large' ? 'small' : 'large'; store.set('pip', ui.pip); renderPip(); break;
-      case 'pip-hide': ui.pipHidden = true; store.set('pip-hidden', 'true'); renderPip(); break;
-      case 'pip-show': ui.pipHidden = false; store.set('pip-hidden', 'false'); renderPip(); break;
       default: break;
     }
+  });
+  $('#player').addEventListener('input', (e) => {
+    ui.player = e.target.value;
+    store.set('player', ui.player);
+    renderDock();
+    patch($('#board-list'), JSON.stringify([state?.ranked?.board || [], ui.player.trim()]), () => boardRows(state?.ranked?.board || [], ui.player.trim()) ||
+      '<p class="empty-note">还没有成绩，来做第一个上榜的人</p>');
   });
   $('#review-slider').addEventListener('input', (e) => { ui.review = Number(e.target.value); showFrame(); });
   $('#dilate-default').addEventListener('input', (e) => {
@@ -1050,16 +1627,18 @@
   function shortcut(event) {
     if (event.key === 'Escape') {
       if (layers.length) { event.preventDefault(); layers[layers.length - 1].hide(true); return; }
+      if (!$('#report').hidden) { event.preventDefault(); closeReport(); return; }
       if (!$('#splash').hidden) { hideSplash(); return; }
       if (document.body.hasAttribute('data-stage-fullscreen')) { setFullscreen(false); return; }
     }
-    if (kit.ignoreShortcut(event) || !state || layers.length) return;
+    if (kit.ignoreShortcut(event) || !state || layers.length || !$('#report').hidden) return;
     const key = event.key.toLowerCase();
     const reviewing = ui.tab === 'capture' && state.capture.state === 'review';
     const action = {
       ' ': () => command({ command: 'play' }, $('#play')),
-      enter: () => (ui.tab === 'play' ? toggleGame() : toggleCapture()),
-      1: () => setTab('play'), 2: () => setTab('capture'),
+      enter: primaryAction, p: ui.tab !== 'mocap' && togglePanel,
+      g: () => command({ command: 'settings', ghost: !state.playback.ghost }), f: () => command({ command: 'settings', follow: !state.playback.follow }),
+      1: () => setTab('mocap'), 2: () => setTab('play'), 3: () => setTab('capture'),
       c: () => command({ command: 'recenter' }), v: () => command({ command: 'camera' }),
       m: () => setFullscreen(!document.body.hasAttribute('data-stage-fullscreen')),
       '?': () => $('#help-dialog').showModal(),
@@ -1081,23 +1660,28 @@
       doc.addEventListener('pointerdown', () => [...layers].forEach((l) => l.hide()), true);
     } catch { /* cross-origin */ }
   });
-  window.addEventListener('pagehide', () => { camera.closed = true; stopRecording(); camera.socket?.close(); });
+  window.addEventListener('pagehide', () => {
+    camera.closed = true; stopRecording(); camera.socket?.close();
+    // a closed warm-up page stops the robot following
+    if (ui.tab === 'mocap' && state?.mocap?.on) navigator.sendBeacon?.('/api/command', new Blob([JSON.stringify({ command: 'mocap_stop' })], { type: 'application/json' }));
+  });
   window.addEventListener('pageshow', (e) => { if (e.persisted) { camera.closed = false; connectCamera(); } });
   window.addEventListener('beforeunload', (e) => {
     if (recording || (state?.capture?.state === 'review' && ui.picks.length)) { e.preventDefault(); e.returnValue = ''; }
   });
   setInterval(drawCamera, 500);
-  setInterval(() => recording && renderRecord(), 1000);
 
   // initial controls
   $('#dilate-default').value = String(ui.dilate);
   text('#dilate-default-value', ui.dilate + ' cm');
   $('#dilate-default').style.setProperty('--fill', (100 * ui.dilate / MAX_DILATE) + '%');
   attr(document.body, 'data-tab', ui.tab);
+  render();
   renderPip();
   live.connect();
   connectCamera();
   connectView();
   drawWall();
-  window.WallGame = { ui, parseCamera, receiveCamera, camera };  // for tests
+  window.WallGame = { ui, state: () => state, parseCamera, receiveCamera, camera, receive, live, openReport, closeReport,
+    recordingState: () => (recording ? recording.recorder.state : 'none') };  // for tests
 })();

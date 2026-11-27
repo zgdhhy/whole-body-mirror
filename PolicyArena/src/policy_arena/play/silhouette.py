@@ -67,6 +67,23 @@ def _geom_vertices(m: mujoco.MjModel, g: int) -> np.ndarray | None:
     return None
 
 
+PARTS = ("head", "torso", "left_arm", "right_arm", "left_leg", "right_leg")
+
+
+def body_part(name: str) -> str:
+    """The body part (``PARTS``) a link belongs to, by its name (the robot's left is the player's left: the
+    retargeting maps the person's left arm to the robot's)."""
+    n = name.lower().rsplit("/", 1)[-1]
+    if "head" in n or "neck" in n:
+        return "head"
+    side = "left" if n.startswith(("left", "l_")) else "right" if n.startswith(("right", "r_")) else None
+    if side and any(k in n for k in ("shoulder", "elbow", "wrist", "hand", "arm")):
+        return side + "_arm"
+    if side and any(k in n for k in ("hip", "knee", "ankle", "foot", "leg", "thigh", "toe")):
+        return side + "_leg"
+    return "torso"
+
+
 def robot_geoms(robot) -> list[int]:
     """The geoms drawn for the robot: its visual geoms (no contacts) when it has any, else all of them."""
     m = robot.model
@@ -95,6 +112,8 @@ class Silhouette:
             points.append(v[np.argmax(v @ dirs.T, axis=0)])  # extremes: (DIRS_3D, 3), repeats are fine
         self.local = np.stack(points)  # (G, P, 3)
         self.dirs2d = _circle_dirs(DIRS_2D)
+        names = [mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, int(self.model.geom_bodyid[g])) or "" for g in self.geoms]
+        self.parts = [body_part(n) for n in names]  # per geom
 
     # ------------------------------------------------------------------ geometry
 
@@ -136,6 +155,15 @@ def canonical_qpos(robot, qpos) -> np.ndarray:
 def to_pixels(polys: np.ndarray) -> np.ndarray:
     """Wall coordinates (u, z) -> image (column, row), floats."""
     return np.stack([(WALL_W / 2 - polys[..., 0]) / RES, (WALL_H - polys[..., 1]) / RES], -1)
+
+
+def rasterize_parts(polys: np.ndarray, parts: list[str]) -> dict[str, np.ndarray]:
+    """Filled outlines per body part -> {part: bool mask}."""
+    images = {p: Image.new("L", (COLS, ROWS), 0) for p in dict.fromkeys(parts)}
+    draws = {p: ImageDraw.Draw(img) for p, img in images.items()}
+    for poly, part in zip(to_pixels(polys), parts):
+        draws[part].polygon([(float(x), float(y)) for x, y in poly], fill=255)
+    return {p: np.asarray(img) > 0 for p, img in images.items()}
 
 
 def rasterize(polys: np.ndarray) -> np.ndarray:

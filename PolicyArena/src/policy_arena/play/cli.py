@@ -3,8 +3,9 @@ through a camera (x2ultra's real-time retargeting and a tracking policy, as ``ar
 player only during a game or a capture (started on the page) and is reset after every wall. Fit through the hole:
 the score is how much of the robot went through it. A capture mode records the player's poses to cut new holes.
 
-Everything the show tunes is fixed here to the show's defaults; only the camera, the policy and the hole library
-are options.
+The pipeline's settings are the show's saved ones (PolicyArena/config/live.yaml, written by the show page's control
+panel); the round trigger and length are the game's own. Only the camera, the pose model, the policy and the hole
+library are options here.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from typing import Literal
 
 import tyro
 
-from policy_arena.show.cli import DEFAULT_POLICY
+from policy_arena.show import livecfg
+from policy_arena.show.cli import DEFAULT_POLICY, LIVE
 from policy_arena.show.recordings import PROJECT_ROOT
 
 DEFAULT_HOLES = PROJECT_ROOT / "play_holes"
@@ -27,9 +29,9 @@ class Play:
 
     source: str = "ros"
     """ros[:TOPIC] | webcam:N | video:PATH | replay:NPZ (as arena show)"""
-    perception: Literal["mediapipe", "pear"] = "pear"
+    perception: Literal["mediapipe", "pear"] = LIVE["perception"]
     """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU)"""
-    policy: str = str(DEFAULT_POLICY)
+    policy: str = LIVE["policy"] or str(DEFAULT_POLICY)
     """the tracking policy"""
     holes: str = str(DEFAULT_HOLES)
     """the hole library: one folder per level (easy / normal / hard)"""
@@ -51,11 +53,12 @@ class Play:
             source = check_source(self.source)
         except ValueError as e:
             raise SystemExit(str(e)) from e
-        # The show's defaults (show/cli.py). Rounds start by the page only (a game or a capture), without a time
+        # The show's saved settings (livecfg). Rounds start by the page only (a game or a capture), without a time
         # limit; the standing zone is loaded for the page's overlay (and PEAR follows the person in it).
-        options = BridgeOptions(source=source, perception=self.perception, level="auto", contact="image",
-                                zone_file="default")
-        show = ShowCfg(smoothing=1.0, lookahead=11, trigger="button", round_s=0.0)
+        values = {**livecfg.load(), "perception": self.perception}
+        shared = {key: value for key, value in values.items() if livecfg.BY_KEY[key].scope == "all"}
+        options = BridgeOptions(source=source, zone_file="default", contact="image", **livecfg.bridge_kwargs(shared))
+        show = ShowCfg(**livecfg.show_kwargs(shared), trigger="button", round_s=0.0)
         holes = HoleStore(Path(self.holes))
         stage = PlayStage(ShowStageCfg(layout="overlay", show=show), holes)
         bridge = BridgeProcess(self.x2u_python, options, on_log=lambda message, kind: stage.log(message, kind))

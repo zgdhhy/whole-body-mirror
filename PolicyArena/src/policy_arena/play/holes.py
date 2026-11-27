@@ -3,11 +3,18 @@
 ``<root>/<level>/<name>.npz`` holds the hole (``mask``, the dilated silhouette), the pose's own ``silhouette``, the
 dilation, the grid and the pose (``qpos`` of the robot, canonical: over the origin facing +x); ``<name>.png`` next
 to it is the wall image (the hole transparent) the pages show.
+
+Ranked play: ``<root>/ranked.json`` is the set every ranked round plays (``{"holes": [ids, in order], "speed"}``);
+``<root>/leaderboard.json`` the finished ranked rounds (``{"entries": [{name, total, scores, set, at}]}``). A board
+belongs to a set: its signature (the holes' names in order and the speed) changes with the set, so a changed set
+starts a new board and the old entries stay in the file.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -19,6 +26,9 @@ from policy_arena.play import silhouette as sil
 
 LEVELS = ("easy", "normal", "hard")
 NAME = re.compile(r"^[\w\-]{1,64}$")
+RANKED_SPEEDS = ("slow", "normal", "fast")
+MAX_RANKED = 20
+MAX_PLAYER = 16
 
 
 @dataclass
@@ -119,6 +129,9 @@ class HoleStore:
         path.unlink()
         path.with_suffix(".png").unlink(missing_ok=True)
         self.refresh()
+        raw = self._raw_ranked()
+        if hole_id in raw["holes"]:
+            self._write_ranked([h for h in raw["holes"] if h != hole_id], raw["speed"])
 
     def set_level(self, hole_id: str, level: str) -> str:
         """Move a hole to another level's folder."""
@@ -137,4 +150,100 @@ class HoleStore:
         if png.is_file():
             png.replace(target.with_suffix(".png"))
         self.refresh()
-        return f"{level}/{path.stem}"
+        new_id = f"{level}/{path.stem}"
+        raw = self._raw_ranked()  # as written: the moved id is no longer in the library
+        if hole_id in raw["holes"]:  # the same pose: the ranked set (and its board) keep it
+            self._write_ranked([new_id if h == hole_id else h for h in raw["holes"]], raw["speed"])
+        return new_id
+
+    # ------------------------------------------------------------------ ranked play
+
+    def _read(self, name: str, default):
+        try:
+            return json.loads((self.root / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return default
+
+    def _write(self, name: str, value) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = self.root / f".{name}.tmp"
+        tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.root / name)
+
+    def _raw_ranked(self) -> dict:
+        raw = self._read("ranked.json", {})
+        holes = [h for h in raw.get("holes", []) if isinstance(h, str)] if isinstance(raw, dict) else []
+        speed = raw.get("speed") if isinstance(raw, dict) and raw.get("speed") in RANKED_SPEEDS else "normal"
+        return {"holes": holes, "speed": speed}
+
+    def ranked(self) -> dict:
+        """The ranked set: ``{holes, speed, sig}`` (holes no longer in the library are left out)."""
+        raw = self._raw_ranked()
+        known = set(self.ids())
+        holes = [h for h in raw["holes"] if h in known]
+        return {"holes": holes, "speed": raw["speed"], "sig": self.signature(holes, raw["speed"])}
+
+    @staticmethod
+    def signature(holes: list[str], speed: str) -> str:
+        names = [h.partition("/")[2] for h in holes]  # a hole moved to another level is the same pose
+        return hashlib.sha1(json.dumps([names, speed]).encode()).hexdigest()[:12]
+
+    def _write_ranked(self, holes: list[str], speed: str) -> None:
+        self._write("ranked.json", {"holes": holes, "speed": speed})
+
+    def set_ranked(self, holes, speed) -> dict:
+        if not isinstance(holes, list) or not all(isinstance(h, str) for h in holes):
+            raise ValueError("排位关卡格式不对。")
+        if len(holes) > MAX_RANKED:
+            raise ValueError(f"排位关卡最多 {MAX_RANKED} 面墙。")
+        if speed not in RANKED_SPEEDS:
+            raise ValueError("速度只能是慢 / 中 / 快。")
+        known = set(self.ids())
+        missing = [h for h in holes if h not in known]
+        if missing:
+            raise ValueError(f"找不到空隙：{missing[0]}")
+        self._write_ranked(list(holes), speed)
+        return self.ranked()
+
+    @staticmethod
+    def check_player(name) -> str:
+        name = name.strip() if isinstance(name, str) else ""
+        if not name or len(name) > MAX_PLAYER or any(c in name for c in "\n\r\t"):
+            raise ValueError(f"请填写玩家名字（最多 {MAX_PLAYER} 个字）。")
+        return name
+
+    def entries(self, sig: str) -> list[dict]:
+        """The board of a ranked set, best first (ties: earlier first)."""
+        raw = self._read("leaderboard.json", {})
+        rows = [e for e in raw.get("entries", []) if isinstance(e, dict) and e.get("set") == sig]
+        return sorted(rows, key=lambda e: (-float(e.get("total", 0)), float(e.get("at", 0))))
+
+    def add_entry(self, name: str, total: float, scores: list[float], sig: str) -> dict:
+        """Record a finished ranked round: its place on the board and the player's best before it."""
+        before = [e for e in self.entries(sig) if e.get("name") == name]
+        best_before = max((float(e["total"]) for e in before), default=None)
+        entry = {"name": name, "total": round(float(total), 1), "scores": [round(float(x), 1) for x in scores],
+                 "set": sig, "at": time.time()}
+        raw = self._read("leaderboard.json", {})
+        rows = [e for e in raw.get("entries", []) if isinstance(e, dict)] + [entry]
+        self._write("leaderboard.json", {"entries": rows})
+        # the place among the players (each by their best round), this round counted as this player's
+        others = {}
+        for e in self.entries(sig):
+            if e.get("name") != name:
+                others[e.get("name")] = max(others.get(e.get("name"), float("-inf")), float(e.get("total", 0)))
+        rank = 1 + sum(1 for best in others.values() if best > entry["total"])
+        return {"rank": rank, "of": len(others) + 1, "best_before": best_before,
+                "record": best_before is None or entry["total"] > best_before, "at": entry["at"]}
+
+    def board(self, sig: str, top: int = 10) -> list[dict]:
+        """The best round of each player, best first (a player's other rounds do not take places)."""
+        seen, out = set(), []
+        for e in self.entries(sig):
+            if e.get("name") in seen:
+                continue
+            seen.add(e.get("name"))
+            out.append({"name": e.get("name"), "total": e.get("total"), "at": e.get("at")})
+            if len(out) >= top:
+                break
+        return out

@@ -89,11 +89,12 @@ class BridgeOptions:
     level_max_deg: float | None = None  # M1: bound of the levelling correction (None: 8 calibrated, 30 not)
     zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2ultra's; "": none)
     zone_tuning: str = "default"  # its actor_tuning.yaml ("default": x2ultra's; "": 1113's defaults)
+    keypoint_smoothing: str = "auto"  # the mocap's speed-adaptive low-pass (auto: PEAR only | on | off)
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
     def args(self) -> list[str]:
         out = ["--source", self.source, "--camera-capture", self.camera_capture, "--perception", self.perception,
-               "--heading", self.heading,
+               "--heading", self.heading, "--smoothing", self.keypoint_smoothing,
                "--camera-pitch-deg", str(self.camera_pitch_deg), "--camera-roll-deg", str(self.camera_roll_deg),
                "--camera-hfov-deg", str(self.camera_hfov_deg),
                "--camera-calib", self.camera_calib,

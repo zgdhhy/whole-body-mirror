@@ -11,7 +11,11 @@ start and stop buttons; not with ``--trigger auto``),
 root_translation?} (restart the bridge with these options), ``policy`` {path} (switch to one of the listed policies:
 the snapshot's ``policies``; loaded while the show keeps running, then swapped in on its stand), settings {follow,
 ghost, extra_buffer, smoothing, lookahead (frames; 0: the policy's whole window), latency_mode (legacy | preview)} and
-the import of a video file (kind ``video``).
+the import of a video file (kind ``video``), and ``config`` (the control panel, ``livecfg``): {action: schema}
+(the items and texts), {action: set, key, value} (a live item at once, a bridge item staged), {action: apply} (restart
+the bridge with the staged items), {action: discard}, {action: save} (write config/live.yaml), {action: revert}
+(back to the saved values) and {action: defaults} (the built-in ones). The snapshot has the values in
+effect, the staged ones and the saved ones (snapshot key ``settings``: ``config`` is the page's own).
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ from policy_arena.core.ui.control import StageController
 from policy_arena.core.ui.dashboard import finite
 from policy_arena.core.robot import release_memory  # noqa: F401  (re-exported: play, remote)
 from policy_arena.core.ui.webapp import WebApp
+from policy_arena.show import livecfg
 from policy_arena.show.calibration import CalibrationService
 from policy_arena.show.link import ROS_TOPIC, BridgeProcess, check_source
 from policy_arena.show.marks import RootMarks
@@ -45,6 +50,14 @@ PERCEPTIONS = ('mediapipe', 'pear')
 MAX_EXTRA_BUFFER = 25
 MAX_LOOKAHEAD = 100
 HISTORY_POINTS = 160
+# "Reset view" for the show's one robot: close, nearly level and low (the shared framing is 3.2 m from 18 deg above,
+# and its 0.8 m margin alone keeps a single robot ~2 m away), looking at the pelvis.
+SHOW_VIEW = {'view_distance': 1.7, 'view_margin': 0.3, 'view_look_height': 0.5, 'view_elevation_deg': 8.0}
+
+
+def frame_show_view(view) -> None:
+    for key, value in SHOW_VIEW.items():
+        setattr(view, key, value)
 UNAVAILABLE = {'step', 'prev', 'next', 'slower', 'faster', 'layout', 'onend', 'select', 'remove', 'visibility'}
 
 
@@ -87,6 +100,8 @@ class ShowController(StageController):
         self.ghost = True
         self.cameras = list_cameras()
         self.policies = self.find_policies()
+        self.staged: dict = {}  # bridge items changed on the page, for the next restart (``pending`` is the clock's step count)
+        self._saved: tuple[float, dict] | None = None  # (file mtime, values)
 
     def find_policies(self, roots: tuple[Path, ...] = (ASSETS,)) -> list[dict]:
         """The policies the page offers: those whose robot plays the stream (the running robot's tracked joints),
@@ -112,6 +127,92 @@ class ShowController(StageController):
         if isinstance(payload, dict) and payload.get('command') == 'policy':
             return self.switch_policy(payload.get('path'))
         return super().dispatch(payload)
+
+    # ------------------------------------------------------------------ control panel (livecfg)
+
+    def config_values(self) -> dict:
+        """The values in effect: the bridge's options and the session's settings."""
+        return livecfg.current(self.bridge.options, self.show.cfg.show, self.show.policy_path)
+
+    def saved_values(self) -> dict:
+        path = livecfg.CONFIG_PATH
+        mtime = path.stat().st_mtime if path.is_file() else 0.0
+        if self._saved is None or self._saved[0] != mtime:
+            self._saved = (mtime, livecfg.load(path))
+        return self._saved[1]
+
+    def config_state(self) -> dict:
+        values = self.config_values()
+        return {'values': {k: v for k, v in values.items() if k != 'policy'}, 'pending': dict(self.staged),
+                'saved': {k: v for k, v in self.saved_values().items() if k != 'policy'},
+                'restarting': bool(getattr(self.bridge, 'busy', False)), 'path': str(livecfg.CONFIG_PATH)}
+
+    def _config_set(self, key, value) -> None:
+        item = livecfg.BY_KEY.get(key) if isinstance(key, str) else None
+        if item is None or not item.panel:
+            raise ValueError(f'Unknown setting: {key}')
+        value = item.check(value)
+        if item.apply == 'bridge':
+            if value == self.config_values()[key]:
+                self.staged.pop(key, None)
+            else:
+                self.staged[key] = value
+            return
+        changes = livecfg.show_kwargs({key: value})
+        if self.show.session is not None:
+            self.show.session.configure(**changes)
+        else:
+            for field, v in changes.items():
+                setattr(self.show.cfg.show, field, v)
+
+    def _config_apply(self) -> None:
+        if not self.staged:
+            return
+        if self.bridge.busy:
+            raise ValueError('The retargeting process is restarting; try again when it runs.')
+        changes = livecfg.bridge_kwargs(self.staged)
+        trigger = self.staged.get('trigger')
+        if trigger is not None:
+            if self.show.session is not None:
+                self.show.session.set_trigger(trigger)
+            else:
+                self.show.cfg.show.trigger = trigger
+            if trigger == 'zone' and not self.bridge.options.zone_file:
+                changes['zone_file'] = 'default'  # the standing zone that starts the rounds
+        self.staged.clear()
+        self.bridge.restart(self.bridge.with_options(**changes))
+        self.show.log('settings applied: the retargeting process restarts', 'info')
+
+    def _config_target(self, target: dict) -> None:
+        """Bring every panel item to ``target``: live ones at once, bridge ones staged."""
+        values = self.config_values()
+        self.staged.clear()
+        for item in livecfg.ITEMS:
+            if item.panel and target.get(item.key, item.default) != values[item.key]:
+                self._config_set(item.key, target.get(item.key, item.default))
+
+    def config(self, payload: dict) -> dict:
+        action = payload.get('action')
+        if action == 'schema':
+            return {'ok': True, 'schema': livecfg.schema(), 'state': self.config_state()}
+        if action == 'set':
+            self._config_set(payload.get('key'), payload.get('value'))
+        elif action == 'apply':
+            self._config_apply()
+        elif action == 'discard':
+            self.staged.clear()
+        elif action == 'save':
+            values = {**self.config_values(), **self.staged}
+            path = livecfg.save(values)
+            self._saved = None
+            self.show.log(f'settings saved: {path}', 'info')
+        elif action == 'revert':
+            self._config_target(self.saved_values())
+        elif action == 'defaults':
+            self._config_target(livecfg.defaults())
+        else:
+            raise ValueError('Unknown config action.')
+        return {'ok': True, 'state': self.config_state()}
 
     def switch_policy(self, path) -> dict:
         if not isinstance(path, str) or path not in {item['path'] for item in self.policies}:
@@ -162,6 +263,8 @@ class ShowController(StageController):
                 self.camera_request = True  # the robot is back at the origin, as after recenter
                 self.paused = False
             return {'ok': True, 'message': session.round, 'changed': done}
+        elif name == 'config':
+            return self.config(payload)
         elif name == 'cameras':
             self.cameras = list_cameras()
             return {'ok': True, 'cameras': self.cameras}
@@ -232,7 +335,7 @@ def show_snapshot(st: ShowStage, controller: ShowController, bridge: BridgeProce
         'agent': telemetry.agent_snapshot(a) if a is not None else None,
         'session': s.snapshot() if s is not None else None,
         'bridge': bridge.snapshot(), 'cameras': controller.cameras, 'perceptions': list(PERCEPTIONS),
-        'policies': controller.policies, 'policy': controller.current_policy(),
+        'policies': controller.policies, 'policy': controller.current_policy(), 'settings': controller.config_state(),
         'history': history, 'max_extra_buffer': MAX_EXTRA_BUFFER, 'smoothing_levels': list(SMOOTHING),
         'episodes': list(reversed(st.episodes[-30:])), 'messages': list(st.messages[-20:]), 'events': list(st.events),
         'units': {'distance': 'm', 'angle': 'rad', 'timing': 'ms'},
@@ -273,6 +376,7 @@ class ShowWeb(WebApp):
         self.calibration = CalibrationService(host, bridge.python)
         self.controller = ShowController(stage, bridge, lang, file_dialog)
         super().__init__(stage, host, port, PAGE / 'show.html', STATIC, 'live-show-report.json', 'Live Show Scene')
+        frame_show_view(self.view)
         self.root_marks = RootMarks(self.server)
 
     def decorate(self, rebuilt: bool) -> None:

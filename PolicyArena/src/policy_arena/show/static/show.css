@@ -56,11 +56,12 @@
   padding: 0 0.5625rem; border-radius: 62rem; background: rgba(27, 31, 36, .72); color: #fff; font-size: 0.75rem; font-weight: 600;
   backdrop-filter: blur(0.25rem);
 }
-.camera-badge:empty, body[data-overlay-status='off'] .camera-badge { display: none; }
+.camera-badge:empty { display: none; }
 .camera-badge::before { content: ''; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: #8b939c; }
 .camera-badge[data-state='tracking']::before { background: #4cc38a; }
 .camera-badge[data-state='lost']::before { background: #e8a33a; }
-.overlay-toggles { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.overlay-toggles { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 0.375rem; }
+.overlay-toggles .toggle { justify-content: center; }  /* the switches share the camera's width evenly */
 .toggle {
   position: relative; display: inline-flex; align-items: center; height: 1.75rem; padding: 0 0.6875rem; border-radius: 62rem;
   border: 1px solid var(--line-strong); color: var(--ink-2); font-size: 0.75rem; font-weight: 600; cursor: pointer;
@@ -132,7 +133,13 @@
   margin: 0.25rem 0.5rem 0.625rem; padding-inline-start: 0.625rem; border-inline-start: 1px solid var(--line);
   grid-template-columns: max-content minmax(0, 1fr);  /* the label keeps its width, a long value wraps beside it */
 }
+:is(#session-calibration, #session-balance) {
+  grid-template-columns: max-content minmax(max-content, 1fr);  /* one line per part: as wide as the widest */
+}
 .session-group > .facts dt { white-space: nowrap; }
+.facts dd .part { white-space: nowrap; }
+:is(#session-calibration, #session-balance) dd .part { display: block; }  /* narrow column: one line per part (state, shift, lean) */
+:is(#session-calibration, #session-balance) dd .sep { display: none; }
 #camera-options[open] > summary { color: var(--ink); }
 .camera-option-list {
   margin: 0.25rem 0.375rem 0.625rem; border: 1px solid var(--line); border-radius: var(--radius);
@@ -225,6 +232,27 @@ body[data-drawer='closed'] .drawer { display: none; }
 .selected-bar.first { border-top: 0; }
 .policy-switch { padding: 0 0.75rem 0.75rem; }
 .inspector .fold-head, .inspector .fold-body { padding-inline: 0.75rem; }
+/* Type hierarchy, not colour, tells whose a row is: the fold titles large and dark, the rows inside small and grey,
+   their values smaller and lighter. The panel's own ink and greys only. */
+.inspector .fold-head { min-height: 2.75rem; color: var(--ink); font-size: 0.8125rem; font-weight: 600; }
+.inspector .fold-head svg { color: var(--ink-2); }
+.inspector .fold-body { padding-top: 0.125rem; }
+.inspector .control-range label, .inspector .smoothing-row label, .inspector .control-rows .switch-row {
+  color: var(--ink-2); font-size: 0.75rem; font-weight: 500;
+}
+.inspector .control-rows output { color: var(--ink-3); font-size: 0.6875rem; }
+.inspector .control-rows .dropdown-button { font-size: 0.75rem; font-weight: 500; }
+.inspector .fold-body .facts { font-size: 0.75rem; }
+.inspector .fold-body .bar-heading { color: var(--ink-2); font-size: 0.75rem; }
+/* The camera panel the same way: its title and the session groups' titles as the fold titles, the rows inside as the
+   rows inside (the overlay chips are buttons and keep their look). */
+.camera-panel .panel-head h2, .session-group > summary { color: var(--ink); font-size: 0.8125rem; font-weight: 600; }
+.session-group > summary:hover { color: var(--ink); }
+.source-tools :is(.field-row > label, .field-label), .camera-option-list .switch-row,
+.camera-option-list .switch-row:has(input:enabled) { color: var(--ink-2); font-size: 0.75rem; font-weight: 500; }
+.session-group > .facts { font-size: 0.75rem; }
+.session-group > .facts dt { color: var(--ink-2); }
+.source-tools :is(.dropdown-button, .segmented button) { font-size: 0.75rem; font-weight: 500; }
 .overview-metrics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px; margin: 0.625rem 0; }
 .overview-metric { display: grid; grid-template-rows: auto 1fr 1.125rem; gap: 0.125rem; padding: 0.5rem 0.625rem; background: var(--paper); }
 .overview-metric:first-child { border-radius: var(--radius) 0 0 var(--radius); }
@@ -276,3 +304,151 @@ body[data-stage-fullscreen] { overflow: hidden; }
 body[data-stage-fullscreen] :is(.topbar, .library, .inspector, .drawer) { display: none; }
 body[data-stage-fullscreen] .app { display: block; position: fixed; inset: 0; height: 100dvh; min-height: 0; }
 body[data-stage-fullscreen] :is(.viewer, .stage) { height: 100%; min-height: 0; }
+
+/* ------------------------------------------------- control panel: a centred dialog over the blurred page */
+.count-badge {
+  display: inline-block; min-width: 1rem; height: 1rem; margin-left: 0.125rem; padding: 0 0.25rem; border-radius: 1rem;
+  background: var(--ink); color: var(--surface); font-size: 0.625rem; font-weight: 600; line-height: 1rem; text-align: center;
+}
+.cfg-dialog {
+  width: min(72rem, calc(100vw - 3rem)); height: min(46rem, calc(100dvh - 3rem)); max-height: none; overflow: hidden;
+}
+.cfg-dialog::backdrop { background: rgba(27, 31, 36, .26); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.cfg {
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100%; min-height: 0; container: cfg / inline-size;
+}
+.cfg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.25rem 1rem 0.25rem 1.5rem; }
+.cfg-head h2 { color: var(--ink); font-size: 1.0625rem; font-weight: 600; }
+.cfg-head p { max-width: 46rem; margin-top: 0.25rem; color: var(--ink-3); font-size: 0.8125rem; line-height: 1.5; }
+
+/* the pipeline: camera -> mocap -> retarget -> shaping -> policy */
+.cfg-flow {
+  display: flex; align-items: stretch; margin: 0; padding: 0.75rem 1.5rem 1rem; list-style: none; min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.cfg-stage { flex: 1 1 0; display: flex; align-items: center; min-width: 0; }
+.cfg-stage + .cfg-stage::before { content: '→'; flex: none; padding: 0 0.5rem; color: var(--ink-3); font-size: 0.8125rem; }
+.cfg-stage button {
+  position: relative; flex: 1; display: grid; justify-items: start; align-content: center; gap: 0.0625rem; min-width: 0;
+  min-height: 2.75rem; padding: 0.3125rem 0.75rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); text-align: left;
+}
+.cfg-stage button:hover { border-color: var(--line-strong); background: var(--paper); }
+.cfg-stage b { max-width: 100%; overflow: hidden; color: var(--ink-2); font-size: 0.8125rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-stage small { max-width: 100%; overflow: hidden; color: var(--ink-3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-stage[data-active='true'] button { border-color: var(--ink); background: var(--paper); }
+.cfg-stage[data-active='true'] b { color: var(--ink); }
+.cfg-stage[data-filter='true'] button { background: var(--sunken); }
+.cfg-stage[data-pending='true'] b::after { content: ' ↻'; color: var(--warn); }
+.cfg-count {
+  position: absolute; top: -0.5rem; right: -0.5rem; min-width: 1.0625rem; height: 1.0625rem; padding: 0 0.25rem; border-radius: 1rem;
+  background: var(--ink); color: var(--surface); font-size: 0.625rem; font-weight: 600; line-height: 1.0625rem; text-align: center;
+}
+
+/* groups on the left, one group's settings in the middle, the selected setting's explanation on the right */
+.cfg-body { min-height: 0; display: grid; grid-template-columns: 11.5rem minmax(0, 1fr) 21rem; }
+.cfg-nav { display: flex; flex-direction: column; gap: 0.125rem; min-height: 0; overflow: auto; padding: 1rem 0.75rem; border-right: 1px solid var(--line); }
+.cfg-nav button {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.75rem;
+  border: 0; border-radius: 0.4375rem; background: transparent; color: var(--ink-2); font-size: 0.8125rem; font-weight: 500; text-align: left;
+}
+.cfg-nav button:hover { border: 0; background: var(--paper); color: var(--ink); }
+.cfg-nav button[aria-current='true'] { background: var(--sunken); color: var(--ink); font-weight: 600; }
+.cfg-nav-count {
+  min-width: 1.0625rem; height: 1.0625rem; padding: 0 0.25rem; border-radius: 1rem; background: var(--ink); color: var(--surface);
+  font-size: 0.625rem; font-style: normal; font-weight: 600; line-height: 1.0625rem; text-align: center;
+}
+.cfg-main { min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 1.25rem 1.75rem 1.5rem; }
+.cfg-group { max-width: 38rem; }
+.cfg-group header { margin-bottom: 0.75rem; }
+.cfg-group h3 { color: var(--ink); font-size: 0.9375rem; font-weight: 600; }
+.cfg-group header p { margin-top: 0.25rem; color: var(--ink-3); font-size: 0.75rem; line-height: 1.55; }
+.cfg-sub { margin: 1rem 0 0.25rem; color: var(--ink-3); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.03em; }
+.cfg-row {
+  display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr); align-items: center; gap: 1rem; min-height: 2.75rem;
+  margin: 0 -0.625rem; padding: 0 0.625rem; border-radius: 0.4375rem;
+}
+.cfg-row + .cfg-row { box-shadow: inset 0 1px 0 var(--line); }
+.cfg-row:hover { background: var(--paper); }
+.cfg-row[data-selected='true'] { background: var(--sunken); box-shadow: none; }
+.cfg-row[data-selected='true'] + .cfg-row { box-shadow: none; }
+.cfg-name {
+  display: flex; align-items: center; justify-content: flex-start; gap: 0.375rem; width: 100%; min-width: 0; min-height: 2.75rem;
+  padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink-2); font-size: 0.8125rem; font-weight: 500;
+  text-align: left;
+}
+.cfg-name:hover { border: 0; background: transparent; color: var(--ink); }
+.cfg-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-row[data-selected='true'] .cfg-name { color: var(--ink); }
+.cfg-dot { display: none; flex: none; width: 0.3125rem; height: 0.3125rem; border-radius: 50%; background: var(--ink); }
+.cfg-row[data-dirty='true'] .cfg-dot { display: inline-block; }
+.cfg-tag { display: none; padding: 0 0.375rem; border-radius: 1rem; background: var(--warn-soft); color: var(--warn); font-size: 0.625rem; font-style: normal; line-height: 1.125rem; }
+.cfg-row[data-pending='true'] .cfg-tag { display: inline-block; }
+.cfg-control { display: flex; justify-content: flex-end; min-width: 0; }
+.cfg-seg { flex-wrap: wrap; justify-content: flex-end; }
+.cfg-seg button { min-height: 1.625rem; padding: 0 0.625rem; font-size: 0.75rem; white-space: nowrap; }
+.cfg-range { flex: 1; display: grid; grid-template-columns: minmax(3rem, 1fr) auto; align-items: center; gap: 0.75rem; max-width: 17rem; }
+.cfg-range .range {
+  --band: linear-gradient(90deg, #4c7cf0 0%, #2fb3b0 45%, #8cc152 70%, #f0a33a 100%);
+}
+.cfg-range .range::-webkit-slider-runnable-track {
+  height: 0.3125rem; border-radius: 1rem;
+  background: var(--band) 0 0 / var(--fill) 100% no-repeat, var(--sunken);  /* the whole band inside the filled part */
+}
+.cfg-range .range::-webkit-slider-thumb { margin-top: -0.1875rem; }
+.cfg-range .range::-moz-range-track { height: 0.3125rem; border-radius: 1rem; background: var(--sunken); }
+.cfg-range .range::-moz-range-progress { height: 0.3125rem; border-radius: 1rem; background: var(--band); }
+.cfg-range output { min-width: 3.25rem; color: var(--ink-2); font-size: 0.75rem; text-align: right; white-space: nowrap; }
+input.cfg-switch {
+  appearance: none; flex: none; width: 1.875rem; min-width: 0; height: 1.0625rem; min-height: 0; margin: 0; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: 1rem; background: var(--line); position: relative; cursor: pointer;
+}
+input.cfg-switch::before {
+  content: ''; position: absolute; inset: 0.125rem auto 0.125rem 0.125rem; aspect-ratio: 1;
+  border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px #1b1f2433;
+}
+input.cfg-switch:checked { background: var(--ink); border-color: var(--ink); }
+input.cfg-switch:checked::before { left: auto; right: 0.125rem; }
+input.cfg-switch:disabled { opacity: .45; cursor: default; }
+.cfg-local .record-row { max-width: 38rem; }
+.cfg-detail { min-height: 0; overflow: auto; padding: 1.25rem 1.5rem 1.5rem; border-left: 1px solid var(--line); background: var(--paper); }
+.cfg-detail h3 { color: var(--ink); font-size: 0.9375rem; font-weight: 600; }
+.cfg-meta { display: flex; flex-wrap: wrap; gap: 0.125rem 0.75rem; margin: 0.375rem 0 0.875rem; color: var(--ink-3); font-size: 0.75rem; }
+.cfg-apply[data-apply='bridge'] { color: var(--warn); }
+.cfg-intro { color: var(--ink-2); font-size: 0.8125rem; line-height: 1.65; }
+.cfg-effect { margin-top: 0.75rem; color: var(--ink); font-size: 0.8125rem; line-height: 1.65; }
+.cfg-effect b { font-weight: 600; }
+.cfg-note { margin-top: 0.75rem; color: var(--warn); font-size: 0.75rem; line-height: 1.55; }
+.cfg-note.quiet { color: var(--ink-3); }
+.cfg-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1rem; margin-top: 1.125rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.cfg-values dt { color: var(--ink-3); font-size: 0.6875rem; }
+.cfg-values dd { margin-top: 0.125rem; color: var(--ink); font-size: 0.8125rem; }
+.cfg-values .warn dd { color: var(--warn); }
+
+/* status and actions */
+.cfg-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem;
+  padding: 0.75rem 1.5rem; border-top: 1px solid var(--line);
+}
+.cfg-status { min-width: 0; color: var(--ink-3); font-size: 0.8125rem; }
+.cfg-status[data-state='dirty'] { color: var(--ink); }
+.cfg-status[data-state='pending'] { color: var(--warn); }
+.cfg-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.375rem; }
+.cfg-actions button { white-space: nowrap; }
+
+
+/* narrower windows: the groups as a row of tabs, the explanation under the settings */
+@container cfg (width < 60rem) {
+  .cfg-body { grid-template-columns: 9.5rem minmax(0, 1fr) 17rem; }
+  .cfg-stage small { display: none; }
+}
+@container cfg (width < 46rem) {
+  .cfg-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 38%); }
+  .cfg-nav { flex-direction: row; overflow-x: auto; padding: 0.5rem 1rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  .cfg-nav button { flex: none; }
+  .cfg-detail { border-top: 1px solid var(--line); border-left: 0; }
+  .cfg-main { padding-inline: 1.25rem; }
+  .cfg-flow { padding-inline: 1rem; }
+  .cfg-stage + .cfg-stage::before { padding: 0 0.1875rem; }
+  .cfg-stage button { padding-inline: 0.5rem; }
+}

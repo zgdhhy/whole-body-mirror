@@ -106,6 +106,9 @@ class FootLockCfg:
     stance_max_width: float = 0.34  # m: at most this far (the X2 stands 0.27 wide; wider, its COM cannot get over a foot)
     stance_max_stagger: float = 0.15  # m: and at most this far ahead or behind it
     stance_tau_s: float = 0.5  # two locks outside that stance (both made in passing) ease into it
+    turn_release_deg: float = 25.0  # the body turned this far since a foot locked: it is let go and locks anew
+    unreachable: float = 0.06  # m: a lock the leg misses by this much ...
+    unreachable_s: float = 0.1  # ... for this long is let go (never fold a leg up to reach a stale lock)
     settle: bool = True  # a lock the raw foot stays away from creeps to it (a foot locked in passing)
     settle_tau_s: float = 1.0
     settle_dist: float = 0.03  # m: low-passed stance error (one foot relative to the other) that starts the creep
@@ -154,6 +157,9 @@ class _Foot:
         self.release_from = None  # leg joints at the release
         self.last_leg = None  # leg joints of the last locked frame (where a release starts)
         self.held = False  # locked last frame too (``last_leg`` is a warm start)
+        self.lock_yaw = 0.0  # the body's heading when it locked
+        self.home_yaw = 0.0  # and when it was let go (a home only counts while the body still faces that way)
+        self.miss_t = 0.0  # seconds the leg has missed its lock by more than ``unreachable``
 
 
 class FootLock:
@@ -189,6 +195,7 @@ class FootLock:
                       "gate_timeouts": 0, "single_frames": 0, "sway_cm_sum": 0.0}
         self.fwd_cm = self.side_cm = 0.0  # the balance shift last frame along / across the heading (page)
         self.pitch_deg = self.roll_deg = 0.0  # the balance tilt last frame (+ pitch: turned forward) (page)
+        self._yaw = 0.0  # the reference body's heading this frame
         self.settling = False  # ``settle``: the locks are creeping to the raw stance
         self.settled_t = 0.0
         self.stagger_cm = None  # with ``square``: the locked feet's front-to-back gap after squaring (page)
@@ -256,6 +263,7 @@ class FootLock:
         """The corrected pose (a new Pose of the same class); ``contact``: the image's (left, right) planted flags."""
         c = self.cfg
         raw_pos, raw_quat = self._fk(pose.root_pos, pose.root_quat, pose.joint_pos)
+        self._yaw = yaw_of(pose.root_quat)  # the body's heading: the person may turn on the spot
         low = raw_pos[:, 2].min()
         alpha = 1 - math.exp(-self.dt / c.speed_tau_s)
         shifted = raw_pos + self.shift  # raw feet after the current root shift: what the locks compare against
@@ -299,6 +307,7 @@ class FootLock:
             q_new, err = self._solve_leg(s, root_pos, root_quat, q, f.lock_pos, f.lock_quat)
             q[self.legs[s]] = q_new[self.legs[s]]
             f.last_leg, f.held = q[self.legs[s]].copy(), True
+            f.miss_t = f.miss_t + self.dt if err > self.cfg.unreachable else 0.0
             self.stats["ik_err_mm"] = max(self.stats["ik_err_mm"], 1000 * err)
         for s, f in enumerate(self.feet_state):
             if not f.locked:
@@ -351,6 +360,13 @@ class FootLock:
         img = None if contact is None else bool(contact[s] > 0.5)
         other = self.feet_state[1 - s]
         if f.locked:
+            # A turn on the spot (the feet pivot or shuffle, often "planted" in the image throughout), or a lock the leg
+            # no longer reaches: let go at once, the foot locks again where it stands now.
+            if self._turned(f.lock_yaw) or f.miss_t >= c.unreachable_s:
+                self.stats["turn_releases"] = self.stats.get("turn_releases", 0) + 1
+                self._release(f)
+                f.home = None  # where it stood is no home after a turn
+                return
             if not other.locked:
                 # The only standing foot: kept unless it clearly leaves the floor (the person does not hop; a kick
                 # shakes the perceived stance foot by 10 cm and more).
@@ -387,14 +403,15 @@ class FootLock:
         # A foot coming back down next to the standing one (after a kick, a raised foot) lands on its height and its
         # vertical speed alone: the image's flag lags a moving foot by 0.3-0.6 s and the 3D foot's horizontal
         # speed is noise near the floor; where it lands is its home anyway.
-        landing = (f.home is not None and other.locked and height < c.on_height + 0.01 and abs(f.vz) < c.land_vz
-                   and float(np.linalg.norm(xy - f.home[:2])) < c.home_radius)
+        home = self._home(f)
+        landing = (home is not None and other.locked and height < c.on_height + 0.01 and abs(f.vz) < c.land_vz
+                   and float(np.linalg.norm(xy - home[:2])) < c.home_radius)
         f.planted_frames = f.planted_frames + 1 if (near and slow and img is not False) or landing else 0
         if f.planted_frames < c.plant_frames:
             return
         pos = np.array([xy[0], xy[1], self.floor_z])
-        if c.home_radius > 0 and f.home is not None and np.linalg.norm(pos[:2] - f.home[:2]) < c.home_radius:
-            pos = f.home.copy()  # back where it stood (the person does not walk: a kick, a raised foot)
+        if c.home_radius > 0 and home is not None and np.linalg.norm(pos[:2] - home[:2]) < c.home_radius:
+            pos = home.copy()  # back where it stood (the person does not walk: a kick, a raised foot)
         if other.locked:
             pos = self._feasible_stance(s, pos, other)
         f.locked = True
@@ -404,6 +421,7 @@ class FootLock:
         f.land_xy = xy.copy()
         yaw = yaw_of(raw_quat[s])
         f.lock_quat = quat_mul(quat_from_yaw(yaw), self.flat[s]) if c.flat else raw_quat[s].copy()
+        f.lock_yaw, f.miss_t = self._yaw, 0.0
         f.release_left, f.gating, f.gate_t, f.swing_t, f.hip0 = 0, False, 0.0, 0.0, None
 
     def _feasible_stance(self, s, pos, other) -> np.ndarray:
@@ -411,7 +429,7 @@ class FootLock:
         moves over either foot: sideways ``stance_min_width``..``stance_max_width`` on its own side, front-to-back within
         ``stance_max_stagger`` (a lock made in passing, while the person walks in or bends, can be anywhere)."""
         c = self.cfg
-        yaw = yaw_of(other.lock_quat)
+        yaw = self._yaw  # the body's heading now: "the left foot on the left" is the body's left
         fwd, left = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
         rel = pos[:2] - other.lock_pos[:2]
         a = min(max(float(rel @ fwd), -c.stance_max_stagger), c.stance_max_stagger)
@@ -433,9 +451,18 @@ class FootLock:
             land.lock_pos = land.lock_pos + step
             land.lock_base = land.lock_base + step
 
+    def _turned(self, yaw: float) -> bool:
+        """Whether the body has turned more than ``turn_release_deg`` from ``yaw``."""
+        d = (self._yaw - yaw + math.pi) % (2 * math.pi) - math.pi
+        return abs(d) > math.radians(self.cfg.turn_release_deg)
+
+    def _home(self, f):
+        """The foot's home while the body faces as when it left it (after a turn the old spot is on another side)."""
+        return None if f.home is None or self._turned(f.home_yaw) else f.home
+
     def _release(self, f) -> None:
-        f.locked, f.planted_frames, f.gating, f.gate_t = False, 0, False, 0.0
-        f.home = f.lock_pos.copy()
+        f.locked, f.planted_frames, f.gating, f.gate_t, f.miss_t = False, 0, False, 0.0, 0.0
+        f.home, f.home_yaw = f.lock_pos.copy(), self._yaw
         f.release_left = max(1, round(self.cfg.release_s / self.dt))
         f.release_from = None  # filled with the last locked leg
         f.swing_t, f.hip0 = 0.0, None
@@ -452,7 +479,8 @@ class FootLock:
             if c.swing_gain != 1.0 and q[h] < f.hip0:  # flexion is negative hip pitch
                 g = 1 + (c.swing_gain - 1) * min(f.swing_t / max(c.swing_gain_s, 1e-6), 1.0)
                 q[h] = max(f.hip0 + g * (q[h] - f.hip0), self.lo[h])
-        retract = single and c.retract_h > 0 and f.home is not None
+        home = self._home(f)
+        retract = single and c.retract_h > 0 and home is not None
         if self.drop <= 1e-4 and not retract:
             return
         pos, quat = self._fk(root_up, root_quat, q)  # where the reference means the foot (pelvis not lowered)
@@ -460,7 +488,7 @@ class FootLock:
         target[2] = max(target[2], self.floor_z)
         if retract:
             k = min(max((pos[s, 2] - self.floor_z - c.retract_low_h) / max(c.retract_h - c.retract_low_h, 1e-3), 0.0), 1.0)
-            target[:2] = f.home[:2] + k * (pos[s, :2] - f.home[:2])
+            target[:2] = home[:2] + k * (pos[s, :2] - home[:2])
         if self.drop <= 1e-4 and np.linalg.norm(target - pos[s]) < 1e-3:
             return
         q_new, _ = self._solve_leg(s, root_pos, root_quat, q, target, quat[s])

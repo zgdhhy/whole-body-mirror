@@ -24,6 +24,8 @@ from policy_arena.core.motion import load_clip
 from policy_arena.core.reference import IncompatibleClip, LiveRefTrack, RefTrack, map_joints
 from policy_arena.core.robot import load_robot
 from policy_arena.show import bridge as wire
+from policy_arena.show import livecfg
+from policy_arena.show.link import BridgeOptions
 from policy_arena.show.session import ShowCfg, gaussian_kernel, smoothing_radius
 from policy_arena.show.stage import ShowStage, ShowStageCfg
 from test_core import JOINTS
@@ -792,3 +794,118 @@ def test_cli_show_builds_the_stage_and_the_bridge(show_workspace, monkeypatch):
     assert loaded["options"]["host"] == "127.0.0.1"
 
 
+
+
+# ---------------------------------------------------------------------- the control panel (livecfg)
+
+
+def test_livecfg_schema_is_complete():
+    stages = {s[0] for s in livecfg.STAGES}
+    groups = {g[0]: {s[0] for s in g[5]} for g in livecfg.GROUPS}
+    for item in livecfg.ITEMS:
+        assert item.stage in stages and item.apply in livecfg.APPLY
+        assert item.key in livecfg.BRIDGE_FIELDS or item.key in livecfg.SESSION_FIELDS or item.key in ("policy", "kick_assist")
+        if not item.panel:
+            continue
+        assert item.group in groups and (not groups[item.group] or item.sub in groups[item.group])
+        for text in (item.label, item.intro):
+            assert text["zh"] and text["en"]
+        assert item.check(item.default) == item.default
+        if item.kind == "bool":
+            assert set(item.effects) == {"on", "off"}
+        elif item.kind == "choice":
+            assert {str(c[0]) for c in item.choices} == set(item.effects)
+        else:
+            assert {"up", "down"} <= set(item.effects) and item.min <= item.default <= item.max
+    assert json.loads(json.dumps(livecfg.schema()))["items"]
+
+
+def test_livecfg_file_round_trip_and_bad_values(tmp_path, capsys):
+    path = tmp_path / "config" / "live.yaml"
+    assert livecfg.load(path) == livecfg.defaults()  # no file: the built-in defaults
+    values = {**livecfg.defaults(), "foot_swing_gain": 1.45, "lookahead": 20, "level": "com", "smoothing": 2,
+              "kick_assist": False, "trigger": "button", "policy": str(livecfg.ROOT / "pyproject.toml")}
+    livecfg.save(values, path)
+    text = path.read_text()
+    assert "foot_swing_gain: 1.45  # 摆动放大" in text and "policy: pyproject.toml" in text  # relative to PolicyArena
+    assert livecfg.load(path) == values
+    path.write_text(text.replace("lookahead: 20", "lookahead: 99").replace("level: com", "level: tilt") + "bogus: 1\n")
+    loaded = livecfg.load(path)
+    assert loaded["lookahead"] == 11 and loaded["level"] == "auto" and loaded["foot_swing_gain"] == 1.45
+    assert "bogus" in capsys.readouterr().err
+    # a file of the older, longer panel: retired settings dropped quietly, the lift gate read as the kick assist
+    path.write_text("version: 1\nfoot_gate: false\nfoot_square: true\nlevel_track_s: 0.5\nzone: feet\n")
+    old = livecfg.load(path)
+    assert old["kick_assist"] is False and "foot_square" not in old and "unknown" not in capsys.readouterr().err
+    with pytest.raises(ValueError):
+        livecfg.save({**values, "foot_swing_gain": 3.0}, path)
+    # the mapping onto the bridge and the session, and back
+    options = BridgeOptions(source="webcam:0", **livecfg.bridge_kwargs(values))
+    show = ShowCfg(**livecfg.show_kwargs(values))
+    assert show.foot_min_knee_deg == values["min_knee_deg"] and show.smoothing == 2.0 and options.level == "com"
+    assert (show.foot_gate, show.foot_retract_h, show.foot_home_radius) == (False, 0.0, 0.0)  # kick assist off
+    assert {k: v for k, v in livecfg.current(options, show).items() if k != "policy"} == \
+        {k: v for k, v in values.items() if k != "policy"}
+
+
+class PanelBridge(FakeBridge):
+    """FakeBridge with real options and a restart that records them."""
+
+    def __init__(self, names):
+        super().__init__(names)
+        self.options = BridgeOptions(source="webcam:0", **livecfg.bridge_kwargs(livecfg.defaults()))
+        self.restarts: list = []
+        self.busy = False
+
+    def with_options(self, **changes):
+        from dataclasses import replace
+
+        return replace(self.options, **changes)
+
+    def restart(self, options=None):
+        self.restarts.append(options)
+        self.options = options or self.options
+
+
+def test_web_config_command(show_workspace, tmp_path, monkeypatch):
+    from policy_arena.show.web import ShowController
+
+    monkeypatch.setattr(livecfg, "CONFIG_PATH", tmp_path / "live.yaml")
+    bridge = PanelBridge(["hip_l", "knee_l", "hip_r"])
+    stage = ShowStage(ShowStageCfg(show=ShowCfg(**livecfg.show_kwargs(livecfg.defaults()))), bridge=bridge)
+    stage.start(show_workspace / "show_policy")
+    c = ShowController(stage, bridge)
+    first = c.dispatch({"command": "config", "action": "schema"})
+    assert first["schema"]["items"] and first["state"]["values"]["foot_swing_gain"] == 1.3
+    # a live item: the session at once
+    state = c.dispatch({"command": "config", "action": "set", "key": "foot_swing_gain", "value": 1.5})["state"]
+    assert stage.session.cfg.foot_swing_gain == 1.5 and state["values"]["foot_swing_gain"] == 1.5 and not state["pending"]
+    c.dispatch({"command": "config", "action": "set", "key": "lookahead", "value": 3})
+    assert stage.session.K == 3
+    # a bridge item: staged, then one restart with all of them
+    c.dispatch({"command": "config", "action": "set", "key": "level", "value": "com"})
+    state = c.dispatch({"command": "config", "action": "set", "key": "trigger", "value": "button"})["state"]
+    assert state["pending"] == {"level": "com", "trigger": "button"} and not bridge.restarts
+    c.dispatch({"command": "config", "action": "set", "key": "level", "value": "auto"})  # back to what runs: unstaged
+    assert c.staged == {"trigger": "button"}
+    assert c.pending == 0  # the clock's pending steps are untouched by the panel
+    c.paused = True
+    c.clock.advance(0.1)  # paused: no step pending (was a TypeError when the panel shadowed ``pending``)
+    c.clock.request_step()
+    c.clock.advance(0.1)
+    c.dispatch({"command": "config", "action": "apply"})
+    assert len(bridge.restarts) == 1 and stage.session.cfg.trigger == "button" and stage.session.round == "idle"
+    with pytest.raises(ValueError):
+        c.dispatch({"command": "config", "action": "set", "key": "foot_swing_gain", "value": 9})
+    with pytest.raises(ValueError):
+        c.dispatch({"command": "config", "action": "set", "key": "policy", "value": "x"})
+    # save, change, revert to the saved values, then the built-in defaults
+    c.dispatch({"command": "config", "action": "save"})
+    assert livecfg.load(tmp_path / "live.yaml")["foot_swing_gain"] == 1.5
+    c.dispatch({"command": "config", "action": "set", "key": "foot_swing_gain", "value": 1.1})
+    c.dispatch({"command": "config", "action": "set", "key": "floor", "value": "calib"})
+    state = c.dispatch({"command": "config", "action": "revert"})["state"]
+    assert stage.session.cfg.foot_swing_gain == 1.5 and state["pending"] == {} and state["saved"]["lookahead"] == 3
+    state = c.dispatch({"command": "config", "action": "defaults"})["state"]
+    assert stage.session.cfg.foot_swing_gain == 1.3 and state["pending"] == {"trigger": "zone"}
+    json.dumps(c.config_state())  # the snapshot's part is plain JSON

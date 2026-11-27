@@ -74,6 +74,37 @@ function setup(patch = {}, prepare = () => {}) {
 }
 const tick = () => new Promise(setImmediate);
 
+// The control panel's schema (livecfg.schema()): a few items, one of each kind.
+function panelSchema() {
+  const T = (zh, en) => ({ zh, en });
+  const stage = (key, zh, en) => ({ key, label: T(zh, en), summary: T(zh, en) });
+  return {
+    version: 1, path: '/x/config/live.yaml',
+    stages: [stage('camera', '摄像头', 'Camera'), stage('mocap', '动捕', 'Mocap'), stage('retarget', '重定向', 'Retarget'),
+      stage('shaping', '参考整形', 'Shaping'), stage('policy', '策略', 'Policy')],
+    groups: [{ key: 'view', label: T('视角校正', 'View correction'), summary: T('摆正', 'Upright'), subs: [] },
+      { key: 'motion', label: T('运动稳定', 'Motion'), summary: T('站稳', 'Steady'), subs: [{ key: 'stand', label: T('站稳', 'Standing') }] },
+      { key: 'latency', label: T('时延与平滑', 'Latency & smoothing'), summary: T('取舍', 'Trade-off'), subs: [] }],
+    apply: { live: T('立即生效', 'Takes effect at once'), bridge: T('需要重启重定向进程', 'Restarts the retargeting process') },
+    items: [
+      { key: 'level', group: 'view', sub: '', stage: 'mocap', kind: 'choice', default: 'auto', apply: 'bridge', scope: 'all', unit: '', scale: 1,
+        zero: null, label: T('重力校准', 'Gravity levelling'), intro: T('摆正人', 'Levels the person.'),
+        effects: { auto: T('自动', 'Auto effect.'), com: T('总是', 'Always effect.'), off: T('关闭', 'Off effect.') },
+        choices: [{ value: 'auto', label: T('自动', 'Auto') }, { value: 'com', label: T('总是', 'Always') }, { value: 'off', label: T('关闭', 'Off') }] },
+      { key: 'foot_lock', group: 'motion', sub: 'stand', stage: 'shaping', kind: 'bool', default: true, apply: 'live', scope: 'all', unit: '',
+        scale: 1, zero: null, label: T('脚锁', 'Foot lock'), intro: T('锁脚', 'Locks the feet.'),
+        effects: { on: T('少迈步', 'Fewer steps.'), off: T('多迈步', 'More steps.') } },
+      { key: 'lookahead', group: 'latency', sub: '', stage: 'policy', kind: 'number', default: 11, apply: 'live', scope: 'all', unit: 'frames',
+        scale: 1, zero: T('全部', 'Full'), min: 0, max: 46, step: 1, label: T('前瞻', 'Lookahead'), intro: T('提前看', 'Frames ahead.'),
+        effects: { up: T('更稳', 'Steadier.'), down: T('更跟手', 'More responsive.'), zero: T('全部窗口', 'The whole window.') } },
+    ],
+  };
+}
+function panelState(patch = {}) {
+  const values = { level: 'auto', foot_lock: true, lookahead: 11, perception: 'mediapipe' };
+  return { values, pending: {}, saved: { ...values }, restarting: false, path: '/x/config/live.yaml', ...patch };
+}
+
 test('station calibration shows progress and opens after the service responds', async () => {
   let finish, count = 0;
   const tab = { document: { body: {} }, location: { replace(url) { tab.url = url; } } };
@@ -169,12 +200,13 @@ test('the session, mode and latency are shown', async () => {
     assert.equal(t.get('#inspector .session'), null);
     assert.equal(t.get('.session h2'), null);
     const groups = t.all('.session details');
-    assert.equal(groups.length, 5);
-    assert.ok(groups.every((group) => !group.open));
-    assert.equal(groups[0].querySelector('summary').textContent, 'Control options');
+    assert.deepEqual(groups.map((group) => group.querySelector('summary').textContent), ['Capture and retargeting', 'Pose calibration']);
+    assert.deepEqual(groups.map((group) => group.open), [true, false]);  // capture and retargeting: open by default
     groups[1].querySelector('summary').click();
-    groups[2].querySelector('summary').click();
-    assert.deepEqual(groups.map((group) => group.open), [false, true, true, false, false]);
+    assert.deepEqual(groups.map((group) => group.open), [true, true]);
+    // the left panel only chooses the source, the pose model and the overlays; every setting is in the drawer
+    assert.equal(t.all('#library input[type="range"], #library [role="switch"], #library select:not(#source-select)').length, 0);
+    for (const id of ['session-latency', 'session-balance', 'session-diagnostics']) assert.ok(t.get('#inspector #' + id));
     assert.match(t.get('#session-input').textContent, /Running · pid 4242/);
     assert.match(t.get('#session-latency').textContent, /Medium smoothing · 140 ms/);
     assert.match(t.get('#session-latency').textContent, /Smoothing modeStandard smoothing/);
@@ -184,9 +216,6 @@ test('the session, mode and latency are shown', async () => {
     assert.equal(t.get('[aria-controls="source-select-listbox"] .dropdown-label').textContent, 'Camera 0');
     assert.equal(t.get('#dock-title').textContent, 'Camera 0');
     assert.equal(t.get('[data-perception="mediapipe"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(t.get('#extra-buffer').value, '2');
-    assert.equal(t.get('#extra-buffer-value').textContent, '2 fr · 40 ms');
-    assert.equal(t.get('#smoothing').value, '2');
     assert.match(t.get('#key-metrics').textContent, /1-second reward72 %/);
     assert.equal(t.get('#selected-name').textContent, 'morphmimic_x2_all_A');
   } finally { await tick(); t.dom.window.close(); }
@@ -211,34 +240,96 @@ test('the side panel indicators grow from zero to full as each panel scrolls', a
   } finally { await tick(); t.dom.window.close(); }
 });
 
-test('the tracking controls show their values and send settings; recenter resets the robot', async () => {
-  const t = setup();
+test('the control panel: a dialog with the pipeline, items, what a change does, live and staged changes, apply and save', async () => {
+  const t = setup({ settings: panelState() });
   try {
-    assert.equal(t.get('#lookahead').max, '46');
-    assert.equal(t.get('#lookahead').value, '11');
-    assert.equal(t.get('#lookahead-value').textContent, '11 fr · 220 ms');
-    assert.equal(t.get('#lookahead').getAttribute('aria-valuetext'), '11 fr · 220 ms');
-    assert.equal(t.get('#smoothing option:checked').textContent, 'Medium smoothing');
-    assert.equal(t.get('#smoothing-value').textContent, '+140 ms');
-    assert.equal(t.get('[data-fold="controls"]').dataset.open, 'false');
-    t.get('[data-fold-toggle="controls"]').click();
-    assert.equal(t.get('[data-fold="controls"]').dataset.open, 'true');
-    const lookahead = t.get('#lookahead');
+    const open = t.get('#config-open'), dialog = t.get('#config-dialog');
+    assert.equal(open.textContent, 'Control panel');
+    assert.deepEqual(t.all('[data-tab]').map((b) => b.dataset.tab), ['charts', 'joints', 'episodes', 'events']);  // the drawer as it was
+    assert.ok(t.get('#config-badge').hidden && !dialog.open);
+    t.reply({ ok: true, schema: panelSchema(), state: panelState() });
+    open.click();
+    await tick(); await tick();
+    assert.ok(dialog.open);
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'schema' });
+    assert.deepEqual(t.all('#cfg-flow .cfg-stage b').map((b) => b.textContent), ['Camera', 'Mocap', 'Retarget', 'Shaping', 'Policy']);
+    assert.match(t.get('#cfg-st-camera').textContent, /Camera 0 · 30 fps/);
+    // the groups as a list on the left, one group shown at a time
+    assert.deepEqual(t.all('#cfg-nav [data-cfg-group]').map((b) => b.textContent),
+      ['View correction', 'Motion', 'Latency & smoothing', 'Image and recording']);
+    assert.equal(t.get('#cfg-nav [aria-current="true"]').dataset.cfgGroup, 'view');
+    assert.deepEqual(t.all('#cfg-groups .cfg-group').map((g) => g.hidden), [false, true, true]);
+    assert.ok(t.get('#cfg-record #record-camera') && t.get('#cfg-record').hidden);  // the page-only switch: its own group
+    // the first item is selected: its stage is marked in the pipeline, the detail explains it
+    assert.equal(t.get('[data-key="level"]').dataset.selected, 'true');
+    assert.equal(t.get('.cfg-stage[data-stage="mocap"]').dataset.active, 'true');
+    assert.match(t.get('#cfg-detail').textContent, /Gravity levelling.*Acts in · Mocap.*Restarts the retargeting process.*Levels the person\..*At Auto: Auto effect\./s);
+    // a number: dragging previews its effect, the release sets it (live)
+    const lookahead = t.get('#cfg-lookahead');
+    assert.equal(lookahead.value, '11');
+    assert.equal(lookahead.parentElement.querySelector('output').textContent, '11 fr · 220 ms');
+    lookahead.value = '20';
+    lookahead.dispatchEvent(new t.w.Event('input', { bubbles: true }));
+    assert.equal(t.get('.cfg-stage[data-stage="policy"]').dataset.active, 'true');
+    assert.match(t.get('#cfg-detail').textContent, /Changing to 20 fr · 400 ms \(against the saved 11 fr · 220 ms\): Higher: Steadier\./);
+    t.reply({ ok: true, state: panelState({ values: { ...panelState().values, lookahead: 20 } }) });
+    lookahead.dispatchEvent(new t.w.Event('change', { bubbles: true }));
+    await tick();
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'set', key: 'lookahead', value: 20 });
+    assert.equal(t.get('[data-key="lookahead"]').dataset.dirty, 'true');
+    assert.equal(t.get('.cfg-stage[data-stage="policy"] .cfg-count').textContent, '1');
+    assert.equal(t.get('#config-badge').textContent, '1');
+    assert.match(t.get('#cfg-status').textContent, /1 differ from the saved settings/);
+    // the full window: the slider's end
     lookahead.value = '46';
     lookahead.dispatchEvent(new t.w.Event('input', { bubbles: true }));
-    assert.equal(t.get('#lookahead-value').textContent, 'Full · 920 ms');  // the preview of a drag
+    assert.equal(lookahead.parentElement.querySelector('output').textContent, 'Full · 920 ms');
     lookahead.dispatchEvent(new t.w.Event('change', { bubbles: true }));
     await tick();
-    lookahead.value = '6';
-    lookahead.dispatchEvent(new t.w.Event('change', { bubbles: true }));
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'set', key: 'lookahead', value: 0 });
+    // a switch
+    const lock = t.get('#cfg-foot_lock');
+    lock.checked = false;
+    lock.dispatchEvent(new t.w.Event('change', { bubbles: true }));
     await tick();
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'set', key: 'foot_lock', value: false });
+    // a restart item: staged, the apply button appears
+    const staged = panelState({ pending: { level: 'com' } });
+    t.reply({ ok: true, state: staged });
+    t.get('[data-cfg="level"][data-value="\\"com\\""]').click();
+    await tick();
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'set', key: 'level', value: 'com' });
+    assert.ok(!t.get('#cfg-apply').hidden);
+    assert.equal(t.get('[data-key="level"]').dataset.pending, 'true');
+    assert.equal(t.get('.cfg-stage[data-stage="mocap"]').dataset.pending, 'true');
+    assert.match(t.get('#cfg-detail').textContent, /Staged.*Always/s);
+    assert.match(t.get('#cfg-status').textContent, /1 waiting for a restart/);
+    t.reply({ ok: true, state: panelState() });
+    t.get('#cfg-apply').click();
+    await tick();
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'apply' });
+    t.get('#cfg-save').click();
+    await tick();
+    assert.deepEqual(t.commands.at(-1), { command: 'config', action: 'save' });
+    // a stage filters the items
+    // a stage of the pipeline: its first setting, in its group
+    t.get('[data-cfg-stage="shaping"]').click();
+    assert.equal(t.get('[data-key="foot_lock"]').dataset.selected, 'true');
+    assert.equal(t.get('#cfg-nav [aria-current="true"]').dataset.cfgGroup, 'motion');
+    assert.ok(!t.get('[data-group="motion"]').hidden && t.get('[data-group="view"]').hidden);
+    t.get('[data-cfg-group="record"]').click();
+    assert.ok(!t.get('#cfg-record').hidden);
+    assert.match(t.get('#cfg-detail').textContent, /Image and recording/);
+    // closed, the page works as before: recenter from the dock and the keyboard
+    t.get('#config-dialog [data-close-dialog="config-dialog"]').click();
+    assert.ok(!dialog.open);
+    t.reply({ ok: true });
+    const before = t.commands.length;
     t.get('[data-command="recenter"]').click();
     await tick();
     t.key(t.w.document.body, 'c');
     await tick();
-    assert.deepEqual(t.commands, [
-      { command: 'settings', lookahead: 0 }, { command: 'settings', lookahead: 6 }, { command: 'recenter' }, { command: 'recenter' },
-    ]);
+    assert.deepEqual(t.commands.slice(before), [{ command: 'recenter' }, { command: 'recenter' }]);
   } finally { await tick(); t.dom.window.close(); }
 });
 
@@ -308,32 +399,13 @@ test('controls send the session commands', async () => {
     assert.equal(t.get('#source-select-listbox [aria-selected="true"] small').textContent, 'USB Camera · /dev/video0');
     t.get('#source-select-listbox [data-value="webcam:1"]').click();
     await tick();
-    t.get('#camera-options summary').click();
-    const root = t.get('#root-translation');
-    root.checked = true;
-    root.dispatchEvent(new t.w.Event('change', { bubbles: true }));
-    await tick();
-    const slider = t.get('#extra-buffer');
-    slider.value = '5';
-    slider.dispatchEvent(new t.w.Event('change', { bubbles: true }));
-    t.get('[data-fold-toggle="controls"]').click();
-    const smoothing = t.get('[aria-controls="smoothing-listbox"]');
-    t.key(smoothing, 'ArrowDown');
-    t.key(t.w.document.activeElement, 'Escape');
-    assert.equal(t.w.document.activeElement, smoothing);
-    assert.ok(t.get('#smoothing-listbox').hidden);
-    t.key(smoothing, 'ArrowDown');
-    t.key(t.w.document.activeElement, 'End');
-    t.key(t.w.document.activeElement, 'Enter');
-    await tick();
     t.key(t.w.document.body, 'h');
     t.key(t.w.document.body, 'r');
     t.key(t.w.document.body, 'g');
     await tick();
     assert.deepEqual(t.commands, [
       { command: 'camera' }, { command: 'play' },
-      { command: 'bridge', perception: 'pear' }, { command: 'bridge', source: 'webcam:1' }, { command: 'bridge', root_translation: true },
-      { command: 'settings', extra_buffer: 5 }, { command: 'settings', smoothing: 3 }, { command: 'ghost' },
+      { command: 'bridge', perception: 'pear' }, { command: 'bridge', source: 'webcam:1' }, { command: 'ghost' },
     ]);
   } finally { await tick(); t.dom.window.close(); }
 });
@@ -371,7 +443,8 @@ test('camera messages are parsed; overlay toggles are remembered', async () => {
   const t = setup();
   try {
     const toggles = t.get('#camera-box + .overlay-toggles');
-    assert.equal(toggles.querySelectorAll('input').length, 3);
+    assert.equal(toggles.querySelectorAll('input').length, 2);
+    assert.equal(t.get('#overlay-status'), null);  // the tracking badge has no switch: always shown
     assert.equal(toggles.closest('details'), null);
     const boxes = [], transforms = [], joints = [];
     t.get('#camera').getContext = () => ({
@@ -406,10 +479,6 @@ test('camera messages are parsed; overlay toggles are remembered', async () => {
     assert.equal(joints.length, 33);
     assert.equal(t.w.LiveShow.overlay.person, false);
     assert.equal(t.w.localStorage.getItem('live-show-overlay-person'), 'off');
-    const status = t.get('#overlay-status');
-    status.checked = false;
-    status.dispatchEvent(new t.w.Event('change', { bubbles: true }));
-    assert.equal(t.w.document.body.dataset.overlayStatus, 'off');
   } finally { await tick(); t.dom.window.close(); }
 });
 
@@ -446,10 +515,7 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
   });
   try {
     const option = t.get('#record-camera'), indicator = t.get('#recording-indicator');
-    const options = t.get('#camera-options');
-    const summary = options.querySelector('summary');
-    assert.ok(options.contains(option) && options.contains(t.get('#root-translation')));
-    summary.click();
+    assert.ok(t.get('#config-dialog').contains(option) && !t.get('#library').contains(option));
     const round = { trigger: 'button', state: 'idle' };
     t.update({ session: { ...t.state.session, round } });
     const camera = t.sockets.find((s) => s.url.endsWith('/api/camera'));
@@ -463,8 +529,7 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
     t.update({ session: { ...t.state.session, round: { ...round, state: 'running' } } });
     assert.equal(recorders.length, 1);
     assert.ok(!indicator.hidden);
-    summary.click();
-    assert.equal(options.open, false);
+    assert.ok(!t.get('#config-dialog').open);  // the panel with the switch closed: the recording goes on
     assert.equal(recorders[0].state, 'recording');
     t.get('#play').click();
     await tick();
@@ -485,7 +550,7 @@ test('camera recording is opt-in and saves a separate timestamped clip on pause 
     await tick();
     assert.equal(uploads.length, 2);
     assert.ok(indicator.hidden);
-    summary.click();
+    t.get('#config-open').click();
     assert.ok(!t.get('#record-retry').hidden);
     t.get('#record-retry').click();
     await tick();
@@ -506,10 +571,9 @@ test('the language switches to Chinese', async () => {
     t.get('[data-language="zh"]').click();
     assert.equal(t.get('h1').textContent, '实时演示');
     assert.equal(t.get('#mode-pill').textContent, '实时跟踪');
-    assert.equal(t.get('#camera-options summary').textContent, '控制选项');
-    assert.equal(t.get('[data-i18n="root_translation"]').textContent, '解锁根节点');
+    assert.equal(t.get('[data-i18n="config_tab"]').textContent, '控制面板');
     assert.equal(t.get('[data-i18n="record_camera"]').textContent, '摄像头录制');
-    assert.equal(t.get('[data-i18n="session_input"]').textContent, '输入与重定向');
+    assert.equal(t.get('[data-i18n="session_input"]').textContent, '采集与重定向');
     assert.match(t.get('#session-latency').textContent, /中度平滑/);
     assert.equal(t.get('#dock-title').textContent, '摄像头 0');
     assert.match(t.get('#events').textContent, /跟踪目标丢失，保持最后姿态/);
