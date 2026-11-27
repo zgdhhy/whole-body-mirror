@@ -3,7 +3,8 @@ pose capture and the warm-up (the page's 热身: the robot simply follows the pe
 
 The robot only follows the person during a round (the session's ``button`` trigger): a game, a capture or a warm-up
 starts one (the robot back on its stand at the centre, entering the stream when it sees the person) and ends it.
-Between rounds it stands still. A warm-up runs ``MOCAP_S`` seconds of the stage's clock (it stops with a paused page
+Between rounds it stands still. A warm-up runs the show's round length (livecfg ``round_s``, read again at every
+start: the length set and saved on the show's page; 0: until stopped) on the stage's clock (it stops with a paused page
 too); paused, the robot stops following and the clock holds; resumed, it follows again (from the centre). A game or a
 capture started meanwhile takes the round over. (The warm-up is called mocap in the code and on the wire.)
 
@@ -27,7 +28,7 @@ from policy_arena.show.session import NO_ACTOR
 from policy_arena.show.stage import ShowStage, ShowStageCfg
 from policy_arena.split import drive
 
-MOCAP_S = 60.0  # a warm-up's length (s)
+MOCAP_S = 60.0  # a warm-up's length (s) when the shared settings cannot be read
 MOCAP_STATES = ("idle", "running", "paused")
 AUTO_STAND_S = 1.5  # in the zone on both feet this long in all starts a warm-up (auto start)
 AUTO_GAP_S = 0.5  # a break this short does not restart the count
@@ -52,7 +53,9 @@ class PlayStage(ShowStage):
         self.game = Game(self)
         self.capture = Capture(self)
         self.mocap_state = "idle"  # the warm-up: idle | running | paused
-        self.mocap_left = MOCAP_S  # its clock (s)
+        self.mocap_total = self.mocap_duration()  # this warm-up's length (s; 0: until stopped)
+        self.mocap_left = self.mocap_total  # its clock (s)
+        self.mocap_elapsed = 0.0
         self.mocap_last: str | None = None  # how the last one ended (time | stopped | ...)
         self.mocaps = 0  # warm-ups started (the page's recording key)
         self.knock: dict | None = None  # knocked back by a shattered wall: {until, hold, reason}
@@ -112,10 +115,11 @@ class PlayStage(ShowStage):
                 self.game.stop()
             if self.capture.state == "recording":
                 self.capture.stop()
-            self.mocap_left = MOCAP_S
+            self.mocap_total = self.mocap_duration()
+            self.mocap_left, self.mocap_elapsed = self.mocap_total, 0.0
             self.mocap_last = None
             self.mocaps += 1
-            self.log(f"warm-up {self.mocaps} started: {MOCAP_S:g} s", "info")
+            self.log(f"warm-up {self.mocaps} started: " + (f"{self.mocap_total:g} s" if self.mocap_total > 0 else "until stopped"), "info")
         else:
             self.log("warm-up resumed", "info")
         self.begin_round("mocap")
@@ -134,13 +138,33 @@ class PlayStage(ShowStage):
             self.end_round(f"warm-up {reason}")
             self._mocap_end(reason)
 
+    _round_cache: tuple = (None, MOCAP_S)
+
+    def mocap_duration(self) -> float:
+        """The show's round length (livecfg ``round_s``, the shared settings file; 0: until stopped), read again when
+        the file changed."""
+        from policy_arena.show import livecfg
+
+        try:
+            stamp = livecfg.CONFIG_PATH.stat().st_mtime if livecfg.CONFIG_PATH.is_file() else 0.0
+        except OSError:
+            stamp = None
+        if stamp is None or stamp != PlayStage._round_cache[0]:
+            try:
+                PlayStage._round_cache = (stamp, max(0.0, float(livecfg.load()["round_s"])))
+            except Exception:  # noqa: BLE001 (the warm-up must start whatever the file holds)
+                PlayStage._round_cache = (stamp, MOCAP_S)
+        return PlayStage._round_cache[1]
+
     def _mocap_end(self, reason: str) -> None:
         self.mocap_state, self.mocap_last = "idle", reason
-        self.mocap_left = MOCAP_S
+        self.mocap_total = self.mocap_duration()
+        self.mocap_left, self.mocap_elapsed = self.mocap_total, 0.0
         self.log(f"warm-up over: {reason}", "info")
 
     def mocap_snapshot(self) -> dict:
-        return {"state": self.mocap_state, "on": self.mocap, "left": round(max(0.0, self.mocap_left), 2), "duration": MOCAP_S,
+        return {"state": self.mocap_state, "on": self.mocap, "left": round(max(0.0, self.mocap_left), 2), "duration": self.mocap_total,
+                "elapsed": round(self.mocap_elapsed, 2),
                 "serial": self.mocaps, "last": self.mocap_last, "auto": self.auto_snapshot()}
 
     # ------------------------------------------------------------------ the warm-up's auto start
@@ -320,6 +344,7 @@ class PlayStage(ShowStage):
             self.game.tick(a.control_dt)
             if self.mocap_state == "running":
                 self.mocap_left -= a.control_dt
-                if self.mocap_left <= 0:
+                self.mocap_elapsed += a.control_dt
+                if self.mocap_total > 0 and self.mocap_left <= 0:
                     self.mocap_stop("time")
             self._auto_tick()

@@ -25,6 +25,7 @@ def play_stage(show_workspace, tmp_path):  # noqa: F811
     bridge = FakeBridge(["hip_l", "knee_l", "hip_r"])
     cfg = ShowStageCfg(show=ShowCfg(smoothing=0.0, entry_blend_s=0.1, trigger="button", round_s=0.0))
     stage = PlayStage(cfg, HoleStore(tmp_path / "holes"), bridge=bridge)
+    stage.mocap_duration = lambda: 60.0  # not the machine's shared settings
     stage.start(show_workspace / "show_policy")
     stage.session.now = lambda: stage.time
     return stage, bridge
@@ -175,3 +176,30 @@ def test_warmup_auto_start(play_stage):
     bridge.zone = {"calibrated": False, "error": "no zone file"}
     stage.mocap_stop()
     assert stage.auto_snapshot() == {"state": "unavailable", "reason": "no zone file"}
+
+
+
+def test_warmup_takes_the_shows_round_length(play_stage, tmp_path, monkeypatch):
+    """The warm-up's length is the show's round length in the shared settings (read again when the file changed);
+    0 there: until stopped, the clock counting up."""
+    from policy_arena.play.stage import PlayStage
+    from policy_arena.show import livecfg
+
+    stage, bridge = play_stage
+    del stage.mocap_duration  # the real one
+    cfg = tmp_path / "live.yaml"
+    monkeypatch.setattr(livecfg, "CONFIG_PATH", cfg)
+    PlayStage._round_cache = (None, 0.0)
+    cfg.write_text("version: 1\nround_s: 45\n")
+    stage.mocap_start()
+    assert stage.mocap_total == 45 and stage.mocap_snapshot()["duration"] == 45
+    stage.mocap_stop()
+    import os
+    cfg.write_text("version: 1\nround_s: 0\n")
+    os.utime(cfg, (1, 1))  # surely another stamp
+    stage.mocap_start()
+    bridge.push([0.1, 0.2, 0.1], count=30)
+    for _ in range(int(2.0 / stage.agent.control_dt)):
+        stage.step()
+    snap = stage.mocap_snapshot()
+    assert stage.mocap_state == "running" and snap["duration"] == 0 and snap["elapsed"] > 1.5  # no time limit

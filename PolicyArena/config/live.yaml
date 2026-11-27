@@ -15,7 +15,7 @@ heading: camera  # 朝向归零
 
 # 运动稳定 / Motion
 foot_lock: true  # 脚锁
-min_knee_deg: 15  # 最小屈膝
+min_knee_deg: 15  # 站立屈膝
 symmetric: true  # 对称推理
 root_translation: false  # 跟随走动
 kick_assist: true  # 踢腿辅助
@@ -29,6 +29,6 @@ extra_buffer: 0  # 抗抖缓冲
 
 # 演出流程与安全 / Show flow & safety
 trigger: zone  # 回合触发
-round_s: 80  # 回合时长
+round_s: 60  # 回合时长
 lost_stand_s: 1  # 丢人回站姿
 zone: "off"  # 区域守卫

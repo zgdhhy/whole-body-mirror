@@ -790,12 +790,13 @@
       meter = wallsMeter(g);
     } else if (ui.tab === 'mocap') {
       const m = state.mocap || { state: 'idle', left: 60, duration: 60 };
-      title = (m.state === 'paused' ? '已暂停 ' : '') + timeLeft(m.state === 'idle' ? m.duration : m.left);  // the clock says it all
+      const unlimited = !(m.duration > 0);  // the show's round length 0: until stopped, the clock counts up
+      title = (m.state === 'paused' ? '已暂停 ' : '') + (unlimited ? timeLeft(m.elapsed || 0) : timeLeft(m.state === 'idle' ? m.duration : m.left));
       label = m.state === 'running' ? '暂停' : m.state === 'paused' ? '继续' : '开始';
       kind = m.state === 'running' ? 'pause' : 'start';
-      ring = m.state === 'idle' ? null : 1 - m.left / m.duration;
+      ring = m.state === 'idle' || unlimited ? null : 1 - m.left / m.duration;
       live = m.state === 'running';
-      ticks = { n: Math.round(m.duration), p: ring || 0, head: m.state !== 'idle' };
+      ticks = unlimited ? null : { n: m.duration <= 120 ? Math.round(m.duration) : Math.ceil(m.duration / 10), p: ring || 0, head: m.state !== 'idle' };  // a tick a second (ten, when long)
       if (m.state === 'idle' && ui.mocapAuto) {  // the auto start: what it waits for, the standing still as the ring
         const auto = m.auto || { state: 'off' };
         if (auto.state === 'steady') {
