@@ -67,6 +67,10 @@ class PlayStage(ShowStage):
         self.knock = None  # a new round: no longer flying (the session puts the robot back on its stand)
         if source != "mocap" and self.mocap:  # a game or a capture takes the round over
             self._mocap_end("taken over")
+        # The warm-up looks at the robot from the front: mirrored, the person's right hand is the robot's left (as in
+        # a mirror). A game and a capture look from behind and must not mirror: a hole is cut for the person's own
+        # right and left.
+        s.set_mirror(source == "mocap")
         s.start(source)
 
     def end_round(self, reason: str) -> None:

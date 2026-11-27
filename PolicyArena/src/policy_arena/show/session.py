@@ -41,6 +41,7 @@ tells a paused stage from a running one.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 from collections import deque
@@ -68,6 +69,74 @@ CATCH_UP_FRAMES = 3  # more than extra + this behind: play two frames per step
 PAUSE_RESYNC_S = 0.5
 TRIM_SETTLE_S, TRIM_TAU_S, TRIM_MAX_DEG = 1.0, 2.0, 5.0  # stand trim: settle first, time constant, bound  # a wall-clock gap this long between steps (pause, stall): re-enter the stream
 GHOST_EASE_S = 0.5  # time constant of the ghost following the robot (without root translation)
+
+
+# ------------------------------------------------------------------ left-right mirror (the play page's warm-up)
+
+FLIP_Y = np.array([1.0, -1.0, 1.0])  # a position or velocity under the reflection y -> -y
+FLIP_AXIAL = np.array([-1.0, 1.0, -1.0])  # an axial vector (angular velocity) under the same reflection
+FLIP_QUAT = np.array([1.0, -1.0, 1.0, -1.0])  # a wxyz rotation R -> M R M (M = diag(1, -1, 1))
+
+
+def side_partner(name: str) -> str:
+    """The joint on the other side (``left_*`` <-> ``right_*``); a joint on the body's middle is its own partner."""
+    if name.startswith("left_"):
+        return "right_" + name[len("left_"):]
+    if name.startswith("right_"):
+        return "left_" + name[len("right_"):]
+    return name
+
+
+def mirror_map(robot, names) -> tuple[np.ndarray, np.ndarray]:
+    """For the stream's joints ``names``: the column of each joint's partner on the other side and the sign its angle
+    takes in the mirror image (the reflection through the body's sagittal plane, y -> -y).
+
+    The reflection M turns a rotation by t about the axis a into one by -t about M a: a hinge about the body's y axis
+    (pitch, knee, elbow: M a = -a) keeps its angle, one about x or z (roll, yaw) changes sign. That holds when the two
+    sides are built alike: every partner exists, with the same principal axis (checked here, ValueError otherwise).
+    On X2 Ultra (this robot's model and x2ultra's x2_ultra.xml) the forward kinematics of 200 random poses over the
+    full joint ranges give the mirrored pose's bodies as the reflected partner bodies to within 3.3 mm, which is the
+    model's own left-right asymmetry (wrist and elbow offsets, 2.5 mm at the zero pose)."""
+    names = list(names)
+    if not any(n.startswith(("left_", "right_")) for n in names):  # sides named otherwise: nothing would be swapped
+        raise ValueError("the stream has no left_* / right_* joints")
+    col = {n: i for i, n in enumerate(names)}
+    ids = dict(zip(robot.joint_names, robot.joint_ids))
+    hinge = int(mujoco.mjtJoint.mjJNT_HINGE)
+    perm, sign = [], []
+    for n in names:
+        p = side_partner(n)
+        if p not in col:
+            raise ValueError(f"joint {n!r} has no partner {p!r} in the stream")
+        if n not in ids or p not in ids:
+            raise ValueError(f"joint {n!r} or {p!r} is not a joint of robot {robot.name}")
+        if int(robot.model.jnt_type[ids[n]]) != hinge or int(robot.model.jnt_type[ids[p]]) != hinge:
+            raise ValueError(f"joint {n!r} or {p!r} is not a hinge")
+        a, b = robot.model.jnt_axis[ids[n]], robot.model.jnt_axis[ids[p]]
+        k = int(np.argmax(np.abs(a)))
+        if abs(abs(a[k]) - 1.0) > 1e-6 or np.abs(a - b).max() > 1e-6:
+            raise ValueError(f"joint {n!r}: axis {a} (partner {p!r}: {b}) is not one shared principal axis")
+        perm.append(col[p])
+        sign.append(1.0 if k == 1 else -1.0)
+    return np.array(perm, dtype=int), np.array(sign)
+
+
+def mirror_frame(frame, perm: np.ndarray, sign: np.ndarray):
+    """A stream frame mirrored left-right (``mirror_map``): the partner joints' angles with their signs, the root
+    reflected through the world's x-z plane (any vertical plane would do: the heading alignment absorbs the
+    difference), the image's foot contact flags (left, right) swapped. Applying it twice gives the frame back."""
+    contact = getattr(frame, "contact", None)
+    extra = {} if contact is None else {"contact": np.asarray(contact)[::-1].copy()}
+    return dataclasses.replace(
+        frame,
+        joint_pos=sign * np.asarray(frame.joint_pos, dtype=np.float64)[perm],
+        joint_vel=sign * np.asarray(frame.joint_vel, dtype=np.float64)[perm],
+        root_pos_w=np.asarray(frame.root_pos_w, dtype=np.float64) * FLIP_Y,
+        root_quat_w=np.asarray(frame.root_quat_w, dtype=np.float64) * FLIP_QUAT,
+        root_lin_vel_w=np.asarray(frame.root_lin_vel_w, dtype=np.float64) * FLIP_Y,
+        root_ang_vel_w=np.asarray(frame.root_ang_vel_w, dtype=np.float64) * FLIP_AXIAL,
+        **extra,
+    )
 
 
 SMOOTHING = (0.0, 1.0, 2.0, 3.0)  # the smoothing levels offered (Gaussian sigma, frames)
@@ -195,6 +264,10 @@ class ShowSession:
         self._buf: dict[int, object] = {}
         self._generation = None
         self._joint_map = None
+        # Left-right mirror of the stream (set_mirror; the play page's warm-up): on, and the stream's (perm, sign)
+        # (mirror_map; None: not built yet, or the stream's joints cannot be mirrored: then frames pass unmirrored).
+        self.mirror = False
+        self._mirror_map: tuple[np.ndarray, np.ndarray] | None = None
         self._align: tuple[float, np.ndarray, np.ndarray] | None = None  # (yaw, person origin xy, robot origin xy)
         self._epoch: int | None = None
         self._head: Pose | None = None  # the last appended frame
@@ -494,6 +567,7 @@ class ShowSession:
             self._pending.clear()  # their frames are gone: they stay as appended
             self._buf.clear()
             self._joint_map = None
+            self._mirror_map = None
             self.newest = None
             if self.mode in ("entering", "live"):
                 self._go_stand("the bridge restarted")
@@ -504,6 +578,12 @@ class ShowSession:
             self.newest = frame.seq if self.newest is None else max(self.newest, frame.seq)
         if self._joint_map is None and b.hello:
             self._joint_map = map_joints(self.robot, list(b.hello["joint_names"]), "the x2ultra stream")
+            try:
+                self._mirror_map = mirror_map(self.robot, b.hello["joint_names"])
+            except ValueError as e:
+                self._mirror_map = None
+                if self.mirror:
+                    self.stage.log(f"left-right mirror unavailable, following unmirrored: {e}", "warning")
         if self.played is not None:  # forget what was played (and re-smoothed)
             keep = smoothing_radius(self.cfg.smoothing) + 5
             oldest = min(self.played, self._pending[0].seq) if self._pending else self.played
@@ -608,11 +688,32 @@ class ShowSession:
         return Sample(q1, (q2 - q0) / dt2, p1, r1, (p2 - p0) / dt2, rotvec(quat_mul(r2, quat_conj(r0))) / dt2)
 
     def _frame(self, seq: int):
-        """The frame of ``seq``, or the nearest earlier one buffered (a dropped frame holds its predecessor)."""
+        """The frame of ``seq``, or the nearest earlier one buffered (a dropped frame holds its predecessor); mirrored
+        left-right when ``mirror`` is on (every reader of the stream's poses goes through here: smoothing, entry and
+        heading alignment, the foot lock's contact flags, the preview's re-smoothing)."""
         if seq in self._buf:
-            return self._buf[seq]
-        earlier = max((s for s in self._buf if s <= seq), default=None)
-        return None if earlier is None else self._buf[earlier]
+            entry = self._buf[seq]
+        else:
+            earlier = max((s for s in self._buf if s <= seq), default=None)
+            entry = None if earlier is None else self._buf[earlier]
+        if entry is None or not self.mirror or self._mirror_map is None:
+            return entry
+        return mirror_frame(entry[0], *self._mirror_map), entry[1]
+
+    def set_mirror(self, on: bool) -> None:
+        """Mirror the stream left-right (the play page's warm-up: the robot faces the person, the person's right hand
+        is the robot's left) or not. A change while following goes back to the stand first and re-enters the stream:
+        the heading alignment, the foot locks and the smoothing window belong to one side."""
+        on = bool(on)
+        if on == self.mirror:
+            return
+        if self.mode in ("entering", "live"):
+            self._go_stand(f"left-right mirror {'on' if on else 'off'}")
+        self.mirror = on
+        if on and self._joint_map is not None and self._mirror_map is None:
+            self.stage.log("left-right mirror unavailable for this stream's joints: following unmirrored", "warning")
+        else:
+            self.stage.log(f"left-right mirror {'on' if on else 'off'}", "info")
 
     def _live_pose(self, frame, align=None) -> Pose:
         idx, fill = self._joint_map
