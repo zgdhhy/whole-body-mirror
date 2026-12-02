@@ -6,7 +6,7 @@
   const kit = window.ArenaKit;
   const { $, $$, escapeHTML, text, html, notify, request, rootScale, niceStep, stickyRange, cssColor } = kit;
   const translations = {  // shared strings come from ArenaKit.translations
-    brand: ['实时演示', 'Live Show'], export: ['导出诊断', 'Export diagnostics'], help: ['键盘与相机', 'Keyboard and camera'],
+    brand: ['实时演示', 'Live Show'], help: ['键盘与相机', 'Keyboard and camera'],
     toggle_camera: ['摄像头', 'Camera'], camera_head: ['摄像头', 'Camera'], camera_image: ['摄像头画面', 'Camera image'],
     camera_and_session: ['摄像头与会话状态', 'Camera and session status'], inspector_details: ['策略诊断', 'Policy diagnostics'],
     no_camera: ['没有画面', 'No image'], overlay: ['画面叠加', 'Camera overlays'], person: ['人体识别', 'Person'],
@@ -26,8 +26,8 @@
     session: ['采集、动捕与重定向状态', 'Capture, mocap and retargeting status'], shaping_head: ['参考整形', 'Reference shaping'],
     session_input: ['采集与重定向', 'Capture and retargeting'], session_latency: ['跟踪时延', 'Tracking latency'],
     config_tab: ['控制面板', 'Control panel'], config_open_title: ['查看和调整实时管线的配置', 'See and tune the live pipeline\'s settings'],
-    config_summary: ['实时管线的配置。选中一项查看它做什么、修改后有什么效果；保存后 arena show 与 arena play 都以它启动。',
-      'The live pipeline\'s settings. Pick one for what it does and what a change does; once saved, arena show and arena play start with them.'], cfg_pipeline: ['实时管线', 'Live pipeline'], cfg_loading: ['正在读取配置…', 'Reading the settings…'],
+    config_summary: ['实时管线配置。保存后 arena show 与 arena play 都以它启动。',
+      'The live pipeline settings; both arena show and arena play start from them once saved.'], cfg_pipeline: ['实时管线', 'Live pipeline'], cfg_loading: ['正在读取配置…', 'Reading the settings…'],
     cfg_unavailable: ['配置暂不可用：{m}', 'Settings unavailable: {m}'],
     cfg_apply: ['应用并重启', 'Apply and restart'], cfg_discard: ['放弃', 'Discard'], cfg_revert: ['恢复已保存', 'Revert to saved'],
     cfg_revert_title: ['把所有项恢复为配置文件里保存的值（需要重启的项会进入待应用）', 'Set every item back to the saved file (restart items are staged)'],
@@ -37,17 +37,17 @@
     cfg_save_title: ['写入 {path}；arena show 与 arena play 下次启动都用它', 'Writes {path}; arena show and arena play start from it'],
     cfg_status_clean: ['与已保存的配置一致', 'Same as the saved settings'], cfg_status_dirty: ['{n} 项与已保存不同', '{n} differ from the saved settings'],
     cfg_status_pending: ['{n} 项待重启应用', '{n} waiting for a restart'], cfg_status_restarting: ['重定向进程重启中…', 'Retargeting process restarting…'],
-    cfg_record: ['画面与记录', 'Image and recording'], cfg_record_summary: ['只作用于这个页面，不写入配置文件。', 'This page only; not saved in the settings.'],
+    cfg_record: ['画面与记录', 'Image and recording'], cfg_record_summary: ['仅本页面，不写入配置。', 'This page only; not saved.'],
     cfg_on: ['开', 'On'], cfg_off: ['关', 'Off'], cfg_frames: ['{n} 帧 · {ms}', '{n} fr · {ms}'], cfg_full: ['全部 · {ms}', 'Full · {ms}'],
     cfg_stage_of: ['作用于 · {stage}', 'Acts in · {stage}'], cfg_restart_short: ['需重启', 'Restart'], cfg_live_short: ['立即生效', 'Live'],
     cfg_now: ['当前', 'Now'], cfg_staged: ['待应用', 'Staged'], cfg_saved_value: ['已保存', 'Saved'], cfg_default: ['出厂默认', 'Factory default'],
     cfg_effect_of: ['设为 {v}', 'At {v}'], cfg_change_to: ['改为 {v}', 'Changing to {v}'], cfg_up: ['调大', 'Higher'], cfg_down: ['调小', 'Lower'],
-    cfg_vs_saved: ['（相对已保存的 {v}）', ' (against the saved {v})'], cfg_unsaved: ['未保存', 'Unsaved'], cfg_scope_show: ['仅 arena show，arena play 用自己的', 'arena show only; arena play keeps its own'],
-    cfg_select: ['点选一项查看介绍与修改效果', 'Pick an item for what it does and what a change does'],
+    cfg_vs_saved: ['（相对已保存的 {v}）', ' (against the saved {v})'], cfg_unsaved: ['未保存', 'Unsaved'], cfg_scope_show: ['仅 arena show', 'arena show only'],
+    cfg_select: ['点选一项查看说明', 'Pick an item for details'],
     cfg_groups: ['配置分组', 'Setting groups'], cfg_pending_tag: ['待重启', 'Restart'],
-    cfg_record_detail: ['摄像头录制把左栏的摄像头画面录成视频，回合结束或暂停时保存到 recordings/。只作用于这个页面，不写入配置文件。',
-      'Records the camera image of the left panel; a clip is saved to recordings/ when a round ends or pauses. This page only; not in the settings.'],
-    cfg_pending_note: ['修改已暂存。点击下方“应用并重启”后生效，表演会中断几秒。', 'Staged. It takes effect with "Apply and restart" below; the show pauses for a few seconds.'],
+    cfg_record_detail: ['把左栏摄像头画面录成视频，回合结束或暂停时保存到 recordings/。不写入配置。',
+      'Records the left camera image; saved to recordings/ when a round ends or pauses. Not saved in the settings.'],
+    cfg_pending_note: ['已暂存，点“应用并重启”后生效，表演会中断几秒。', 'Staged. "Apply and restart" below; the show pauses a few seconds.'],
     cfg_stage_filter: ['查看作用于这个阶段的配置', 'See the settings acting here'],
     st_policy: ['{name} · 前瞻 {ms}', '{name} · lookahead {ms}'], st_ik: ['IK {ms}', 'IK {ms}'], st_lock_off: ['脚锁关', 'Foot lock off'],
     session_calibration: ['姿态校准', 'Pose calibration'], session_diagnostics: ['运行诊断', 'Run diagnostics'],
@@ -500,7 +500,7 @@
     const unavailable = controlsUnavailable();
     $$('[data-command]').forEach((button) => { if (!button.dataset.pending) button.disabled = unavailable; });
     const bridgeBusy = !!state?.bridge?.busy;
-    ['#source-select', '#ghost', '#follow', '#export', '#bridge-retry', '#policy-select'].forEach((selector) => {
+    ['#source-select', '#ghost', '#follow', '#bridge-retry', '#policy-select'].forEach((selector) => {
       const element = $(selector);
       if (element && !element.dataset.pending) element.disabled = unavailable || (bridgeBusy && ['#source-select', '#bridge-retry'].includes(selector));
     });
@@ -761,8 +761,8 @@
         const subItems = items.filter((item) => item.sub === sub.key);
         return subItems.length ? '<h4 class="cfg-sub">' + escapeHTML(L(sub.label)) + '</h4>' + subItems.map(cfgRow).join('') : '';
       }).join('') : items.map(cfgRow).join('');
-      return '<section class="cfg-group" data-group="' + group.key + '" hidden><header><h3>' + escapeHTML(L(group.label)) + '</h3><p>' +
-        escapeHTML(L(group.summary)) + '</p></header>' + rows + '</section>';
+      return '<section class="cfg-group" data-group="' + group.key + '" hidden><header><h3>' + escapeHTML(L(group.label)) +
+        '</h3></header>' + rows + '</section>';
     }).join(''));
     const nav = [...groups.map((group) => [group.key, L(group.label)]), ['record', t('cfg_record')]];
     html('#cfg-nav', nav.map(([k, label]) => '<button type="button" data-cfg-group="' + k + '"><span>' + escapeHTML(label) +
@@ -1414,12 +1414,6 @@
   $('#fullscreen').addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement && document.body.hasAttribute('data-stage-fullscreen')) setFullscreen(false);
-  });
-  $('#export').addEventListener('click', async (event) => {
-    event.currentTarget.disabled = true;
-    try { kit.download('live-show-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json', await request('/api/report')); }
-    catch (error) { notify(error.message, 'error'); }
-    finally { updateControls(); }
   });
   $('.detail-tabs').addEventListener('keydown', (event) => {
     const tabs = $$('[data-tab]');

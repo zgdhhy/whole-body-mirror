@@ -34,21 +34,16 @@ STAGES = (
     ("shaping", "参考整形", "Shaping", "进策略前修正参考", "corrects the reference"),
     ("policy", "策略", "Policy", "跟踪参考，控制机器人", "tracks it, drives the robot"),
 )
-# (key, zh, en, zh summary, en summary, subgroups [(key, zh, en)])
+# (key, zh, en, subgroups [(key, zh, en)])
 GROUPS = (
-    ("view", "视角校正", "View correction", "把相机看到的人摆正到真实世界：相机姿态、重力方向、地面和朝向。",
-     "Put the person the camera sees upright in the world: camera pose, gravity, floor and heading.", ()),
-    ("motion", "运动稳定", "Motion", "让机器人站得稳、少迈小碎步，同时把踢腿这类动作做出来。",
-     "Keep the robot standing without small steps, and still let kicks through.",
+    ("view", "视角校正", "View correction", ()),
+    ("motion", "运动稳定", "Motion",
      (("stand", "站稳", "Standing"), ("action", "动作还原", "Moves"))),
-    ("latency", "时延与平滑", "Latency & smoothing", "稳定和跟手之间的取舍：等得越多越平稳，延迟也越大。",
-     "Steadiness against responsiveness: waiting for more frames is smoother and later.", ()),
-    ("flow", "演出流程与安全", "Show flow & safety", "什么时候开始跟随，人丢了或机器人倒了怎么办。",
-     "When following starts, and what happens when the person is lost or the robot falls.", ()),
+    ("latency", "时延与平滑", "Latency & smoothing", ()),
+    ("flow", "演出流程与安全", "Show flow & safety", ()),
 )
 APPLY = {"live": ("立即生效", "Takes effect at once"),
-         "bridge": ("需要重启重定向进程（约 5–20 秒，PEAR 要重新加载模型）",
-                    "Restarts the retargeting process (5-20 s; PEAR reloads its weights)")}
+         "bridge": ("重启重定向后生效（约 5–20 秒）", "Takes effect after a retargeting restart (5-20 s)")}
 
 
 def T(zh: str, en: str) -> dict:
@@ -124,10 +119,8 @@ def updown(up_zh, up_en, down_zh, down_en, zero_zh=None, zero_en=None) -> dict:
 ITEMS = (
     # ------------------------------------------------------------------------------------------------ view correction
     Item("camera_calib", "view", "camera", "choice", "auto", "bridge", T("相机标定", "Camera calibration"),
-         T("用现场标定文件（x2motion/calibration/camera/camera.yaml）把画面换算到真实世界：重力方向、地面、焦距和畸变。"
-           "只对现场摄像头生效，播放视频文件时不加载。",
-           "Uses the site's calibration (x2motion/calibration/camera/camera.yaml) to put the image in the world: gravity, "
-           "floor, focal length and distortion. Live cameras only; video files are never calibrated."),
+         T("用现场标定把画面换算到真实世界；只对现场摄像头生效。",
+           "Puts the image in the world with the site calibration; live cameras only."),
          {"auto": T("加载标定：人被摆正，PEAR 对偏离画面中心的人产生的倾斜也会被修正；有标定时重力校准自动关闭。",
                     "Calibrated: the person stands upright and PEAR's lean towards the image centre is undone; "
                     "gravity levelling turns itself off."),
@@ -136,9 +129,8 @@ ITEMS = (
                    "gravity levelling makes up for it.")},
          choices=(("auto", "自动", "Auto"), ("off", "关闭", "Off"))),
     Item("level", "view", "mocap", "choice", "auto", "bridge", T("重力校准", "Gravity levelling"),
-         T("人开场站定时，把整个姿态转到机器人质心落在双脚上方，补偿相机俯仰和 PEAR 自身的前倾。",
-           "When the person first stands still, the whole pose is turned until the robot's centre of mass is over "
-           "its feet: makes up for the camera's tilt and PEAR's own lean."),
+         T("人站定时把姿态转到重心落在双脚上方，补偿相机俯仰。",
+           "Turns the pose until the centre of mass is over the feet, making up for camera tilt."),
          {"auto": T("没有相机标定时打开，有标定时关闭（推荐）。", "On without a camera calibration, off with one (recommended)."),
           "com": T("总是校准：开场站定约 2 秒后锁定倾角；人开场站歪或一直在动会锁错。",
                    "Always: locks a tilt after ~2 s of standing; a person who starts crooked or moving locks a wrong one."),
@@ -163,40 +155,30 @@ ITEMS = (
          choices=(("start", "开场", "Start"), ("camera", "相机", "Camera"))),
     # --------------------------------------------------------------------------------------------- motion: standing
     Item("foot_lock", "motion", "shaping", "bool", True, "live", T("脚锁", "Foot lock"),
-         T("踩住的脚固定在落点、放平贴地，重新解腿部关节。下面的重心平衡、门控、放大、落位、前后对齐、锁位跟随和"
-           "最小屈膝都依赖它。",
-           "Planted feet stay where they landed, flat on the floor, and the legs are re-solved. The balance, gate, "
-           "swing gain, landing, squaring, settling and knee bend below all work on it."),
+         T("踩住的脚固定在落点并放平，后面的稳定项都依赖它。",
+           "Planted feet stay put and flat; the stability settings below build on it."),
          onoff("站着基本不迈步（长时间站立 25 → 2.5 步/分）。", "Hardly a step while standing (25 -> 2.5 steps/min "
                "in long holds).", "原样跟随重定向：单目把腿的前后估错，站着也会一直往前迈、漂移。",
                "Follows the retargeting as is: the legs' depth is misjudged and the robot keeps stepping forward."),
          sub="stand"),
     Item("min_knee_deg", "motion", "shaping", "number", 30.0, "live", T("站立屈膝", "Standing knee bend"),
-         T("人站直时机器人膝盖弯多少。单目会把站直的人看成膝盖弯 40° 左右，这里先减掉这个偏差（按这个人站着时的样子"
-           "自动学习），再让膝盖对准这个角度；下蹲按比站立多弯的部分保留。策略跟不住完全伸直的腿。",
-           "How far the robot's knees bend while the person stands straight. A standing person is seen with the knees "
-           "~40 deg bent: that bias is taken out (learned from how this person is seen standing) and the knees go to "
-           "this angle; a squat keeps what it bends beyond standing. The policies cannot hold straight legs."),
+         T("人站直时膝盖保持的角度；策略跟不住完全伸直的腿。",
+           "Knee bend while the person stands straight; the policies cannot hold straight legs."),
          updown("蹲得更低更稳、迈步更少，但看起来像半蹲。", "Lower and steadier with fewer steps, but looks like a "
                 "half squat.", "腿更直更像人站立，但更容易小碎步；低于 20° 明显变差。", "Straighter and more like "
                 "standing, but more small steps; clearly worse below 20 deg.", "不调整：膝盖按识别结果（站直也弯约 40°）。",
                 "No change: the knees as seen (~40 deg bent even standing straight)."),
          min=0.0, max=50.0, step=1.0, unit="°", zero=T("关闭", "Off"), sub="stand"),
     Item("symmetric", "motion", "policy", "bool", True, "live", T("对称推理", "Symmetric policy"),
-         T("每步把镜像后的观测也送进策略一次，两次动作镜像平均：策略严格左右对称。训练时没有对称约束，每个检查点都"
-           "带着自己的左右偏向（13k 站着向左倾约 2°、重心偏 4 cm，在训练环境里也一样）。",
-           "Each step the policy also sees the mirrored observation and the two actions are averaged mirrored: the "
-           "policy is exactly left-right symmetric. Trained without a symmetry term, every checkpoint has its own "
-           "lean (13k: 2 deg to the left standing, the COM 4 cm off, in the training environment too)."),
+         T("每步也推理镜像观测并镜像平均，让策略严格左右对称。",
+           "Also infers the mirrored observation and averages the two, so the policy is symmetric."),
          onoff("站正（左倾 2° → 0.03°），跟踪回报略升（0.818 → 0.834）；推理算两次。",
                "Upright (2 deg -> 0.03 deg), tracking return slightly up (0.818 -> 0.834); two inferences a step.",
                "策略原样输出，带着它学到的左右偏向。", "The policy as trained, with its learnt lean."),
          sub="stand"),
     Item("root_translation", "motion", "retarget", "bool", True, "bridge", T("跟随走动", "Follow walking"),
-         T("人在画面里走动时，机器人是否跟过去。站着做动作时两者都是原地跟随；策略看不到位置，跟随靠生成的标准步子"
-           "（先移重心再迈步），每走一对步子按机器人的位置重新瞄准。",
-           "Whether the robot goes after the person walking about. Standing, both follow in place; the policy does not "
-           "see positions, so it walks on generated steps (the weight over first), re-aimed after each pair."),
+         T("人走动时是否跟着走；原地表演时不跟。",
+           "Whether the robot follows the person walking about."),
          onoff("人走几步，机器人跟着迈过去（真实走路录像上平均相距 25 cm，原地 38 cm）；踢腿不会被当成走动。"
                "单目深度误差约 15 cm。", "A few steps of the person, and the robot steps after them (25 cm apart on "
                "average on a real walk, 38 in place); kicks are not taken for walking. ~15 cm monocular depth error.",
@@ -205,34 +187,32 @@ ITEMS = (
                "while the person stands still."), sub="stand"),
     # ------------------------------------------------------------------------------------------------ motion: moves
     Item("kick_assist", "motion", "shaping", "bool", True, "live", T("踢腿辅助", "Kick assist"),
-         T("让抬腿、踢腿这类动作做得出来：参考要抬脚时先把重心移到另一只脚上（抬脚门控），落脚时把脚收回原位垂直落下"
-           "（收腿落位），落在原位附近就锁回原位。",
-           "Lets lifts and kicks through: before a foot lifts the weight moves over the other one (lift gate); coming "
-           "down the foot is drawn back over where it stood and lands there (retraction, back home)."),
+         T("抬腿前移重心、落脚收回原位，让踢腿做得出来。",
+           "Moves the weight before a lift and lands the foot back, so kicks come through."),
          onoff("踢腿能踢起来（抬脚约为人的 1.0 倍），踢完少补步；抬脚最多晚 0.4 秒。", "Kicks come out (about the "
                "person's height) with fewer steps after; a lift starts up to 0.4 s later.", "原样跟随：看到的重心转移"
                "不完整，踢腿常变成迈步（抬脚约为人的 0.5 倍），伸直的腿落在身体前方再补步。", "As perceived: the weight "
                "shift is partial, kicks often turn into steps (about half the height) and land ahead."),
          sub="action"),
     Item("foot_swing_gain", "motion", "shaping", "number", 1.3, "live", T("摆动放大", "Swing gain"),
-         T("单脚站时摆动腿的髋屈乘以这个倍数，补偿策略只能跟到约 75% 的特点。",
-           "On one foot the swinging hip's flexion is scaled by this: the policy reaches about 75 percent of a kick."),
+         T("摆动腿的髋屈放大倍数，补偿策略只跟到约 75%。",
+           "Scales the swinging hip's flexion; the policy reaches about 75 percent."),
          updown("踢得更高；超过 1.4 容易踢过头、落脚不稳。", "Higher kicks; above 1.4 they overshoot and land unsteadily.",
                 "更忠实于参考，但机器人踢得比人低。", "Closer to the reference, but the robot kicks lower than the person.",
                 "不放大。", "No gain."),
          min=1.0, max=1.6, step=0.05, unit="×", sub="action"),
     # ---------------------------------------------------------------------------------------- latency and smoothing
     Item("lookahead", "latency", "policy", "number", 11, "live", T("前瞻", "Lookahead"),
-         T("策略提前看到的未来参考帧数（每帧 20 ms），也是机器人落后于人的主要延迟。",
-           "Future reference frames the policy previews (20 ms each); also the main delay behind the person."),
+         T("策略提前看到的未来帧数（每帧 20 ms），也是主要延迟。",
+           "Future frames the policy previews (20 ms each); the main delay behind the person."),
          updown("更稳、迈步更少，但延迟更大（20 帧比 11 帧少约 1 步/分，多 180 ms）。", "Steadier with fewer steps, "
                 "but later (20 frames: ~1 step/min fewer than 11, 180 ms more).", "更跟手，但策略预判不足，更容易小"
                 "碎步。", "More responsive, but the policy sees less ahead and steps more.", "策略的全部窗口。",
                 "The policy's whole window."),
          min=0.0, max=46.0, step=1.0, unit="frames", zero=T("全部", "Full")),
     Item("smoothing", "latency", "shaping", "choice", 1, "live", T("参考平滑", "Reference smoothing"),
-         T("对参考做居中高斯平滑去掉动捕抖动；它要等未来帧，会增加延迟。",
-           "A centred Gaussian over the reference against mocap jitter; it waits for future frames."),
+         T("用居中高斯平滑去掉动捕抖动，会增加延迟。",
+           "A centred Gaussian against mocap jitter; it adds delay."),
          {"0": T("不平滑：最跟手，抖动直接传给机器人。", "Off: most responsive, the jitter reaches the robot."),
           "1": T("轻度（+80 ms，推荐）。", "Light (+80 ms, recommended)."),
           "2": T("中度（+140 ms）：更平顺，延迟更大。", "Medium (+140 ms): smoother and later."),
@@ -246,7 +226,7 @@ ITEMS = (
                        "newest frames are noisier.")},
          choices=(("legacy", "标准", "Standard"), ("preview", "低时延", "Fast"))),
     Item("extra_buffer", "latency", "shaping", "number", 0, "live", T("抗抖缓冲", "Jitter buffer"),
-         T("在前瞻之外再多缓冲几帧，应对动捕或网络卡顿。", "Extra frames buffered beyond the lookahead, against stalls."),
+         T("在前瞻之外多缓冲几帧，应对卡顿。", "Extra frames beyond the lookahead against stalls."),
          updown("卡顿时不容易断流，但每帧多 20 ms 延迟。", "Fewer underruns in a stall, 20 ms more delay per frame.",
                 "延迟最低；卡顿时可能缓冲不足。", "Lowest delay; a stall can run the buffer dry.", "不额外缓冲。",
                 "No extra buffer."),
@@ -268,17 +248,15 @@ ITEMS = (
                 "直到按结束按钮。", "Until the stop button."),
          min=0.0, max=1200.0, step=10.0, unit="s", zero=T("不限", "No limit"), scope="show"),
     Item("lost_stand_s", "flow", "policy", "number", 1.0, "live", T("丢人回站姿", "Back to stand when lost"),
-         T("人丢失（出画、出界）多久后机器人回到站姿。", "How long the person may be lost (out of view or zone) before "
-           "the robot goes back to its stand."),
+         T("人丢失多久后回到站姿。", "How long the person may be lost before the robot goes back to its stand."),
          updown("短暂遮挡不会打断表演，但人走后机器人保持姿势更久。", "Brief occlusions do not interrupt, but the robot "
                 "holds its pose longer after the person left.", "更快回站姿更安全，但遮挡一下就会中断。",
                 "Back sooner and safer, but a brief occlusion interrupts.", "一直保持最后的姿势。",
                 "Hold the last pose."),
          min=0.0, max=5.0, step=0.5, unit="s", zero=T("保持", "Hold")),
     Item("zone", "flow", "mocap", "choice", "off", "bridge", T("区域守卫", "Zone guard"),
-         T("人走出开场位置为中心的 1 m 方框，或双脚长时间离地，就把帧标为无效，机器人回站姿（仅 PEAR）。",
-           "A person leaving the 1 m square around where they started, or off the floor too long, makes the frames "
-           "invalid and the robot goes back to its stand (PEAR only)."),
+         T("人走出开场位置 1 m 方框或双脚久离地就停止跟随（仅 PEAR）。",
+           "Leaving the 1 m square around the start, or feet off the floor too long, stops following (PEAR only)."),
          {"feet": T("出界就停止跟随；单目深度方向余量只有几厘米，可能误触发。",
                     "Stops following out of the square; depth leaves only a few cm of margin and can trip it."),
           "off": T("不判断出界（推荐）。", "No zone check (recommended).")},
@@ -455,9 +433,9 @@ def schema() -> dict:
     """What the page needs to draw the panel."""
     return {"version": VERSION, "path": str(CONFIG_PATH),
             "stages": [{"key": k, "label": T(zh, en), "summary": T(szh, sen)} for k, zh, en, szh, sen in STAGES],
-            "groups": [{"key": k, "label": T(zh, en), "summary": T(szh, sen),
+            "groups": [{"key": k, "label": T(zh, en),
                         "subs": [{"key": s, "label": T(szh2, sen2)} for s, szh2, sen2 in subs]}
-                       for k, zh, en, szh, sen, subs in GROUPS],
+                       for k, zh, en, subs in GROUPS],
             "apply": {k: T(zh, en) for k, (zh, en) in APPLY.items()},
             "items": [item.schema() for item in ITEMS if item.panel],
             "side": [{"key": item.key, "stage": item.stage, "label": item.label} for item in ITEMS if not item.panel]}

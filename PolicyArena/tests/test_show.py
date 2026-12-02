@@ -898,7 +898,7 @@ def test_cli_show_builds_the_stage_and_the_bridge(show_workspace, monkeypatch):
 
 def test_livecfg_schema_is_complete():
     stages = {s[0] for s in livecfg.STAGES}
-    groups = {g[0]: {s[0] for s in g[5]} for g in livecfg.GROUPS}
+    groups = {g[0]: {s[0] for s in g[3]} for g in livecfg.GROUPS}
     for item in livecfg.ITEMS:
         assert item.stage in stages and item.apply in livecfg.APPLY
         assert item.key in livecfg.BRIDGE_FIELDS or item.key in livecfg.SESSION_FIELDS or item.key in ("policy", "kick_assist")
