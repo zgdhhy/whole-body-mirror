@@ -3,7 +3,7 @@
 # 5 ms, floor friction 1.0 (MorphMimic's evaluation scene).
 # scene.xml and meshes/ are written by tools/export_x2_mm_scene.py from MorphMimic's env config (checked to compile
 # to the trained model). Do not edit them: re-export when MorphMimic's x2_ultra.xml or X2 actuators change.
-# The joint names, axes and body offsets equal x2ultra's x2_ultra.xml (assets/agibot-x2-ultra), so x2ultra
+# The joint names, axes and body offsets equal x2motion's x2_ultra.xml (assets/agibot-x2-ultra), so x2motion
 # references (29 joints) play here; the head joints may be missing from them (untracked_joints).
 name: agibot_x2_ultra_morphmimic
 mjcf: scene.xml

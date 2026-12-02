@@ -8,13 +8,19 @@ The served application (``ui``) provides::
     stopped                      True once the session ends (live sockets close)
     controller.dispatch(dict)    validated commands; ValueError / TypeError become 400 responses
     controller.files(path, kind, query, folder) / controller.pick(kind, folder)   server-side file selection
+    controller.native_picker(local) (optional)   whether a browser (local: on this machine) may use the native dialog
     server                       the internal viser server (its port is proxied under /scene/)
+
+Requests are only answered for Host names that cannot be rebound by a web page (DNS rebinding): IP literals,
+localhost, this machine's host name (also .local) and the name the server was bound to.
 """
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import math
+import socket
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,6 +49,62 @@ def finite(value):
     return value
 
 
+def _is_ip(name: str) -> bool:
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def host_names(bound: str | None) -> set[str]:
+    """Host names (besides IP literals) the dashboard answers to: localhost, this machine's name (also with
+    .local) and ``bound``, the --host the user gave, when it is a name."""
+    names = {'localhost'}
+    hostname = socket.gethostname().lower().rstrip('.')
+    if hostname:
+        names |= {hostname, hostname.removesuffix('.local') + '.local'}
+    bound = (bound or '').strip().lower().rstrip('.')
+    if bound and not _is_ip(bound):
+        names.add(bound)
+    return names
+
+
+def allowed_host(header: str | None, names: set[str]) -> bool:
+    """Whether a request's Host header (port ignored) is an IP literal or one of ``names``."""
+    if header is None:  # browsers always send one: no page can rebind a request without it
+        return True
+    try:
+        name = urlsplit('//' + header.strip()).hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    name = name.rstrip('.')
+    return _is_ip(name) or name in names
+
+
+def is_loopback(address: str | None) -> bool:
+    """Whether a peer address is this machine (127.0.0.0/8, ::1, IPv4-mapped loopback)."""
+    try:
+        ip = ipaddress.ip_address((address or '').split('%')[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def host_guard(names: set[str]):
+    @web.middleware
+    async def guard(request, handler):
+        if not allowed_host(request.headers.get('Host'), names):
+            raise web.HTTPForbidden(text='Unknown host name: open the dashboard by IP address or localhost, '
+                                         'or start it with --host <name> to allow that name.')
+        return await handler(request)
+    return guard
+
+
 @web.middleware
 async def errors(request, handler):
     try:
@@ -61,6 +123,7 @@ class DashboardServer:
         """``page``: the HTML served at /; ``static``: page files served at /static/<name> next to the shared
         ones (a page file of the same name wins); ``routes``: extra aiohttp routes of the page."""
         self.ui, self.host, self.port = ui, host, port
+        self.host_names = host_names(host)
         self.extra_routes = list(routes or [])
         self.page = Path(page)
         self.files = {item.name: item for item in SHARED_STATIC.iterdir() if item.is_file()}
@@ -84,7 +147,7 @@ class DashboardServer:
         self.loop = asyncio.get_running_loop()
         self.shutdown = asyncio.Event()
         self.client = ClientSession(timeout=ClientTimeout(total=60))
-        app = web.Application(middlewares=[errors], client_max_size=64 * 1024)
+        app = web.Application(middlewares=[host_guard(self.host_names), errors], client_max_size=64 * 1024)
         app.add_routes([
             web.get('/', self.index), web.get('/static/{name}', self.static),
             web.get('/api/state', self.state), web.get('/api/live', self.live),
@@ -124,8 +187,21 @@ class DashboardServer:
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={'Cache-Control': 'no-cache'})
 
+    def native_picker(self, request) -> bool:
+        """Whether this request's browser may use the native dialog (it opens on this machine's screen)."""
+        local = is_loopback(request.remote)
+        decide = getattr(self.ui.controller, 'native_picker', None)
+        return decide(local) if callable(decide) else local
+
+    def _state(self, native: bool) -> dict:
+        state = self.ui.state()
+        config = state.get('config')
+        if not native and isinstance(config, dict) and config.get('native_picker'):
+            state = {**state, 'config': {**config, 'native_picker': False}}
+        return state
+
     async def state(self, request):
-        return web.json_response(self.ui.state(), headers={'Cache-Control': 'no-store'})
+        return web.json_response(self._state(self.native_picker(request)), headers={'Cache-Control': 'no-store'})
 
     async def report(self, request):
         return web.json_response(self.ui.state(), dumps=lambda value: json.dumps(finite(value), ensure_ascii=False, allow_nan=False),
@@ -135,9 +211,10 @@ class DashboardServer:
     async def live(self, request):
         socket = web.WebSocketResponse(heartbeat=15, max_msg_size=4096)
         await socket.prepare(request)
+        native = self.native_picker(request)
         try:
             while not socket.closed and not self.ui.stopped:
-                await socket.send_json(self.ui.state())
+                await socket.send_json(self._state(native))
                 try:
                     message = await socket.receive(timeout=.25)
                     if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
@@ -163,6 +240,10 @@ class DashboardServer:
 
     async def pick(self, request):
         payload = await request.json()
+        if not isinstance(payload, dict):
+            raise TypeError('Expected a JSON object.')
+        if not self.native_picker(request):
+            raise ValueError('The native file picker opens on the server\'s screen. Use the server file browser.')
         path = await asyncio.to_thread(self.ui.controller.pick, payload.get('kind'), bool(payload.get('folder')))
         return web.json_response({'path': path})
 

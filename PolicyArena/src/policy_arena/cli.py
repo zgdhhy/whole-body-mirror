@@ -1,5 +1,5 @@
 """Run policy tracking with view, eval, info and snapshot; replay motions on robots without a policy with replay;
-drive a policy from a camera through x2ultra's real-time retargeting with show; the wall game with play.
+drive a policy from a camera through x2motion's real-time retargeting with show; the wall game with play.
 
 Provide filesystem paths for policies, robots and motion clips or directories.
 Use --policy PATH@ROBOT_PATH:VARIANT or PATH@:VARIANT to select a robot variant.
@@ -70,8 +70,9 @@ class View:
     fall_tilt: float | None = None
     """override the robots' metrics.fall_tilt"""
     port: int = 8080
-    host: str = "0.0.0.0"
-    """web dashboard bind address; use 127.0.0.1 for local access only"""
+    host: str = "127.0.0.1"
+    """web dashboard bind address (default: this machine only); 0.0.0.0 or a LAN address to serve other machines,
+    which can then browse and import files on this machine"""
     lang: Literal["zh", "en"] = "zh"
     """web UI language (can also be switched in the page)"""
     file_dialog: Literal["auto", "native", "web"] = "auto"
@@ -103,10 +104,16 @@ def _eval_clip(args) -> list[dict]:
     ar = _build(policies, [motions], cfg, clip_idx)
     rows = []
     for a in ar.agents:
+        failed = False
         if a.error is None:
-            while not a.done:
-                a.step()
-        s = a.metrics.summary() if a.metrics and a.error is None else {}
+            try:
+                while not a.done:
+                    a.step()
+            except Exception as e:  # as Stage.step: this agent stops, the others and the table go on
+                a.error, a.done, failed = f"{type(e).__name__}: {e}", True, True
+                print(f"{ar.clip_name}: {a.name}: {a.error}", file=sys.stderr, flush=True)
+        # A run that failed midway keeps its metrics up to the failure (the error column marks the row).
+        s = a.metrics.summary() if a.metrics and a.metrics.steps and (a.error is None or failed) else {}
         rows.append({"clip": ar.clip_name, "agent": a.name, "frames": a.ref.T if a.ref else 0, "error": a.error or "",
                      "warning": (a.ref.warning or "") if a.ref else "", **s})
     return rows

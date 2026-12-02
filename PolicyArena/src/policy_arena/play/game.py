@@ -15,9 +15,11 @@ A wall the robot meets with a quarter or more of itself out of the hole (``SHATT
 the pose at the contact, the pieces flying (scene.py), the robot knocked back (stage.knock_back) and reset after.
 
 Two kinds of round: match (random walls of a level, or one hole) and ranked (the library's ranked set, its speed; a
-finished one goes on the set's board). Each wall also records how the player got there (the fit along the approach,
-when they were in place for good: ``ready_s`` before the contact) and which body parts hit; a round ends with a report
-(``report``) for the page's summary.
+finished one goes on the set's board). A round's holes are loaded when it starts (a random pool drops the ones that
+cannot be read; a chosen hole or the ranked set refuses to start) and kept for it: the library may change meanwhile.
+Each wall also records how the player got there (the fit along the approach, when they were in place for good:
+``ready_s`` before the contact) and which body parts hit; a round ends with a report (``report``) for the page's
+summary.
 
 Capture: a round too (the robot follows while recording). Every control step's robot pose (the simulated robot: a
 pose it can hold) and every camera image while recording; reviewed afterwards on the page, picked frames are dilated and saved to the hole library.
@@ -31,7 +33,7 @@ import time
 import numpy as np
 
 from policy_arena.play import silhouette as sil
-from policy_arena.play.holes import LEVELS, HoleStore, png_bytes
+from policy_arena.play.holes import LEVELS, Hole, HoleStore, png_bytes
 from policy_arena.show.bridge import unpack_camera
 
 START_DIST = 8.0  # m in front of the robot where a wall appears
@@ -62,7 +64,14 @@ REVIEW_STRIDE = 5  # frames between the review timeline's stops (10 Hz)
 
 
 def grade(score: float) -> str:
+    """The grade of a shown score (rounded to 0.1: what the page shows is what is graded)."""
+    score = round(score, 1)
     return next(name for floor, name in GRADES if score >= floor)
+
+
+def points(fit: float) -> float:
+    """The score a fit shows (0..100, to 0.1); a wall shatters on the same number (``< 100 * SHATTER_FIT``)."""
+    return round(100.0 * float(fit), 1)
 
 
 class Game:
@@ -83,8 +92,20 @@ class Game:
         self.view: dict = {"version": 0}
         self.fit: float | None = None
         self.games = 0
+        self._holes: dict[str, Hole] = {}  # this round's holes, loaded at its start
 
     # ------------------------------------------------------------------ commands
+
+    @staticmethod
+    def _load(holes: HoleStore, ids: list[str]) -> tuple[dict[str, Hole], dict[str, str]]:
+        """The holes that load, and why the others do not."""
+        loaded, broken = {}, {}
+        for hole_id in dict.fromkeys(ids):
+            try:
+                loaded[hole_id] = holes.load(hole_id)
+            except ValueError as error:
+                broken[hole_id] = str(error)
+        return loaded, broken
 
     def start(self, holes: HoleStore, hole: str | None = None, level: str | None = None, count: int = 5,
               speed: str = "normal", kind: str = "match", player: str | None = None) -> None:
@@ -96,13 +117,16 @@ class Game:
                 raise ValueError("还没有设置排位关卡：在空隙库里选中空隙，点「加入排位」。")
             player = holes.check_player(player)
             queue, speed = list(ranked["holes"]), ranked["speed"]
-            self.mode = {"kind": "ranked", "player": player, "sig": ranked["sig"]}
+            loaded, broken = self._load(holes, queue)
+            if broken:
+                raise ValueError(f"排位关卡里的空隙读不出来：{next(iter(broken.values()))}")
+            mode = {"kind": "ranked", "player": player, "sig": ranked["sig"], "legacy": ranked.get("legacy")}
         elif speed not in SPEEDS:
             raise ValueError("速度只能是慢 / 中 / 快。")
         elif hole:
-            holes.load(hole)  # checks it
+            loaded = {hole: holes.load(hole)}  # checks it
             queue = [hole]
-            self.mode = {"kind": "match", "hole": hole}
+            mode = {"kind": "match", "hole": hole}
         else:
             level = level or "all"
             if level != "all" and level not in LEVELS:
@@ -112,11 +136,18 @@ class Game:
             pool = holes.ids(level)
             if not pool:
                 raise ValueError("这个等级还没有空隙，先去「采集」里做几个。")
+            loaded, broken = self._load(holes, pool)
+            for hole_id, why in broken.items():
+                self.stage.log(f"hole {hole_id} left out: {why}", "warning")
+            pool = [h for h in pool if h in loaded]
+            if not pool:
+                raise ValueError("这个等级的空隙都读不出来，请检查空隙库。")
             queue = []
             for _ in range(count):  # random, no hole twice in a row when there is a choice
                 choices = [h for h in pool if not queue or h != queue[-1]] or pool
                 queue.append(random.choice(choices))
-            self.mode = {"kind": "match", "level": level}
+            mode = {"kind": "match", "level": level}
+        self.mode, self._holes = mode, {h: loaded[h] for h in queue}
         self.queue, self.index, self.speed_name = queue, 0, speed
         self.results, self.result_images = [], {}
         self.report = None
@@ -134,12 +165,29 @@ class Game:
         self.state = "idle" if not self.results else "done"
         self.wall, self.phase = None, None
 
+    def abort(self, error: BaseException) -> None:
+        """An unexpected error in a running round: stopped as from the page (the report of what was played), or at
+        least ended when even that fails."""
+        if self.state != "running":
+            return
+        self.stage.log(f"game {self.games} broke off: {error!r}", "error")
+        try:
+            self.stop()
+        except Exception as again:  # noqa: BLE001 (the round must end whatever is broken)
+            self.stage.log(f"game {self.games}: stopping failed too: {again!r}", "error")
+            self.state, self.wall, self.phase = ("done" if self.report else "idle"), None, None
+            self.stage.end_round("game error")
+
+    def uses(self, hole_id) -> bool:
+        """The running round still has this hole to play (or plays it now)."""
+        return self.state == "running" and hole_id in self.queue[self.index:]
+
     # ------------------------------------------------------------------ per step
 
     def _spawn(self) -> None:
         holes = self.stage.holes
         hole_id = self.queue[self.index]
-        hole = holes.load(hole_id)
+        hole = self._holes.get(hole_id) or holes.load(hole_id)
         self.wall = {"id": hole_id, "hole": hole, "solid": ~sil.dilate(hole.mask, TOLERANCE_CM),
                      "origin": np.zeros(2), "yaw": FORWARD_YAW,
                      "pos": START_DIST, "speed": SPEEDS[self.speed_name], "seen": None, "hits": None,
@@ -191,7 +239,7 @@ class Game:
                     w["part_hits"][part] = part_hit if part not in w["part_hits"] else (w["part_hits"][part] | part_hit)
                 w["inside"] = True
                 w["view_polys"] = np.round(sil.to_pixels(polys)).astype(int)  # the page's outline: this pose from now on
-                if contact and fit is not None and fit < SHATTER_FIT:
+                if contact and fit is not None and points(fit) < 100 * SHATTER_FIT:
                     self._shatter(w, figure)
                 elif contact and fit is not None and 1.0 - fit > PUSH_FROM:  # through, but some of it hit: pushed back
                     # the blocks knocked out of the wall (scene.py): what overlaps now, one block per body part
@@ -249,10 +297,10 @@ class Game:
         seen = w["seen"] if w["seen"] is not None else np.zeros((sil.ROWS, sil.COLS), bool)
         hits = w["hits"] if w["hits"] is not None else np.zeros_like(seen)
         area = int(seen.sum())
-        score = 100.0 * (1.0 - hits.sum() / area) if area else 0.0
+        score = points(1.0 - hits.sum() / area) if area else 0.0  # the contact's: as the fit it shattered on
         n = len(self.results) + 1
         cm2 = (sil.RES * 100) ** 2
-        result = {"n": n, "hole": w["id"], "level": w["id"].partition("/")[0], "score": round(score, 1),
+        result = {"n": n, "hole": w["id"], "level": w["id"].partition("/")[0], "score": score,
                   "shattered": bool(w.get("shattered")),
                   "grade": grade(score), "hit_cm2": round(float(hits.sum()) * cm2),
                   "parts": {p: round(float(m.sum()) * cm2) for p, m in w["part_hits"].items() if m.any()},
@@ -263,7 +311,7 @@ class Game:
         self.phase, self._phase_at = "result", self.stage.time
         self.stage.log(f"wall {n} ({w['id']}): {result['score']:.0f} points, {result['grade']}", "info")
         if self.index + 1 >= len(self.queue):  # the last wall: stop following first, so the robot stays at the centre
-            self.stage.end_round("game over")
+            self.stage.end_round("game over", keep_held=True)  # the cut held through the result (the page's hint)
 
     def _finish(self, complete: bool) -> None:
         """The round's report (and its place on the board, a finished ranked round)."""
@@ -284,11 +332,12 @@ class Game:
         if kind == "ranked":
             holes, sig = self.stage.holes, self.mode["sig"]
             if complete:
-                report["ranked"] = {**holes.add_entry(self.mode["player"], total, [r["score"] for r in res], sig),
-                                    "board": holes.board(sig, 10)}
+                legacy = self.mode.get("legacy")
+                report["ranked"] = {**holes.add_entry(self.mode["player"], total, [r["score"] for r in res], sig, legacy),
+                                    "board": holes.board(sig, 10, legacy)}
                 self.stage.log(f"ranked: {self.mode['player']} {total:.1f}, place {report['ranked']['rank']}", "info")
             else:
-                report["ranked"] = {"void": True, "board": holes.board(sig, 10)}
+                report["ranked"] = {"void": True, "board": holes.board(sig, 10, self.mode.get("legacy"))}
         self.report = report
 
     # ------------------------------------------------------------------ state

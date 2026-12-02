@@ -215,6 +215,7 @@ class LiveRefTrack:
         for k, buf in self._bufs.items():
             setattr(self, k, _Ring(self, buf))
         self.T = 0
+        self._first = 0  # oldest frame still held (a truncate keeps it: the slots before it hold dropped frames)
 
     @property
     def last(self) -> int:
@@ -222,7 +223,7 @@ class LiveRefTrack:
 
     @property
     def first(self) -> int:
-        return max(0, self.T - self.capacity)
+        return self._first
 
     @property
     def ground_depth(self) -> float | None:
@@ -239,16 +240,19 @@ class LiveRefTrack:
         return int(out) if out.ndim == 0 else out
 
     def clear(self) -> None:
-        self.T = 0
+        self.T = self._first = 0
 
     def truncate(self, last: int) -> None:
-        """Forget the frames after ``last`` (the next append continues from there)."""
+        """Forget the frames after ``last`` (the next append continues from there). ``first`` stays: once the ring has
+        wrapped, the slots of the frames before it were overwritten by the frames dropped here."""
         self.T = max(min(self.T, last + 1), 0)
+        self._first = min(self._first, self.T)
 
     def append(self, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w) -> int:
         """Add one frame (joint arrays in the robot's joint order); returns its absolute index."""
         self._write(self.T % self.capacity, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w)
         self.T += 1
+        self._first = max(self._first, self.T - self.capacity)
         return self.T - 1
 
     def replace(self, index: int, root_pos, root_quat, joint_pos, joint_vel, root_lin_vel_w, root_ang_vel_w) -> None:

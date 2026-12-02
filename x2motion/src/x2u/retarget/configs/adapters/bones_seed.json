@@ -1,0 +1,216 @@
+{
+  "_doc": "BONES-SEED native SOMA bones (sources/bones_seed.py) -> canonical keypoints. Uniform scale and offsets calibrated on the training model against soma-retargeter's X2 reference pose and SOMA zero pose (tools/gen_retarget_configs.py, ADR 0006).",
+  "human_height_assumption": 1.0,
+  "keypoints": {
+    "pelvis": {
+      "bone": "Hips",
+      "pos_offset": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "rot_offset": [
+        0.499168,
+        0.499168,
+        0.50083,
+        0.50083
+      ],
+      "scale": 0.668634
+    },
+    "spine3": {
+      "bone": "Chest",
+      "pos_offset": [
+        0.00549,
+        0.0,
+        0.0243
+      ],
+      "rot_offset": [
+        0.499115,
+        0.499115,
+        0.500883,
+        0.500884
+      ],
+      "scale": 0.668634
+    },
+    "left_shoulder": {
+      "bone": "LeftArm",
+      "pos_offset": [
+        0.01222,
+        0.10111,
+        0.11394
+      ],
+      "rot_offset": [
+        0.492921,
+        -0.527272,
+        -0.477537,
+        0.50097
+      ],
+      "scale": 0.668634
+    },
+    "left_elbow": {
+      "bone": "LeftForeArm",
+      "pos_offset": [
+        0.10239,
+        0.09961,
+        -0.01967
+      ],
+      "rot_offset": [
+        0.490585,
+        -0.486555,
+        -0.503275,
+        0.518946
+      ],
+      "scale": 0.668634
+    },
+    "left_wrist": {
+      "bone": "LeftHand",
+      "pos_offset": [
+        0.10975,
+        0.09899,
+        -0.00878
+      ],
+      "rot_offset": [
+        0.482263,
+        -0.542074,
+        -0.529364,
+        0.439718
+      ],
+      "scale": 0.668634
+    },
+    "left_hip": {
+      "bone": "LeftLeg",
+      "pos_offset": [
+        -0.01555,
+        0.07014,
+        0.05535
+      ],
+      "rot_offset": [
+        0.500003,
+        0.500003,
+        -0.499997,
+        -0.499997
+      ],
+      "scale": 0.668634
+    },
+    "left_knee": {
+      "bone": "LeftShin",
+      "pos_offset": [
+        -0.02264,
+        0.07037,
+        0.02492
+      ],
+      "rot_offset": [
+        0.499997,
+        0.499997,
+        -0.500003,
+        -0.500003
+      ],
+      "scale": 0.668634
+    },
+    "left_ankle": {
+      "bone": "LeftFoot",
+      "pos_offset": [
+        -0.03438,
+        0.07024,
+        0.02658
+      ],
+      "rot_offset": [
+        0.69535,
+        0.69535,
+        -0.128407,
+        -0.128407
+      ],
+      "scale": 0.668634
+    },
+    "right_shoulder": {
+      "bone": "RightArm",
+      "pos_offset": [
+        0.01502,
+        -0.09835,
+        0.11597
+      ],
+      "rot_offset": [
+        0.490278,
+        -0.501542,
+        0.480789,
+        -0.526237
+      ],
+      "scale": 0.668634
+    },
+    "right_elbow": {
+      "bone": "RightForeArm",
+      "pos_offset": [
+        0.10565,
+        -0.09185,
+        -0.02517
+      ],
+      "rot_offset": [
+        0.476111,
+        -0.529153,
+        0.504745,
+        -0.488414
+      ],
+      "scale": 0.668634
+    },
+    "right_wrist": {
+      "bone": "RightHand",
+      "pos_offset": [
+        0.10486,
+        -0.10364,
+        -0.01501
+      ],
+      "rot_offset": [
+        0.511049,
+        -0.452463,
+        0.494706,
+        -0.537933
+      ],
+      "scale": 0.668634
+    },
+    "right_hip": {
+      "bone": "RightLeg",
+      "pos_offset": [
+        -0.01497,
+        -0.07018,
+        0.05535
+      ],
+      "rot_offset": [
+        0.499997,
+        0.499997,
+        0.500003,
+        0.500003
+      ],
+      "scale": 0.668634
+    },
+    "right_knee": {
+      "bone": "RightShin",
+      "pos_offset": [
+        -0.02264,
+        -0.0704,
+        0.02492
+      ],
+      "rot_offset": [
+        0.500003,
+        0.500003,
+        0.499997,
+        0.499997
+      ],
+      "scale": 0.668634
+    },
+    "right_ankle": {
+      "bone": "RightFoot",
+      "pos_offset": [
+        -0.03438,
+        -0.07028,
+        0.02658
+      ],
+      "rot_offset": [
+        0.128407,
+        0.128407,
+        0.69535,
+        0.69535
+      ],
+      "scale": 0.668634
+    }
+  }
+}

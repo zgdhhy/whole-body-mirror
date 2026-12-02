@@ -164,14 +164,24 @@ body:not([data-stage-fullscreen]) .when-full, body[data-stage-fullscreen] .when-
 .pip-overlays button[aria-pressed='true']::before { background: #4cc38a; border-color: #4cc38a; }
 .pip-overlays button[aria-disabled='true'] { background: transparent; color: #5c636b; border-style: dashed; border-color: rgba(255, 255, 255, .14); cursor: help; }
 .pip-overlays button[aria-disabled='true']::before { background: transparent; border-color: currentColor; }
-/* the recording dot: yellow off, red armed (a game or a capture records itself), breathing red while recording, grey: no live camera */
-.record-dot {
-  --dot: #e8b83a; flex: none; display: grid; place-items: center; width: 1.625rem; height: 1.625rem; min-height: 0; padding: 0; border: 0;
-  border-radius: 50%; background: transparent;
+/* the recording switch, on the camera picture top left (not in the recorded video: that is the canvas only):
+   off grey, on red-outlined (a round records by itself), solid red with a blinking dot and the time while recording,
+   dashed grey when it cannot record (no live camera / browser support) */
+.record-toggle {
+  --dot: #9aa3ad; position: absolute; top: 0.4375rem; left: 0.4375rem; z-index: 2; display: inline-flex; align-items: center; gap: 0.375rem;
+  min-height: 1.75rem; padding: 0 0.625rem 0 0.5rem; border: 1.5px solid rgba(255, 255, 255, .28); border-radius: 62rem;
+  background: rgba(20, 23, 27, .62); backdrop-filter: blur(6px); color: #e6e9ec; font-size: 0.75rem; font-weight: 600; line-height: 1;
+  white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color 160ms, border-color 160ms;
 }
-.record-dot i { width: 0.8125rem; height: 0.8125rem; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 22%, transparent); transition: background-color 160ms; }
-.record-dot:hover { background: rgba(255, 255, 255, .08); }
-.record-dot[data-rec='on'] { --dot: #e5484d; }  /* yellow: off; red: a round records the camera by itself */
+.record-toggle i { flex: none; width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 2px solid var(--dot); background: transparent; }
+.record-toggle:hover { background: rgba(20, 23, 27, .8); border-color: rgba(255, 255, 255, .5); }
+.record-toggle[data-rec='on'] { --dot: #ff5a52; border-color: #ff5a52; }
+.record-toggle[data-rec='on'] i { background: var(--dot); }
+.record-toggle[data-rec='recording'], .record-toggle[data-rec='paused'] { --dot: #fff; border-color: transparent; background: #d9342b; color: #fff; }
+.record-toggle[data-rec='recording'] i { background: var(--dot); animation: blink 1s steps(1) infinite; }
+.record-toggle[data-rec='paused'] { background: #8f3a35; }
+.record-toggle[data-rec='unavailable'] { --dot: #6b737c; border-style: dashed; color: #8b939c; }
+.play-stage[data-crowded='true'] .record-toggle { top: 0.3125rem; left: 0.3125rem; min-height: 1.5rem; padding: 0 0.5rem 0 0.375rem; font-size: 0.6875rem; }
 @keyframes blink { 50% { opacity: .3; } }
 
 /* top centre: the coming wall, how near */

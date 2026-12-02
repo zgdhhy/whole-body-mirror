@@ -1,0 +1,87 @@
+version: 1
+created: '2026-11-27T13:40:22'
+image_wh:
+- 1280
+- 1024
+K:
+- - 541.677400664851
+  - 0.0
+  - 656.4563815072651
+- - 0.0
+  - 542.048768300341
+  - 522.7792864253995
+- - 0.0
+  - 0.0
+  - 1.0
+dist:
+- -0.0054317964401596
+- -0.014573029030704692
+- -0.00013332641704548592
+- 0.0005148162155534737
+- 0.0030836095906846862
+R:
+- - -0.004209922572501416
+  - 0.4075569534664922
+  - -0.9131700861466308
+- - 0.9999466533866791
+  - 0.01032910358069976
+  - -4.336808689942018e-19
+- - 0.009432228406605072
+  - -0.913121371615149
+  - -0.4075786964096074
+t:
+- 1.1709799949379147
+- -0.10650485615284111
+- 1.494802202209251
+camera_height_m: 1.4948
+pitch_down_deg: 24.053
+roll_deg: -0.54
+origin_px: null
+origin: marker
+scale:
+  source: person
+  person: default
+  person_file: /home/user/Desktop/whole_body_miirror/arena_show_handoff/x2ultra/config/camera/person_default.yaml
+  levels:
+  - hip
+  - shoulder
+  camera_height_by_level_m:
+    hip: 1.4725
+    shoulder: 1.5038
+  person_height_est_m: 1.683
+  marker_check:
+    side_m: 0.1331
+    ratio: 0.951
+    aspect: 1.045
+    marker_px:
+    - - 666.0970873786408
+      - 828.8932038834952
+    - - 710.8349514563107
+      - 827.6504854368932
+    - - 666.0970873786408
+      - 791.6116504854369
+    - - 708.3495145631068
+      - 790.3689320388349
+fit:
+  method: feet
+  snap_dir: /home/user/x2u_calib/snap-1127-133448
+  source: webcam:/dev/v4l/by-id/usb-Generic_USB_Camera_YHTek-video-index0
+  intrinsics:
+    path: /home/user/Desktop/whole_body_miirror/arena_show_handoff/x2ultra/config/camera/intrinsics.yaml
+    created: '2026-11-23T21:11:50'
+    rms_px: 0.20801544492347285
+  photos_used: 18
+  dropped: []
+  positions:
+  - centre
+  - far_left
+  - far_right
+  - near_left
+  - near_right
+  rms_px: 6.119
+  pitch_std_deg: 0.433
+  roll_std_deg: 0.202
+  body_heights_m:
+    hip: 0.884
+    shoulder: 1.377
+    ear: 1.562

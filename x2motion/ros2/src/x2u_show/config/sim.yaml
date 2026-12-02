@@ -1,0 +1,10 @@
+# The sim end's parameters (x2u_show/sim_node.py). "/**" applies them in any namespace.
+/**:
+  ros__parameters:
+    lockstep: false   # true: wait for every command (bit-identical to the single-process show; not real time)
+    wait_ms: 10.0     # real time: wait this long for the command answering a state, else hold the previous target
+    lost_s: 0.5       # no command for this long: the compute end is lost, the robot goes back to its stand
+    web: true         # serve the show's page here
+    host: 127.0.0.1   # 0.0.0.0: reach the page from other machines
+    port: 8080
+    lang: zh

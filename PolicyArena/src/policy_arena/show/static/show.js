@@ -19,6 +19,7 @@
     record_target: ['MP4 保存到 recordings 文件夹', 'Save MP4 files to the recordings folder'],
     record_saving: ['正在保存 MP4…', 'Saving MP4…'], record_saved: ['MP4 已保存', 'MP4 saved'],
     record_save_failed: ['录像保存失败', 'Could not save the recording'], record_retry: ['重试保存', 'Retry save'],
+    record_dropped: ['未保存的录像太多，已丢弃最早的 {count} 段', 'Too many unsaved recordings: dropped the oldest {count}'],
     source: ['输入源', 'Source'], perception: ['姿态估计', 'Pose model'], root_translation: ['解锁根节点', 'Unlock root node'],
     video_file: ['打开视频…', 'Open video…'], camera_n: ['摄像头 {n}', 'Camera {n}'],
     bridge_failed: ['重定向进程未运行', 'The retargeting process is not running'], retry: ['重新启动', 'Restart'],
@@ -101,6 +102,7 @@
     f_frames: ['参考帧率', 'Reference rate'], f_underruns: ['缓冲欠载', 'Buffer underruns'],
     total_latency: ['总体时延', 'Total latency'],
     f_falls: ['跌倒次数', 'Falls'], f_jumps: ['追帧跳转', 'Catch-up jumps'],
+    b_camera_wait: ['等待相机 {s} s', 'Waiting for the camera {s} s'],
     b_starting: ['启动中', 'Starting'], b_running: ['运行中', 'Running'], b_stalled: ['无响应', 'Not responding'], b_exited: ['已退出', 'Exited'],
     b_error: ['出错', 'Failed'], b_stopped: ['已停止', 'Stopped'],
     l_retarget: ['采集与重定向', 'Capture and retargeting'], l_transport: ['传输', 'Transport'], l_buffer: ['前瞻与缓冲', 'Lookahead and buffer'],
@@ -116,7 +118,11 @@
     position: ['位置', 'Position'], reference: ['参考', 'Reference'], error: ['误差', 'Error'], torque: ['力矩', 'Torque'], load: ['负载', 'Load'], velocity: ['速度', 'Velocity'],
     episode: ['次', 'Run'], reason: ['结束原因', 'Ended'], steps: ['步数', 'Steps'], mean_reward: ['平均奖励', 'Mean reward'],
     no_episodes: ['还没有运行记录。跌倒或重置后会生成记录。', 'Run records appear after a fall or reset.'],
+    // why a run ended (the stage's record_episode reasons)
     e_fell: ['跌倒', 'Fell'], e_reset: ['重置', 'Reset'], e_start: ['开始', 'Start'], e_error: ['错误', 'Error'],
+    e_completed: ['完成', 'Completed'], e_recenter: ['回正', 'Recentred'], 'e_round start': ['回合开始', 'Round start'],
+    e_removed: ['移除', 'Removed'], e_clip_changed: ['切换片段', 'Clip changed'], e_restarted: ['重新开始', 'Restarted'],
+    policy: ['策略', 'Policy'],
     switching: ['正在切换到', 'Switching to'],
     lookahead: ['前瞻', 'Lookahead'], lookahead_value: ['{n} 帧 · {ms}', '{n} fr · {ms}'], lookahead_full: ['全部 · {ms}', 'Full · {ms}'],
 
@@ -157,9 +163,15 @@
     source: null, generation: null, drawn: false };
   const cameraCanvas = $('#camera'), recordOption = $('#record-camera');
   const recordingSupported = typeof MediaRecorder === 'function' && typeof cameraCanvas.captureStream === 'function';
-  let recording = null;
+  let recording = null;  // { recorder, source, generation, chunks, flushed }
   let savingRecordings = 0, savedRecordingPath = '';
-  const unsavedRecordings = [];
+  /* Clips whose save failed, kept for 重试保存: at most MAX_UNSAVED and about MAX_UNSAVED_BYTES (the oldest dropped,
+     with a notice), each tried again by itself after RECORD_RETRY_MS. */
+  const unsavedRecordings = [];  // { started, blob, retries, timer }
+  const MAX_UNSAVED = 3, MAX_UNSAVED_BYTES = 300 * 1024 * 1024, RECORD_RETRY_MS = [15000, 60000];
+  const KEEPALIVE_MAX = 60 * 1024;  // browsers cap keepalive request bodies at 64 KB
+  let pageHidden = null;  // 'cached' (bfcache) | 'gone' between pagehide and pageshow
+  const heldClips = [];  // clips finished while the page sat in the bfcache: sent on pageshow
 
   kit.installChrome();
   const t = kit.translator(translations, () => language);
@@ -376,13 +388,15 @@
   }
   function renderSession() {
     const b = state.bridge || {}, s = state.session || {};
-    const bridgeState = t('b_' + (b.state || 'stopped')) + (b.pid ? ' · pid ' + b.pid : '');
+    const cameraWait = b.state === 'running' && b.stats?.camera === 'waiting';  // a live camera's gap: the bridge waits for it
+    const bridgeState = (cameraWait ? t('b_camera_wait', { s: Math.round(b.stats.camera_wait_s || 0) }) : t('b_' + (b.state || 'stopped'))) +
+      (b.pid ? ' · pid ' + b.pid : '');
     const failed = ['error', 'exited', 'stalled'].includes(b.state);
     const frameMs = (s.control_dt || .02) * 1000;
     const m = mode();
     html('#session-input', facts([
       ['f_mode', t('m_' + m), m === 'live' ? 'good' : m === 'lost' ? 'warn' : m === 'error' || m === 'fallen' ? 'bad' : ''],
-      ['f_bridge', bridgeState, b.state === 'running' ? '' : failed ? 'bad' : 'warn'],
+      ['f_bridge', bridgeState, b.state === 'running' && !cameraWait ? '' : failed ? 'bad' : 'warn'],
       ['f_camera_fps', format(s.camera_fps, 1) + ' fps'],
       ['f_accept', s.accepted_ratio === null || s.accepted_ratio === undefined ? '—' : format(s.accepted_ratio, 0, 100) + ' %'],
       ['f_retarget', s.capture_to_pose_ms === null || s.capture_to_pose_ms === undefined ? '—' : ms(s.capture_to_pose_ms)],
@@ -996,7 +1010,7 @@
     } else if (tab === 'episodes') {
       html('#episodes-head', '<tr>' + ['episode', 'reason', 'steps', 'mean_reward', 'mean_error'].map((key) => '<th scope="col">' + t(key) + '</th>').join('') + '</tr>');
       const rows = state.episodes || [];
-      html('#episodes-body', rows.length ? rows.map((row) => '<tr><td>' + row.episode + '</td><td>' + escapeHTML(t('e_' + row.reason) || row.reason) + '</td>' +
+      html('#episodes-body', rows.length ? rows.map((row) => '<tr><td>' + row.episode + '</td><td>' + escapeHTML(reasonLabel(row.reason)) + '</td>' +
         '<td>' + row.steps + '</td><td>' + format(row.mean_reward, 0, 100) + ' %</td><td>' + (row.mean_body_pos_err === undefined ? '—' : cm(row.mean_body_pos_err)) + '</td></tr>').join('') :
         '<tr><td colspan="5" class="empty-note">' + t('no_episodes') + '</td></tr>');
     } else if (tab === 'events') {
@@ -1004,6 +1018,10 @@
       html('#events', events.length ? [...events].reverse().map((event) => '<li class="' + (event.kind === 'warning' || event.kind === 'error' ? 'event-warning' : '') + '">' +
         (event.timestamp ? '<time>' + kit.clock(event.timestamp, language) + '</time>' : '') + '<span>' + escapeHTML(eventLabel(event)) + '</span></li>').join('') : '<li>' + t('no_events') + '</li>');
     }
+  }
+  function reasonLabel(reason) {  // the translator returns the key itself when it has no entry: show the raw reason
+    const label = t('e_' + reason);
+    return label === 'e_' + reason ? String(reason ?? '') : label;
   }
   // A time series over the last 6 s: x (s) and y, in the robot's colour.
   function drawSeries(chart, xs, ys, color, digits, fixedLow = 0) {
@@ -1086,12 +1104,33 @@
       if (!response.ok || !result.ok) throw new Error(result.error || response.statusText);
       savedRecordingPath = result.path;
     } catch (error) {
-      unsavedRecordings.push(clip);
-      notify(t('record_save_failed') + ' · ' + error.message, 'error');
+      clip.retries ??= 0;
+      if (!clip.retries || clip.retries >= RECORD_RETRY_MS.length) notify(t('record_save_failed') + ' · ' + error.message, 'error');
+      keepUnsaved(clip);
     } finally {
       savingRecordings--;
       renderRecordingFeedback();
     }
+  }
+  function keepUnsaved(clip) {
+    unsavedRecordings.push(clip);
+    let dropped = 0;
+    const bytes = () => unsavedRecordings.reduce((sum, item) => sum + item.blob.size, 0);
+    while (unsavedRecordings.length > MAX_UNSAVED || (unsavedRecordings.length > 1 && bytes() > MAX_UNSAVED_BYTES)) {
+      clearTimeout(unsavedRecordings.shift().timer);
+      dropped++;
+    }
+    if (dropped) notify(t('record_dropped', { count: dropped }), 'error');
+    if (unsavedRecordings.includes(clip) && clip.retries < RECORD_RETRY_MS.length) {
+      clip.timer = setTimeout(() => retryRecording(clip), RECORD_RETRY_MS[clip.retries++]);
+    }
+  }
+  function retryRecording(clip) {
+    const index = unsavedRecordings.indexOf(clip);
+    if (index < 0) return;
+    unsavedRecordings.splice(index, 1);
+    clearTimeout(clip.timer);
+    saveRecording(clip);
   }
   function syncRecording() {
     const bridge = state?.bridge, source = bridge?.options?.source, generation = bridge?.generation;
@@ -1102,11 +1141,26 @@
         Date.now() - camera.receivedAt < 1500) startRecording(source, generation);
   }
   function stopRecording() {
-    if (!recording) return;
-    const recorder = recording.recorder;
+    if (!recording) return null;
+    const current = recording;
     recording = null;
     $('#recording-indicator').hidden = true;
-    if (recorder.state !== 'inactive') recorder.stop();
+    if (current.recorder.state !== 'inactive') current.recorder.stop();  // its stop event saves it
+    return current;
+  }
+  /* Leaving the page: the stop event would come too late for an unloaded page, so what the recording has so far is
+     sent at once with a keepalive request. Browsers cap those at 64 KB, about a second of video, so in practice a clip
+     (and any unsaved one) is lost when the page closes mid-recording. Into the bfcache, the clip is kept and sent on
+     pageshow. */
+  function leaveRecording(persisted) {
+    const current = stopRecording();
+    if (!current || persisted || !current.chunks.length) return;
+    const blob = new Blob(current.chunks, { type: current.recorder.mimeType || current.chunks[0].type || 'video/webm' });
+    if (blob.size > KEEPALIVE_MAX) { console.warn('recording lost on unload:', blob.size, 'bytes'); return; }
+    current.flushed = true;  // a stop event that still comes does not send it again
+    try {
+      fetch('/api/recordings?' + new URLSearchParams({ started: current.started }), { method: 'POST', body: blob, keepalive: true }).catch(() => {});
+    } catch { /* gone */ }
   }
   function startRecording(source, generation) {
     let stream;
@@ -1115,13 +1169,15 @@
       const recorder = new MediaRecorder(stream);
       const chunks = [];
       const started = new Date().toISOString();
+      const current = { recorder, source, generation, started, chunks, flushed: false };
       recorder.addEventListener('dataavailable', (event) => { if (event.data.size) chunks.push(event.data); });
       recorder.addEventListener('stop', () => {
-        if (recording?.recorder === recorder) stopRecording();
+        if (recording === current) stopRecording();
         stream.getTracks().forEach((track) => track.stop());
-        if (camera.closed || !chunks.length) return;
+        if (current.flushed || !chunks.length) return;
         const type = recorder.mimeType || chunks[0].type || 'video/webm';
-        saveRecording({ started, blob: new Blob(chunks, { type }) });
+        const clip = { started, blob: new Blob(chunks, { type }) };
+        if (pageHidden === 'cached') heldClips.push(clip); else saveRecording(clip);
       }, { once: true });
       recorder.addEventListener('error', () => {
         if (recording?.recorder === recorder) {
@@ -1131,7 +1187,7 @@
         notify(t('record_failed'), 'error');
       }, { once: true });
       recorder.start(1000);
-      recording = { recorder, source, generation };
+      recording = current;
       $('#recording-indicator').hidden = false;
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
@@ -1344,7 +1400,7 @@
     else render();
   });
   recordOption.addEventListener('change', syncRecording);
-  $('#record-retry').addEventListener('click', () => unsavedRecordings.splice(0).forEach(saveRecording));
+  $('#record-retry').addEventListener('click', () => [...unsavedRecordings].forEach(retryRecording));
   for (const id of ['ghost', 'follow']) {
     $('#' + id).addEventListener('change', (event) => command({ command: 'settings', [id]: event.target.checked }, event.target));
   }
@@ -1401,12 +1457,17 @@
     }
     updateProgress();
   }
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
+    pageHidden = event.persisted ? 'cached' : 'gone';
     camera.closed = true;
-    stopRecording();
+    leaveRecording(event.persisted);
     camera.socket?.close();
   });
-  window.addEventListener('pageshow', (event) => { if (event.persisted) { camera.closed = false; connectCamera(); } });
+  window.addEventListener('pageshow', (event) => {
+    pageHidden = null;
+    heldClips.splice(0).forEach(saveRecording);
+    if (event.persisted) { camera.closed = false; connectCamera(); }
+  });
   setInterval(drawCamera, 500);  // shows "no image" when the stream stops
 
   errorChart = kit.attachCanvas($('#error-chart'), () => state && drawErrorChart(), $('#error-chart').parentElement.querySelector('.chart-tip'));

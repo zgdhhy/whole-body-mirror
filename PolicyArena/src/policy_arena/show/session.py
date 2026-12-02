@@ -1,4 +1,4 @@
-"""A live show session: the x2ultra stream turned into the reference one policy agent tracks.
+"""A live show session: the x2motion stream turned into the reference one policy agent tracks.
 
 ``ShowSession`` sits between the bridge (``show/link.py``) and the agent. Before every control step it appends
 frames to the agent's ``LiveRefTrack`` until the track holds the policy's lookahead (``K`` frames past the frame the
@@ -10,7 +10,7 @@ What it appends depends on the mode:
   of a person standing straight; 0: as it is), at the origin facing forward (+x);
 * ``entering``: the live stream blended in from the stand over ``entry_blend_s``;
 * ``live``: the live stream through a jitter buffer ``extra_buffer`` frames deep, optionally smoothed (a centred
-  Gaussian of ``smoothing`` frames: x2ultra's camera retargeting jitters, a little smoothing makes the policy track
+  Gaussian of ``smoothing`` frames: x2motion's camera retargeting jitters, a little smoothing makes the policy track
   it better). How the smoothing's need for future frames is met is ``latency_mode``:
 
   - ``legacy``: a frame enters the track only once its kernel's future half has arrived, fully smoothed: the
@@ -24,7 +24,7 @@ What it appends depends on the mode:
     provisional frames, the session's lock the final ones;
 * ``fallen``: nothing (the robot lies still for ``fall_pause_s``), then the robot is reset onto the stand.
 
-One fixed frame, the camera's: the stream's own frame is the world. x2ultra puts the person in it (``heading``
+One fixed frame, the camera's: the stream's own frame is the world. x2motion puts the person in it (``heading``
 camera: a person facing the camera faces +x; start: the first heading is +x, until a re-zero; the position is the
 origin, or with ``root_translation`` the person's displacement since the bridge started), and nothing here moves it
 after the robot: not on entering, not after a fall, and the ghost is drawn where the reference is. The stand is in
@@ -97,7 +97,7 @@ def mirror_map(robot, names) -> tuple[np.ndarray, np.ndarray]:
     The reflection M turns a rotation by t about the axis a into one by -t about M a: a hinge about the body's y axis
     (pitch, knee, elbow: M a = -a) keeps its angle, one about x or z (roll, yaw) changes sign. That holds when the two
     sides are built alike: every partner exists, with the same principal axis (checked here, ValueError otherwise).
-    On X2 Ultra (this robot's model and x2ultra's x2_ultra.xml) the forward kinematics of 200 random poses over the
+    On X2 Ultra (this robot's model and x2motion's x2_ultra.xml) the forward kinematics of 200 random poses over the
     full joint ranges give the mirrored pose's bodies as the reflected partner bodies to within 3.3 mm, which is the
     model's own left-right asymmetry (wrist and elbow offsets, 2.5 mm at the zero pose)."""
     names = list(names)
@@ -194,7 +194,7 @@ def gaussian_kernel(sigma: float) -> np.ndarray:
 
 @dataclass
 class Sample:
-    """A reference frame of the stream (x2ultra's layout: source joint order, world frame of the person)."""
+    """A reference frame of the stream (x2motion's layout: source joint order, world frame of the person)."""
 
     joint_pos: np.ndarray
     joint_vel: np.ndarray
@@ -282,6 +282,7 @@ class ShowSession:
         self.rewrites = 0  # preview mode: frames re-smoothed in place
         self._stand_at: Pose | None = None  # the stand placed where the robot was when it entered the stand
         self._blend: tuple[Pose, int, int] | None = None  # (from, steps, done)
+        self._blend_at: tuple[Pose, int, int] | None = None  # the last blend applied: (from, steps, track index of step 0)
         self._entered_steps = 0
         self._behind_since: float | None = None
         self._lost_since: float | None = None
@@ -392,9 +393,25 @@ class ShowSession:
             t, i = self.track, self.track.last
             self._head = Pose(t.root_pos[i].copy(), t.root_quat[i].copy(), t.joint_pos[i].copy(), t.joint_vel[i].copy(),
                               t.root_lin_vel_w[i].copy(), t.root_ang_vel_w[i].copy())
-            self._blend = None
-            self.resync()
+            if self.mode in ("entering", "live"):
+                self._blend = None
+                self.resync()
+            else:
+                self._resume_blend()
         self.stage.log(f"lookahead {K} frames ({K * self.dt * 1000:.0f} ms)", "info")
+
+    def _resume_blend(self) -> None:
+        """The track was cut back to ``_head`` off the stream (a shorter lookahead): a blend to the stand that the cut
+        frames carried goes on from the head (the stand is not reached in one frame)."""
+        last, pending, applied = self.track.last, self._blend, self._blend_at
+        if pending is not None and pending[2] == 0:  # set, not applied yet: from the new head
+            self._blend = (self._head.still(), pending[1], 0)
+        elif applied is None or last >= applied[2] + applied[1]:  # the head is past every blend
+            self._blend = None
+        elif last > applied[2]:  # the head is inside the blend: on along it
+            self._blend = (applied[0], applied[1], last - applied[2])
+        else:  # the blend began after the head: again, from the head
+            self._blend = (self._head.still(), applied[1], 0)
 
     def _layout_lookahead(self) -> int:
         """Frames past the tracked one that the policy's reference windows read: frames t .. t + (frames - 1) * step;
@@ -488,6 +505,8 @@ class ShowSession:
             self._blend = None if done >= steps else (start, steps, done)
         index = self.track.append(pose.root_pos, pose.root_quat, pose.joint_pos, pose.joint_vel, pose.root_lin_vel_w,
                                   pose.root_ang_vel_w)
+        if blend is not None:
+            self._blend_at = (start, steps, index - done)
         self._head = pose
         return index, blend
 
@@ -504,8 +523,8 @@ class ShowSession:
         self._stand_at = self.stand_pose
         self.track.clear()
         self._pending.clear()
-        self._blend, self._head, self._align, self._epoch = None, None, None, None
-        self.played = None
+        self._blend, self._blend_at, self._head, self._align, self._epoch = None, None, None, None, None
+        self.played, self._lost_since = None, None
         for _ in range(self.K + 1):
             self._append(self._stand_at)
         a.ref, a.error = self.track, None
@@ -523,7 +542,7 @@ class ShowSession:
             self._stand_at = self.stand_pose
             self._blend_from_head(self.cfg.stand_blend_s)
         self.mode = "stand" if self._bridge_up() else "waiting"
-        self.played, self._align, self._epoch = None, None, None
+        self.played, self._align, self._epoch, self._lost_since = None, None, None, None
 
     # ------------------------------------------------------------------ rounds
 
@@ -624,6 +643,9 @@ class ShowSession:
             self._joint_map = None
             self._mirror_map = None
             self.newest = None
+            # its zone tracker numbers actors from 1 again: the old ids say nothing about who is standing there now
+            self._used_actors.clear()
+            self._candidate = None
             if self.mode in ("entering", "live"):
                 self._go_stand("the bridge restarted")
         for generation, frame, received in b.drain_frames():
@@ -632,7 +654,7 @@ class ShowSession:
             self._buf[frame.seq] = (frame, received)
             self.newest = frame.seq if self.newest is None else max(self.newest, frame.seq)
         if self._joint_map is None and b.hello:
-            self._joint_map = map_joints(self.robot, list(b.hello["joint_names"]), "the x2ultra stream")
+            self._joint_map = map_joints(self.robot, list(b.hello["joint_names"]), "the x2motion stream")
             try:
                 self._mirror_map = mirror_map(self.robot, b.hello["joint_names"])
             except ValueError as e:
@@ -793,7 +815,7 @@ class ShowSession:
         frame = self._frame(self.played)[0]
         self._realign(frame)
         self._blend_from_head(self.cfg.entry_blend_s)
-        self.mode, self._entered_steps = "entering", 0
+        self.mode, self._entered_steps, self._lost_since = "entering", 0, None
         self.stage.log(f"{reason}: following the stream", "info")
 
     def _ready(self) -> bool:

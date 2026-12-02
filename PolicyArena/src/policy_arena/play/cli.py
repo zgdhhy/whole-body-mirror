@@ -1,5 +1,5 @@
 """Wall game ("墙来了"): walls with a robot-pose-shaped hole come at the simulated X2 Ultra, which follows the player
-through a camera (x2ultra's real-time retargeting and a tracking policy, as ``arena show``). The robot follows the
+through a camera (x2motion's real-time retargeting and a tracking policy, as ``arena show``). The robot follows the
 player only during a game or a capture (started on the page) and is reset after every wall. Fit through the hole:
 the score is how much of the robot went through it. A capture mode records the player's poses to cut new holes.
 
@@ -18,9 +18,9 @@ import tyro
 
 from policy_arena.show import livecfg
 from policy_arena.show.cli import DEFAULT_POLICY, LIVE
-from policy_arena.show.recordings import PROJECT_ROOT
+from policy_arena.show.recordings import ARENA_ROOT
 
-DEFAULT_HOLES = PROJECT_ROOT / "play_holes"
+DEFAULT_HOLES = ARENA_ROOT / "play_holes"
 
 
 @dataclass
@@ -30,13 +30,13 @@ class Play:
     source: str = "ros"
     """ros[:TOPIC] | webcam:N | video:PATH | replay:NPZ (as arena show)"""
     perception: Literal["mediapipe", "pear"] = LIVE["perception"]
-    """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU)"""
+    """x2motion's pose estimation: MediaPipe (CPU) or PEAR (GPU)"""
     policy: str = LIVE["policy"] or str(DEFAULT_POLICY)
     """the tracking policy"""
     holes: str = str(DEFAULT_HOLES)
     """the hole library: one folder per level (easy / normal / hard)"""
     x2u_python: str | None = None
-    """x2ultra's Python (default: $X2U_PYTHON, else x2ultra/.venv-live/bin/python next to this checkout)"""
+    """x2motion's Python (default: $X2U_PYTHON, else x2motion/.venv-live/bin/python next to this checkout)"""
     host: str = "127.0.0.1"
     """web bind address (0.0.0.0 to reach it from other machines)"""
     port: int = 8080

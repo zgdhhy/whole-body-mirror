@@ -1,0 +1,19 @@
+# The handshake: the compute end tells the sim end which robot its policy drives and how
+# (policy_arena/split.py Actuation). Called at start, after a policy switch and after a lost connection.
+string robot                # the robot's name (robot.yaml; "name:variant" for a variant)
+string fingerprint          # policy_arena.split.model_fingerprint: both ends must load the same model
+string control              # position | pd
+int32 decimation            # physics steps per control step
+int32[] actuators
+int32[] qadr
+int32[] dadr
+float64[] kp                # pd only (empty with position control), as the four below
+float64[] kd
+float64[] gear
+float64[] ctrl_lo
+float64[] ctrl_hi
+---
+bool ok
+string error                # why it was refused
+uint64 session              # the new connection's id
+uint64 tick                 # the sim end's tick when it took the handshake: earlier states are stale

@@ -129,7 +129,7 @@ class ReplayWeb(WebApp):
     banner = 'motion replay'
     frame_on_change = True
 
-    def __init__(self, stage: ReplayStage, host: str = '0.0.0.0', port: int = 8080, lang: str = 'zh',
+    def __init__(self, stage: ReplayStage, host: str = '127.0.0.1', port: int = 8080, lang: str = 'zh',
                  file_dialog: str = 'auto'):
         self.replay = stage
         self.controller = ReplayController(stage, lang, file_dialog)

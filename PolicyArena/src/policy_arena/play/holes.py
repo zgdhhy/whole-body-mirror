@@ -6,8 +6,12 @@ to it is the wall image (the hole transparent) the pages show.
 
 Ranked play: ``<root>/ranked.json`` is the set every ranked round plays (``{"holes": [ids, in order], "speed"}``);
 ``<root>/leaderboard.json`` the finished ranked rounds (``{"entries": [{name, total, scores, set, at}]}``). A board
-belongs to a set: its signature (the holes' names in order and the speed) changes with the set, so a changed set
-starts a new board and the old entries stay in the file.
+belongs to a set: its signature (the holes' ids in order and the speed) changes with the set, so a changed set
+starts a new board and the old entries stay in the file (a hole moved to another level takes its board along).
+Boards from before the ids were signed (names only, ``legacy_signature``) are still read. Both files are read
+leniently: a wrong shape is an empty set or board, a malformed entry is skipped (warned once).
+
+Hole names are unique across the levels (``save`` suffixes a taken one).
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -56,6 +61,7 @@ class HoleStore:
         self.root = Path(root).expanduser().resolve()
         self._cache: dict[str, Hole] = {}
         self.items: list[dict] = []
+        self._warned: set[str] = set()
         self.refresh()
 
     def refresh(self) -> list[dict]:
@@ -84,11 +90,15 @@ class HoleStore:
         path = self._path(hole_id)
         if not path.is_file():
             raise ValueError(f"找不到空隙：{hole_id}")
-        with np.load(path) as z:
-            mask, figure = z["mask"].astype(bool), z["silhouette"].astype(bool)
-            dilate_cm = float(z["dilate_cm"])
-            if mask.shape != (sil.ROWS, sil.COLS) or abs(float(z["res"]) - sil.RES) > 1e-9:
-                raise ValueError(f"{hole_id} 的墙面网格和当前版本不同")
+        try:
+            with np.load(path) as z:
+                mask, figure = z["mask"].astype(bool), z["silhouette"].astype(bool)
+                dilate_cm = float(z["dilate_cm"])
+                grid_ok = mask.shape == (sil.ROWS, sil.COLS) and abs(float(z["res"]) - sil.RES) <= 1e-9
+        except Exception as error:  # a broken file (zip, zlib, missing keys ...): all one answer
+            raise ValueError(f"空隙 {hole_id} 的文件读不出来（{type(error).__name__}）") from error
+        if not grid_ok:
+            raise ValueError(f"{hole_id} 的墙面网格和当前版本不同")
         level, _, name = hole_id.partition("/")
         hole = Hole(level, name, mask, figure, dilate_cm, path)
         self._cache[hole_id] = hole
@@ -111,7 +121,7 @@ class HoleStore:
         if not NAME.match(name):
             raise ValueError("空隙名只能包含字母、数字、- 和 _。")
         stem, n = name, 1
-        while (folder / f"{stem}.npz").exists():
+        while any((self.root / lv / f"{stem}.npz").exists() for lv in LEVELS):  # unique across the levels
             n += 1
             stem = f"{name}-{n}"
         mask = sil.dilate(figure, dilate_cm)
@@ -153,7 +163,13 @@ class HoleStore:
         new_id = f"{level}/{path.stem}"
         raw = self._raw_ranked()  # as written: the moved id is no longer in the library
         if hole_id in raw["holes"]:  # the same pose: the ranked set (and its board) keep it
-            self._write_ranked([new_id if h == hole_id else h for h in raw["holes"]], raw["speed"])
+            holes = [new_id if h == hole_id else h for h in raw["holes"]]
+            self._write_ranked(holes, raw["speed"])
+            # signed as ranked() signs: the holes still in the library (the moved one counted under both ids)
+            known = set(self.ids()) | {hole_id}
+            old = [h for h in raw["holes"] if h in known]
+            new = [new_id if h == hole_id else h for h in old]
+            self._move_board(self.signature(old, raw["speed"]), self.signature(new, raw["speed"]))
         return new_id
 
     # ------------------------------------------------------------------ ranked play
@@ -161,8 +177,14 @@ class HoleStore:
     def _read(self, name: str, default):
         try:
             return json.loads((self.root / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return default
+
+    def _warn(self, message: str) -> None:
+        """Once per message (the files are read with every snapshot)."""
+        if message not in self._warned:
+            self._warned.add(message)
+            print(f"[play] warning: {message}", flush=True)
 
     def _write(self, name: str, value) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -172,20 +194,34 @@ class HoleStore:
 
     def _raw_ranked(self) -> dict:
         raw = self._read("ranked.json", {})
-        holes = [h for h in raw.get("holes", []) if isinstance(h, str)] if isinstance(raw, dict) else []
-        speed = raw.get("speed") if isinstance(raw, dict) and raw.get("speed") in RANKED_SPEEDS else "normal"
-        return {"holes": holes, "speed": speed}
+        if not isinstance(raw, dict):
+            self._warn("ranked.json is not an object: no ranked set")
+            raw = {}
+        holes = raw.get("holes", [])
+        if not isinstance(holes, list):
+            self._warn("ranked.json: holes is not a list: no ranked set")
+            holes = []
+        speed = raw.get("speed")
+        speed = speed if isinstance(speed, str) and speed in RANKED_SPEEDS else "normal"
+        return {"holes": [h for h in holes if isinstance(h, str)], "speed": speed}
 
     def ranked(self) -> dict:
-        """The ranked set: ``{holes, speed, sig}`` (holes no longer in the library are left out)."""
+        """The ranked set: ``{holes, speed, sig, legacy}`` (holes no longer in the library are left out; ``legacy``:
+        the signature its board had before the ids were signed)."""
         raw = self._raw_ranked()
         known = set(self.ids())
         holes = [h for h in raw["holes"] if h in known]
-        return {"holes": holes, "speed": raw["speed"], "sig": self.signature(holes, raw["speed"])}
+        return {"holes": holes, "speed": raw["speed"], "sig": self.signature(holes, raw["speed"]),
+                "legacy": self.legacy_signature(holes, raw["speed"])}
 
     @staticmethod
     def signature(holes: list[str], speed: str) -> str:
-        names = [h.partition("/")[2] for h in holes]  # a hole moved to another level is the same pose
+        return hashlib.sha1(json.dumps(["ids", list(holes), speed]).encode()).hexdigest()[:12]
+
+    @staticmethod
+    def legacy_signature(holes: list[str], speed: str) -> str:
+        """The old one: names only (a name in two levels shared a board)."""
+        names = [h.partition("/")[2] for h in holes]
         return hashlib.sha1(json.dumps([names, speed]).encode()).hexdigest()[:12]
 
     def _write_ranked(self, holes: list[str], speed: str) -> None:
@@ -212,38 +248,74 @@ class HoleStore:
             raise ValueError(f"请填写玩家名字（最多 {MAX_PLAYER} 个字）。")
         return name
 
-    def entries(self, sig: str) -> list[dict]:
-        """The board of a ranked set, best first (ties: earlier first)."""
-        raw = self._read("leaderboard.json", {})
-        rows = [e for e in raw.get("entries", []) if isinstance(e, dict) and e.get("set") == sig]
-        return sorted(rows, key=lambda e: (-float(e.get("total", 0)), float(e.get("at", 0))))
+    def _raw_entries(self) -> list[dict] | None:
+        """leaderboard.json's entries as written (dicts only); None: the file is there but not a board."""
+        path = self.root / "leaderboard.json"
+        raw = self._read("leaderboard.json", None)
+        rows = raw.get("entries", []) if isinstance(raw, dict) else None
+        if not isinstance(rows, list):
+            if raw is not None or path.exists():
+                self._warn("leaderboard.json is not a board: read as empty")
+            return None
+        return [e for e in rows if isinstance(e, dict)]
 
-    def add_entry(self, name: str, total: float, scores: list[float], sig: str) -> dict:
+    @staticmethod
+    def _number(value) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return float(value)
+
+    def entries(self, sig: str, legacy: str | None = None) -> list[dict]:
+        """The board of a ranked set, best first (ties: earlier first); ``legacy``: its old signature's entries too.
+        Entries without a name or a numeric total are skipped."""
+        sets = {sig} | ({legacy} if legacy else set())
+        rows, bad = [], 0
+        for e in self._raw_entries() or []:
+            if e.get("set") not in sets:
+                continue
+            total = self._number(e.get("total"))
+            if total is None or not isinstance(e.get("name"), str):
+                bad += 1
+                continue
+            rows.append({**e, "total": total, "at": self._number(e.get("at")) or 0.0})
+        if bad:
+            self._warn(f"leaderboard.json: {bad} malformed entr{'y' if bad == 1 else 'ies'} skipped")
+        return sorted(rows, key=lambda e: (-e["total"], e["at"]))
+
+    def _move_board(self, old: str, new: str) -> None:
+        """A ranked set's board under its new signature (a hole of the set moved to another level)."""
+        rows = self._raw_entries()
+        if old == new or not rows or not any(e.get("set") == old for e in rows):
+            return
+        self._write("leaderboard.json", {"entries": [{**e, "set": new} if e.get("set") == old else e for e in rows]})
+
+    def add_entry(self, name: str, total: float, scores: list[float], sig: str, legacy: str | None = None) -> dict:
         """Record a finished ranked round: its place on the board and the player's best before it."""
-        before = [e for e in self.entries(sig) if e.get("name") == name]
-        best_before = max((float(e["total"]) for e in before), default=None)
+        before = [e for e in self.entries(sig, legacy) if e["name"] == name]
+        best_before = max((e["total"] for e in before), default=None)
         entry = {"name": name, "total": round(float(total), 1), "scores": [round(float(x), 1) for x in scores],
                  "set": sig, "at": time.time()}
-        raw = self._read("leaderboard.json", {})
-        rows = [e for e in raw.get("entries", []) if isinstance(e, dict)] + [entry]
-        self._write("leaderboard.json", {"entries": rows})
+        rows = self._raw_entries()
+        if rows is None and (self.root / "leaderboard.json").exists():  # not a board: kept aside, not overwritten
+            (self.root / "leaderboard.json").replace(self.root / f"leaderboard.bad-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        self._write("leaderboard.json", {"entries": [*(rows or []), entry]})
         # the place among the players (each by their best round), this round counted as this player's
         others = {}
-        for e in self.entries(sig):
-            if e.get("name") != name:
-                others[e.get("name")] = max(others.get(e.get("name"), float("-inf")), float(e.get("total", 0)))
+        for e in self.entries(sig, legacy):
+            if e["name"] != name:
+                others[e["name"]] = max(others.get(e["name"], float("-inf")), e["total"])
         rank = 1 + sum(1 for best in others.values() if best > entry["total"])
         return {"rank": rank, "of": len(others) + 1, "best_before": best_before,
                 "record": best_before is None or entry["total"] > best_before, "at": entry["at"]}
 
-    def board(self, sig: str, top: int = 10) -> list[dict]:
+    def board(self, sig: str, top: int = 10, legacy: str | None = None) -> list[dict]:
         """The best round of each player, best first (a player's other rounds do not take places)."""
         seen, out = set(), []
-        for e in self.entries(sig):
-            if e.get("name") in seen:
+        for e in self.entries(sig, legacy):
+            if e["name"] in seen:
                 continue
-            seen.add(e.get("name"))
-            out.append({"name": e.get("name"), "total": e.get("total"), "at": e.get("at")})
+            seen.add(e["name"])
+            out.append({"name": e["name"], "total": e["total"], "at": e["at"]})
             if len(out) >= top:
                 break
         return out

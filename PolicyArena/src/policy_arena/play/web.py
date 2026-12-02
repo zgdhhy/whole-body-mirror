@@ -3,7 +3,7 @@
 ``GET /api/live`` streams ``snapshot()`` (4 Hz); ``GET /api/camera`` the bridge's camera images (as the show);
 ``GET /api/play/view`` (WebSocket, 25 Hz) the robot's outline on the wall for the page's wall view;
 ``POST /api/recordings`` saves a browser camera recording as an MP4 (as the show); ``POST /api/play/recordings`` the same, named
-by the recording's start time (a game's automatic recording);
+by the recording's start time (a game's automatic recording; ``clip``: the page's id of it, a retry saves it once);
 Images: ``/api/play/hole/{level}/{name}.png`` (a hole's wall), ``/api/play/result/{n}.png`` (a wall's score: the
 robot's silhouette, hits red), ``/api/play/capture/{i}/camera.jpg`` and ``/api/play/capture/{i}/pose.png?dilate=cm``
 (a captured frame, its hole).
@@ -20,7 +20,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar
@@ -137,6 +139,8 @@ class PlayController(StageController):
             st.capture.discard()
         elif name == 'capture_save':
             return self.capture_save(payload.get('items'))
+        elif name in ('hole_delete', 'hole_level') and st.game.uses(payload.get('id')):
+            raise ValueError('这个空隙还在正在进行的这一局里，结束本局后再删除或改等级。')
         elif name == 'hole_delete':
             st.holes.delete(payload.get('id'))
         elif name == 'hole_level':
@@ -215,26 +219,51 @@ def play_snapshot(st: PlayStage, controller: PlayController, bridge: BridgeProce
 
 # The page's camera recordings, one folder per page under recordings/ (``kind``: the page that recorded it).
 RECORDING_FOLDERS = {'mocap': '热身', 'game': '游玩', 'capture': '采集'}
+CLIP = re.compile(r'^[A-Za-z0-9_-]{1,64}$')  # the page's id of a recording (its retries send the same)
+CLIPS_KEPT = 200
+_clips: OrderedDict[str, dict] = OrderedDict()  # clip id -> the saved recording's response (the newest last)
+_clips_saving: set[str] = set()
 
 
 async def save_game_recording(request: web.Request) -> web.Response:
     """A camera recording of one of the page's three pages (``kind``: mocap | game | capture): converted to MP4 as the
     show's (recordings/), then moved into that page's folder (recordings/热身, 游玩, 采集) and named by its start time,
-    local (``2026-11-26_10-42-13.mp4``; ``-2``, ``-3`` ... when taken)."""
+    local (``2026-11-26_10-42-13.mp4``; ``-2``, ``-3`` ... when taken). ``clip`` (optional): the page's id of the
+    recording; a retry of one saved already (the response lost) answers with that file instead of saving it again."""
     folder = RECORDING_FOLDERS.get(request.query.get('kind', 'game'))
     if folder is None:
         return web.json_response({'ok': False, 'error': 'kind: mocap | game | capture'}, status=400)
-    saved = json.loads((await save_recording(request)).text)
-    source = Path(saved['path'])
-    started = datetime.strptime(request.query['started'], '%Y-%m-%dT%H:%M:%S.%fZ').replace(tzinfo=timezone.utc).astimezone()
-    stem = started.strftime('%Y-%m-%d_%H-%M-%S')
-    directory = source.parent / folder
-    directory.mkdir(parents=True, exist_ok=True)
-    target, n = directory / (stem + '.mp4'), 2
-    while target.exists():
-        target, n = directory / f'{stem}-{n}.mp4', n + 1
-    source.replace(target)
-    return web.json_response({'ok': True, 'name': target.name, 'folder': folder, 'path': str(target)})
+    clip = request.query.get('clip')
+    if clip is not None and not CLIP.match(clip):
+        return web.json_response({'ok': False, 'error': 'clip: 1-64 of A-Z a-z 0-9 _ -'}, status=400)
+    if clip is not None:
+        known = _clips.get(clip)
+        if known is not None and Path(known['path']).is_file():
+            _clips.move_to_end(clip)
+            return web.json_response(known)
+        if clip in _clips_saving:
+            return web.json_response({'ok': False, 'error': '这段录像正在保存，稍后再试。'}, status=409)
+        _clips_saving.add(clip)
+    try:
+        saved = json.loads((await save_recording(request)).text)
+        source = Path(saved['path'])
+        started = datetime.strptime(request.query['started'], '%Y-%m-%dT%H:%M:%S.%fZ').replace(tzinfo=timezone.utc).astimezone()
+        stem = started.strftime('%Y-%m-%d_%H-%M-%S')
+        directory = source.parent / folder
+        directory.mkdir(parents=True, exist_ok=True)
+        target, n = directory / (stem + '.mp4'), 2
+        while target.exists():
+            target, n = directory / f'{stem}-{n}.mp4', n + 1
+        source.replace(target)
+        result = {'ok': True, 'name': target.name, 'folder': folder, 'path': str(target)}
+        if clip is not None:
+            _clips[clip] = result
+            _clips.move_to_end(clip)
+            while len(_clips) > CLIPS_KEPT:
+                _clips.popitem(last=False)
+        return web.json_response(result)
+    finally:
+        _clips_saving.discard(clip)
 
 
 def held_kind(st: PlayStage) -> str | None:
@@ -248,7 +277,7 @@ def held_kind(st: PlayStage) -> str | None:
 def ranked_snapshot(st: PlayStage) -> dict:
     """The ranked set and its board (two small files, read with every snapshot)."""
     ranked = st.holes.ranked()
-    return {**ranked, 'board': st.holes.board(ranked['sig'], 10)}
+    return {**ranked, 'board': st.holes.board(ranked['sig'], 10, ranked['legacy'])}
 
 
 def orbit(start: np.ndarray, end: np.ndarray, pivot: np.ndarray, k: float) -> np.ndarray:
@@ -441,8 +470,9 @@ class PlayWeb(WebApp):
             return index, self.play.capture.qpos[index]
 
     async def capture_jpg(self, request):
-        index, _ = self._captured(request)
-        data = self.play.capture.camera_at(index)
+        with self.play.lock:  # a capture started or discarded meanwhile empties the lists
+            index = self.play.capture.check(int(request.match_info['i']))
+            data = self.play.capture.camera_at(index)
         if data is None:
             raise web.HTTPNotFound()
         return web.Response(body=data, content_type='image/jpeg', headers={'Cache-Control': 'max-age=600'})

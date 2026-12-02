@@ -1,0 +1,7 @@
+# A command of the page on the sim end, carried out by the compute end (policy_arena/show/web.py ShowController):
+# a JSON object as POST /api/command takes it, or {"command": "_files", path, kind, query, folder} (the file browser).
+string request
+---
+bool ok
+string response             # the JSON answer
+string error                # why it failed (shown on the page)

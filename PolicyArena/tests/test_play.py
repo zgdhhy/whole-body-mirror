@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -83,7 +84,7 @@ class FakeStage:
     def begin_round(self, source):
         self.calls.append("begin")
 
-    def end_round(self, reason):
+    def end_round(self, reason, keep_held=False):
         self.calls.append("end")
 
     def reset_robot(self, reason):
@@ -161,7 +162,8 @@ def test_ranked_set_and_board(tmp_path, robot_sil):
     store = HoleStore(tmp_path)
     a = store.save("easy", q, figure, 5.0, agent.robot.name, name="a")
     b = store.save("hard", q, figure, 5.0, agent.robot.name, name="b")
-    assert store.ranked() == {"holes": [], "speed": "normal", "sig": store.signature([], "normal")}
+    assert store.ranked() == {"holes": [], "speed": "normal", "sig": store.signature([], "normal"),
+                              "legacy": store.legacy_signature([], "normal")}
     ranked = store.set_ranked([b, a], "fast")
     sig = ranked["sig"]
     assert ranked["holes"] == [b, a] and ranked["speed"] == "fast"
@@ -176,10 +178,19 @@ def test_ranked_set_and_board(tmp_path, robot_sil):
     again = store.add_entry("小明", 70.0, [70, 70], sig)  # worse than his best: no record, behind 小红
     assert again["rank"] == 2 and again["of"] == 2 and not again["record"] and again["best_before"] == 80.0
     assert [(e["name"], e["total"]) for e in store.board(sig)] == [("小红", 90.0), ("小明", 80.0)]  # each player's best
-    moved = store.set_level(a, "normal")  # the same pose: still ranked, the same board
-    assert store.ranked()["holes"] == [b, moved] and store.ranked()["sig"] == sig
+    moved = store.set_level(a, "normal")  # the same pose: still ranked, its board moved along to the new signature
+    ranked = store.ranked()
+    assert ranked["holes"] == [b, moved] and ranked["sig"] != sig
+    assert [(e["name"], e["total"]) for e in store.board(ranked["sig"])] == [("小红", 90.0), ("小明", 80.0)]
     store.delete(b)  # gone from the set: a new board
-    assert store.ranked()["holes"] == [moved] and store.ranked()["sig"] != sig
+    assert store.ranked()["holes"] == [moved] and not store.board(store.ranked()["sig"])
+    store.add_entry("小刚", 60.0, [60], store.ranked()["sig"])
+    # a ranked hole deleted behind the set's back (still in ranked.json): moving another keeps the board shown
+    (tmp_path / "ranked.json").write_text(json.dumps({"holes": [b, moved], "speed": "fast"}), encoding="utf-8")
+    shown = store.ranked()["sig"]
+    assert [e["name"] for e in store.board(shown)] == ["小刚"]
+    store.set_level(moved, "hard")
+    assert [e["name"] for e in store.board(store.ranked()["sig"])] == ["小刚"]
 
 
 def test_ranked_round_report(tmp_path, robot_sil):
@@ -490,3 +501,255 @@ def test_judged_at_the_contact(tmp_path, robot_sil):
         game.tick(0.02)
     assert game.results[0]["score"] == r["score"] and game.results[0]["hit_cm2"] == r["hit_cm2"] and r["score"] >= 99
     assert game.view["polys"] == frozen  # the outline stays the contact's
+
+
+def stand_figure(agent, s, q):
+    from policy_arena.play import silhouette as sil
+
+    return sil.rasterize(s.polygons(s.pose(sil.canonical_qpos(agent.robot, q)), (0, 0), 0.0)[0])
+
+
+def run_until(game, st, done, steps=2000):
+    for _ in range(steps):
+        st.time += 0.02
+        game.tick(0.02)
+        if done():
+            return
+    raise AssertionError("not reached")
+
+
+def test_hole_in_a_running_round_is_kept(tmp_path, robot_sil):
+    """A hole still to play (or being played) can be neither deleted nor moved; holes deleted on disk meanwhile are
+    played from memory (loaded at the start)."""
+    from types import SimpleNamespace
+
+    from policy_arena.play import web as pw
+    from policy_arena.play.game import Game
+    from policy_arena.play.holes import HoleStore
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    figure = stand_figure(agent, s, q)
+    store = HoleStore(tmp_path)
+    a = store.save("easy", q, figure, 5.0, agent.robot.name, name="a")
+    b = store.save("easy", q, figure, 5.0, agent.robot.name, name="b")
+    st = FakeStage(agent, s, store, q)
+    game = Game(st)
+    game.start(store, level="easy", count=2, speed="fast")
+    page = SimpleNamespace(play=SimpleNamespace(game=game, holes=store, capture=SimpleNamespace(state="idle")))
+    for name, payload in (("hole_delete", {"id": game.queue[1]}), ("hole_level", {"id": game.queue[0], "level": "hard"})):
+        with pytest.raises(ValueError, match="正在进行"):
+            pw.PlayController.command(page, name, payload)
+    assert set(store.ids()) == {a, b}
+    for hole_id in (a, b):  # gone on disk and refreshed: the round goes on
+        (tmp_path / f"{hole_id}.npz").unlink()
+    store.refresh()
+    run_until(game, st, lambda: game.state == "done", 6000)
+    assert len(game.results) == 2
+    assert not game.uses(a)  # over: free to go
+
+
+def test_broken_holes_at_the_start(tmp_path, robot_sil):
+    """Unreadable holes (a corrupt file, another grid) are left out of a random pool, and refuse a chosen hole or a
+    ranked set; nothing left: no round."""
+    from policy_arena.play.game import Game
+    from policy_arena.play.holes import HoleStore
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    store = HoleStore(tmp_path)
+    good = store.save("normal", q, stand_figure(agent, s, q), 5.0, agent.robot.name, name="good")
+    (tmp_path / "normal" / "corrupt.npz").write_bytes(b"not a zip")
+    np.savez(tmp_path / "normal" / "grid.npz", mask=np.zeros((3, 3), bool), silhouette=np.zeros((3, 3), bool),
+             dilate_cm=5.0, res=0.01)
+    store.refresh()
+    st = FakeStage(agent, s, store, q)
+    logged = []
+    st.log = lambda message, kind="info": logged.append(message)
+    game = Game(st)
+    game.start(store, level="normal", count=10, speed="fast")
+    assert game.queue == [good] * 10 and sum("left out" in m for m in logged) == 2
+    for hole in ("normal/corrupt", "normal/grid"):
+        with pytest.raises(ValueError):
+            game.start(store, hole=hole)
+    store.set_ranked([good, "normal/corrupt"], "fast")
+    with pytest.raises(ValueError, match="排位"):
+        game.start(store, kind="ranked", player="p")
+    store.delete(good)
+    with pytest.raises(ValueError, match="读不出来"):
+        game.start(store, level="normal")
+
+
+def test_game_error_ends_the_round(tmp_path, robot_sil):
+    """Whatever the game's step raises is logged and ends the round (as a stop); the stage's step never sees it."""
+    from types import SimpleNamespace
+
+    from policy_arena.play.game import Game
+    from policy_arena.play.holes import HoleStore
+    from policy_arena.play.stage import PlayStage
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    store = HoleStore(tmp_path)
+    hid = store.save("easy", q, stand_figure(agent, s, q), 5.0, agent.robot.name, name="a")
+    st = FakeStage(agent, s, store, q)
+    logged = []
+    st.log = lambda message, kind="info": logged.append((kind, message))
+    game = Game(st)
+    game.start(store, level="easy", count=3, speed="fast")
+    run_until(game, st, lambda: bool(game.results))
+
+    def broken():
+        raise RuntimeError("boom")
+
+    game._spawn = broken
+    holder = SimpleNamespace(game=game, log=st.log, _game_error=None)
+    run_until(game, st, lambda: game.wall is None, 400)  # the follow-through over: the next wall spawns next
+    PlayStage._game_tick(holder, 0.02)
+    assert game.state == "done" and game.report and not game.report["complete"]  # stopped: the walls played reported
+    assert st.calls[-1] == "end" and any(kind == "error" and "boom" in m for kind, m in logged)
+    game.tick = lambda dt: broken()  # not running: logged once, not every step
+    for _ in range(5):
+        PlayStage._game_tick(holder, 0.02)
+    assert sum("boom" in m for _, m in logged) == 1  # the same error as the one that ended the round
+    assert hid
+
+
+def test_malformed_ranked_files(tmp_path, capsys):
+    """ranked.json / leaderboard.json of the wrong shape are an empty set / board (warned once), never an error."""
+    import json
+
+    from policy_arena.play.holes import HoleStore
+
+    store = HoleStore(tmp_path)
+    for ranked in ([], {"holes": 5}, {"holes": "abc", "speed": ["x"]}, None):
+        (tmp_path / "ranked.json").write_text(json.dumps(ranked))
+        assert store.ranked()["holes"] == [] and store.ranked()["speed"] == "normal"
+    sig = store.ranked()["sig"]
+    for board in ([], {"entries": None}, {"entries": {"a": 1}}, 3):
+        (tmp_path / "leaderboard.json").write_text(json.dumps(board))
+        assert store.board(sig) == [] and store.entries(sig) == []
+    rows = [{"name": "a", "total": None, "set": sig}, {"name": "b", "total": "x", "set": sig},
+            {"name": ["c"], "total": 50, "set": sig}, {"name": "d", "total": 60, "set": sig, "at": "later"},
+            {"name": "e", "total": 70.5, "set": sig, "at": 1.0}, "junk"]
+    (tmp_path / "leaderboard.json").write_text(json.dumps({"entries": rows}))
+    for _ in range(3):
+        assert [(e["name"], e["total"]) for e in store.board(sig)] == [("e", 70.5), ("d", 60.0)]
+    placed = store.add_entry("f", 65.0, [65.0], sig)
+    assert placed["rank"] == 2 and placed["of"] == 3
+    assert len(json.loads((tmp_path / "leaderboard.json").read_text())["entries"]) == 6  # the bad ones kept as written
+    (tmp_path / "leaderboard.json").write_text("[]")
+    store.add_entry("g", 10.0, [10.0], sig)  # not a board: set aside, a new one
+    assert [e["name"] for e in store.board(sig)] == ["g"] and list(tmp_path.glob("leaderboard.bad-*.json"))
+    out = capsys.readouterr().out
+    assert out.count("3 malformed entries skipped") == 1 and out.count("ranked.json is not an object") == 1
+
+
+def test_last_wall_hint_shows(tmp_path, robot_sil):
+    """The last wall's outcome (the cut held: the page's 穿过去了 / 擦到墙了) shows like any other while the round ends."""
+    from types import SimpleNamespace
+
+    from policy_arena.play import web as pw
+    from policy_arena.play.game import Game
+    from policy_arena.play.holes import HoleStore
+    from policy_arena.play.stage import PlayStage
+
+    class HeldStage(FakeStage):
+        held = False
+
+        def hold(self, reason):
+            super().hold(reason)
+            self.held = True
+
+        def end_round(self, reason, keep_held=False):
+            super().end_round(reason)
+            self.held = self.held and keep_held
+
+        def reset_robot(self, reason):
+            super().reset_robot(reason)
+            self.held = False
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    store = HoleStore(tmp_path)
+    hid = store.save("easy", q, stand_figure(agent, s, q), 5.0, agent.robot.name, name="a")
+    st = HeldStage(agent, s, store, q)
+    st.game = game = Game(st)
+    game.start(store, hole=hid, speed="fast")
+    run_until(game, st, lambda: bool(game.results))
+    assert "end" in st.calls and pw.held_kind(st) == "clean"  # the round over, the hint up
+    run_until(game, st, lambda: game.state == "done")
+    assert pw.held_kind(st) is None
+    real = SimpleNamespace(held=True, session=None)  # the stage's own: kept only when asked
+    PlayStage.end_round(real, "game over", keep_held=True)
+    assert real.held
+    PlayStage.end_round(real, "game stopped")
+    assert not real.held
+
+
+def test_grade_of_the_shown_score():
+    """Graded (and shattered) on the score as shown, to 0.1."""
+    from policy_arena.play.game import SHATTER_FIT, grade, points
+
+    assert points(0.7496) == 75.0 and grade(74.96) == "pass" and not points(0.7496) < 100 * SHATTER_FIT
+    assert points(0.7494) == 74.9 and grade(74.94) == "crash" and points(0.7494) < 100 * SHATTER_FIT
+    assert grade(89.96) == "perfect" and grade(79.95) == "great"
+
+
+def test_hole_names_unique_across_levels(tmp_path, robot_sil):
+    """One name, one hole in the whole library; a ranked board signs the level too (old name-only boards still read)."""
+    import json
+
+    from policy_arena.play.holes import HoleStore
+
+    agent, s = robot_sil
+    q = stand_qpos(agent)
+    figure = stand_figure(agent, s, q)
+    store = HoleStore(tmp_path)
+    a = store.save("easy", q, figure, 5.0, agent.robot.name, name="pose-1")
+    b = store.save("hard", q, figure, 5.0, agent.robot.name, name="pose-1")  # the same frame to another level
+    assert a == "easy/pose-1" and b == "hard/pose-1-2"
+    assert store.set_level(b, "easy") == "easy/pose-1-2"
+    assert store.signature(["easy/x"], "fast") != store.signature(["hard/x"], "fast")
+    ranked = store.set_ranked([a], "fast")
+    old = {"name": "老玩家", "total": 88.0, "set": store.legacy_signature([a], "fast"), "at": 1.0}
+    (tmp_path / "leaderboard.json").write_text(json.dumps({"entries": [old]}))
+    assert [e["name"] for e in store.board(ranked["sig"], legacy=ranked["legacy"])] == ["老玩家"]
+    assert store.board(ranked["sig"]) == []
+
+
+def test_recording_retry_saves_once(tmp_path, monkeypatch):
+    """A retry of a saved recording (the same ``clip``) answers with the file saved before instead of a second one."""
+    import asyncio
+    import json
+
+    from aiohttp import web
+    from aiohttp.test_utils import make_mocked_request
+
+    from policy_arena.play import web as pw
+
+    saves = []
+
+    async def fake_save(request):
+        saves.append(1)
+        f = tmp_path / "camera-x.mp4"
+        f.write_bytes(b"mp4")
+        return web.json_response({"ok": True, "path": str(f)})
+
+    monkeypatch.setattr(pw, "save_recording", fake_save)
+
+    def post(clip=None):
+        query = "started=2026-11-26T02:42:13.000Z&kind=game" + (f"&clip={clip}" if clip is not None else "")
+        return asyncio.run(pw.save_game_recording(make_mocked_request("POST", f"/api/play/recordings?{query}")))
+
+    first = json.loads(post("retry-test_1").text)
+    again = json.loads(post("retry-test_1").text)
+    assert again == first and len(saves) == 1 and len(list((tmp_path / "游玩").iterdir())) == 1
+    other = json.loads(post("retry-test_2").text)  # another recording of the same second: -2
+    assert other["path"] != first["path"] and Path(other["path"]).stem.endswith("-2")
+    Path(first["path"]).unlink()  # gone meanwhile: saved again
+    assert Path(json.loads(post("retry-test_1").text)["path"]).exists() and len(saves) == 3
+    assert post("bad id!").status == 400 and post("x" * 65).status == 400 and len(saves) == 3
+    post()
+    post()  # no clip: as before, each saved
+    assert len(saves) == 5

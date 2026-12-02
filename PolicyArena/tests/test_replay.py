@@ -56,3 +56,37 @@ def test_checks_find_joint_range_and_floor_problems(workspace):
     assert st.frame_rows()[0]["joints_over"] == 0
 
 
+def test_robot_added_mid_clip_joins_at_the_stage_time(stage, workspace):
+    first = stage.puppets[0]
+    stage.seek(2.0 / 3)  # paused at frame 20
+    p = stage.add_robot(workspace / "robot" / "robot.xml")
+    assert p.frame == first.frame == 20 and np.isclose(stage.time, 2.0 / 3)
+    stage.step()  # one frame each, no catch-up from frame 0
+    assert p.frame == first.frame == 21
+
+
+def test_colours_are_not_repeated_after_a_removal(stage, workspace):
+    from policy_arena.core.stage import PALETTE
+
+    robot = workspace / "robot" / "robot.xml"
+    b, c = stage.add_robot(robot), stage.add_robot(robot)
+    assert [p.color for p in stage.puppets] == PALETTE[:3]
+    stage.remove(stage.puppets.index(b))
+    d = stage.add_robot(robot)
+    assert d.color == PALETTE[1] and len({p.color for p in stage.puppets}) == 3 and c.color == PALETTE[2]
+    for _ in range(len(PALETTE)):  # every colour in use: cycles
+        stage.add_robot(robot)
+    assert len(stage.puppets) == len(PALETTE) + 3
+
+
+def test_clip_end_stays_on_the_last_frame(stage):
+    p = stage.puppets[0]
+    stage.cfg.on_end = "stop"
+    while not stage.all_done:
+        stage.step()
+        assert stage.time <= stage.duration + 1e-9
+    assert p.frame == p.ref.last and np.isclose(stage.time, stage.duration) and np.isclose(stage.duration, 2.0)
+    stage.step_by(-1)  # one frame back from the end
+    assert p.frame == p.ref.last - 1
+    stage.step_by(1)
+    assert p.frame == p.ref.last

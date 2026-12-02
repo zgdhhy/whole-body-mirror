@@ -17,6 +17,14 @@ SPEEDS = (.1, .25, .5, 1., 2., 4., 8.)
 MAX_FILE_ENTRIES = 200
 
 
+def local_path(text: str) -> Path:
+    """An absolute path on this machine; ValueError for one that cannot be resolved (unknown ~user, symlink loop)."""
+    try:
+        return Path(text).expanduser().resolve()
+    except RuntimeError as error:
+        raise ValueError(f'Cannot resolve {text}: {error}') from error
+
+
 class StageController:
     SUFFIXES: ClassVar[dict[str, tuple[str, ...]]] = {}  # import kind -> file suffixes the file browser shows
     TITLE = 'Policy Arena'  # native file dialog title prefix
@@ -33,8 +41,10 @@ class StageController:
         self.camera_request = False  # consumed by the web loop, which owns the browser cameras
         self.camera_reset = False  # also drop the follow offset first (the robot was put back at the origin)
         self.busy = False
-        self._commands = threading.Lock()
+        self._commands = threading.Lock()  # held through a whole command (imports can take long)
         self._dialog_lock = threading.Lock()
+        self._dirs = threading.Lock()  # last_dir only: browsing never waits for a command
+        self.file_dialog = file_dialog
         self.native = native_backend() if file_dialog in ('auto', 'native') else None
         # Each import kind usually lives in its own tree, so each keeps its own starting directory.
         self.last_dir = {kind: Path.cwd() for kind in self.SUFFIXES}
@@ -155,21 +165,33 @@ class StageController:
                 self.apply_setting(key, payload[key])
 
     def _remember(self, kind: str, reference: str) -> None:
-        path = Path(reference).expanduser()
+        path = local_path(reference)
         if path.exists():
-            self.last_dir[kind] = path.resolve().parent
+            with self._dirs:
+                self.last_dir[kind] = path.parent
+
+    def native_picker(self, local: bool) -> bool:
+        """Whether the page should use the native dialog: it opens on this machine's screen, so with ``auto`` only
+        for a browser on this machine (``local``)."""
+        return self.native is not None and (local or self.file_dialog == 'native')
 
     def files(self, path: str | None, kind: str, query: str = '', folder: bool = False) -> dict:
+        """List a directory on this machine (no stage access: does not wait for a running command)."""
         if kind not in self.SUFFIXES:
             raise ValueError('Unknown file type.')
-        directory = Path(path).expanduser().resolve() if path else self.last_dir[kind]
+        query = query if isinstance(query, str) else ''
+        if path:
+            directory = local_path(path)
+        else:
+            with self._dirs:
+                directory = self.last_dir[kind]
         if not directory.is_dir():
             raise ValueError('This directory does not exist. Choose its parent or enter another path.')
-        with self._commands:
-            self.last_dir[kind] = directory
         entries = sorted(directory.iterdir(), key=lambda item: (not item.is_dir(), item.name.casefold()))
         entries = [item for item in entries if not item.name.startswith('.') and query.casefold() in item.name.casefold()
                    and (item.is_dir() or (not folder and item.suffix.lower() in self.SUFFIXES[kind]))]
+        with self._dirs:  # only a directory that could be listed is opened next time
+            self.last_dir[kind] = directory
         return {'path': str(directory), 'parent': str(directory.parent), 'total': len(entries),
                 'entries': [{'name': item.name, 'path': str(item), 'directory': item.is_dir()} for item in entries[:MAX_FILE_ENTRIES]]}
 
@@ -179,10 +201,13 @@ class StageController:
         if not self._dialog_lock.acquire(blocking=False):
             raise ValueError('A file picker is already open.')
         try:
-            path = native_pick(self.native, f'{self.TITLE} · {kind}', self.last_dir[kind], folder,
+            with self._dirs:
+                start = self.last_dir[kind]
+            path = native_pick(self.native, f'{self.TITLE} · {kind}', start, folder,
                                ['*' + suffix for suffix in self.SUFFIXES[kind]])
             if path:
-                self.last_dir[kind] = path if path.is_dir() else path.parent
+                with self._dirs:
+                    self.last_dir[kind] = path if path.is_dir() else path.parent
             return str(path) if path else None
         finally:
             self._dialog_lock.release()

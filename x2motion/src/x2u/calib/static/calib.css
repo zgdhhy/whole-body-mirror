@@ -1,0 +1,93 @@
+/* x2u-calib: the arena pages' look (core/ui/static/base.css), without depending on the arena. */
+:root {
+  --surface: #fff; --paper: #f5f6f7; --sunken: #eef0f2; --line: #e5e8eb; --line-strong: #d2d7dc;
+  --ink: #1b1f24; --ink-2: #5a626c; --ink-3: #8b939c; --good: #2c7a53; --warn: #9a5b06; --bad: #b8342c; --bad-soft: #fbe9e7;
+  --radius: 0.5rem; font-family: Barlow, 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 125%;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--ink); font-size: 0.875rem; line-height: 1.5; }
+h1, h2, p, dl, dd, ol, ul { margin: 0; padding: 0; list-style: none; }
+h1 { font-size: 1rem; }
+h2 { font-size: 0.875rem; }
+[hidden] { display: none !important; }
+.numeric { font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-2); font-size: 0.75rem; }
+.grow { flex: 1; }
+
+button, select { font: inherit; color: inherit; }
+button {
+  min-height: 2rem; padding: 0.25rem 0.75rem; border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--surface); font-size: 0.8125rem; font-weight: 600; cursor: pointer;
+}
+button:hover { background: var(--paper); border-color: var(--ink-3); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+button.big { min-height: 2.75rem; font-size: 1rem; }
+button.danger { color: var(--bad); }
+select { min-width: 0; flex: 1; min-height: 2rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); font-size: 0.75rem; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.segmented { display: inline-flex; padding: 2px; border-radius: var(--radius); background: var(--sunken); }
+.segmented button { min-height: 1.75rem; border: 0; background: transparent; color: var(--ink-2); font-size: 0.75rem; }
+.segmented button[aria-pressed='true'] { background: var(--surface); color: var(--ink); }
+.check { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--ink-2); font-size: 0.8125rem; cursor: pointer; }
+.row { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.pill { padding: 0.125rem 0.625rem; border-radius: 62rem; background: var(--sunken); color: var(--ink-2); font-size: 0.75rem; font-weight: 600; }
+.pill:empty { display: none; }
+.pill[data-level='good'] { color: var(--good); }
+.pill[data-level='warn'] { color: var(--warn); }
+.pill[data-level='bad'] { background: var(--bad-soft); color: var(--bad); }
+
+.topbar { display: flex; align-items: center; gap: 0.75rem; height: 3rem; padding: 0 1rem; border-bottom: 1px solid var(--line); }
+.topbar a { color: var(--ink-2); font-size: 0.8125rem; text-decoration: none; }
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 21rem; }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.75rem; gap: 0.5rem; background: var(--paper); }
+.viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.stage { position: relative; flex: 1; min-height: 0; border-radius: 0.625rem; background: #1b1f24; overflow: hidden; }
+#canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.hint { min-height: 1.5rem; font-size: 1rem; font-weight: 600; }
+aside { overflow-y: auto; border-left: 1px solid var(--line); }
+aside section { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
+#steps li { display: flex; gap: 0.5rem; padding: 0.125rem 0.5rem; border-radius: 0.375rem; color: var(--ink-3); font-size: 0.8125rem; }
+#steps li[data-state='done'] { color: var(--ink); }
+#steps li[data-state='next'] { background: var(--ink); color: var(--surface); font-weight: 600; }
+#steps li::before { content: '○'; }
+#steps li[data-state='done']::before { content: '●'; }
+#steps li[data-state='skipped']::before { content: '–'; }
+.result { font-size: 0.8125rem; overflow-wrap: anywhere; white-space: pre-line; }
+.result[data-level='good'] { color: var(--good); }
+.result[data-level='bad'] { color: var(--bad); }
+#facts { display: grid; grid-template-columns: auto 1fr; gap: 0 0.75rem; font-size: 0.75rem; }
+#facts dt { color: var(--ink-3); }
+#facts dd { overflow-wrap: anywhere; }
+#snaps { display: grid; gap: 0.375rem; font-size: 0.75rem; }
+#snaps li { display: flex; align-items: center; gap: 0.375rem; }
+#snaps li span { flex: 1; }
+#snaps button { min-height: 1.75rem; font-size: 0.75rem; }
+
+/* while taking photos: readable from the zone */
+.prompt {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: 1rem; background: rgba(27, 31, 36, .45); color: #fff;
+}
+.prompt-text { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.prompt-text strong { font-size: clamp(1.5rem, 4.5vw, 4rem); line-height: 1.2; text-shadow: 0 2px 8px #000; }
+.prompt-due { font-size: clamp(3rem, 10vw, 8rem); font-weight: 700; line-height: 1; text-shadow: 0 2px 8px #000; }
+.prompt[data-flash] { background: rgba(255, 255, 255, .6); }
+.floor { position: absolute; right: 1rem; bottom: 1rem; width: 12rem; height: 8rem; }
+.floor::before { content: ''; position: absolute; inset: 1rem 1rem 2rem; border: 3px solid rgba(255, 255, 255, .7); clip-path: polygon(20% 0, 80% 0, 100% 100%, 0 100%); background: rgba(255, 255, 255, .15); }
+.floor i { position: absolute; width: 1.25rem; height: 1.25rem; margin: -0.625rem; border-radius: 50%; background: rgba(255, 255, 255, .5); }
+.floor i[data-on] { background: #4cc38a; outline: 4px solid #fff; }
+.floor i[data-spot='far_left'] { left: 3.4rem; top: 1rem; }
+.floor i[data-spot='far_right'] { left: 8.6rem; top: 1rem; }
+.floor i[data-spot='centre'] { left: 6rem; top: 3.5rem; }
+.floor i[data-spot='near_left'] { left: 1rem; top: 6rem; }
+.floor i[data-spot='near_right'] { left: 11rem; top: 6rem; }
+.floor-marker { position: absolute; left: 5.6rem; top: 4.6rem; padding: 0 0.25rem; background: #000; font-weight: 700; opacity: .4; }
+.floor-marker[data-on] { opacity: 1; outline: 3px solid #4cc38a; }
+.floor-camera { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 0.75rem; }
+@media (max-width: 60em) {
+  body { overflow: auto; }
+  .app { grid-template-columns: 1fr; }
+  .stage { flex: none; aspect-ratio: 5 / 4; }
+}

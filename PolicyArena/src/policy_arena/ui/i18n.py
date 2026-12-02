@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from policy_arena.core.ui.filepicker import PICKER_ZH
-
 LANGS = {"zh": "中文", "en": "English"}
 
 ZH = {
-    **PICKER_ZH,  # in-page file browser
     # header
     "motion-tracking policy arena": "策略练武场",
     "Language": "语言",

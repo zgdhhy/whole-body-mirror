@@ -1,4 +1,4 @@
-"""PlayStage: the show's live tracking (one policy following the camera through x2ultra) plus the wall game, the
+"""PlayStage: the show's live tracking (one policy following the camera through x2motion) plus the wall game, the
 pose capture and the warm-up (the page's 热身: the robot simply follows the person), stepped after every control step.
 
 The robot only follows the person during a round (the session's ``button`` trigger): a game, a capture or a warm-up
@@ -10,8 +10,8 @@ capture started meanwhile takes the round over. (The warm-up is called mocap in 
 
 The warm-up's auto start (the page's switch, armed while the warm-up page is shown): a person the standing zone locks,
 standing on both feet (the stream's foot contact) for ``AUTO_STAND_S`` in all, starts one; a break of up to
-``AUTO_GAP_S`` does not restart the count (x2ultra's still detector was too strict: on real standing recordings it
-never held 3 s). When they step in, x2ultra re-zeroes (its gravity levelling and floor calibrate again on the person
+``AUTO_GAP_S`` does not restart the count (x2motion's still detector was too strict: on real standing recordings it
+never held 3 s). When they step in, x2motion re-zeroes (its gravity levelling and floor calibrate again on the person
 standing there; the heading too, which with ``heading: camera`` stays the camera's); its contact restarts with it,
 so the first ``AUTO_GRACE_S`` count no breaks. A person a warm-up already ran for starts no other by standing on: they
 step out and back in."""
@@ -32,8 +32,8 @@ MOCAP_S = 60.0  # a warm-up's length (s) when the shared settings cannot be read
 MOCAP_STATES = ("idle", "running", "paused")
 AUTO_STAND_S = 1.5  # in the zone on both feet this long in all starts a warm-up (auto start)
 AUTO_GAP_S = 0.5  # a break this short does not restart the count
-AUTO_GRACE_S = 1.0  # after stepping in no break counts (x2ultra's re-zero restarts its foot contact)
-AUTO_CONTACT = 0.5  # a foot is down above this contact (the stream frame's, x2ultra's image contact)
+AUTO_GRACE_S = 1.0  # after stepping in no break counts (x2motion's re-zero restarts its foot contact)
+AUTO_CONTACT = 0.5  # a foot is down above this contact (the stream frame's, x2motion's image contact)
 # Knocked back by a shattered wall: thrown at KNOCK_SPEED (m/s) along the wall's travel, KNOCK_UP (m/s) up, tipping
 # over backwards at KNOCK_SPIN (rad/s); back on the stand after KNOCK_S.
 KNOCK_SPEED = 3.2
@@ -64,6 +64,7 @@ class PlayStage(ShowStage):
         self.mocap_auto = False  # the warm-up's auto start armed (the page's switch on, the warm-up page shown)
         self._auto: dict | None = None  # the person standing for it: {actor, since}
         self._auto_used: set[int] = set()  # people a warm-up ran for: they start no other by standing on
+        self._game_error: str | None = None  # the last error the game's step raised (logged once)
 
     @property
     def mocap(self) -> bool:
@@ -99,9 +100,11 @@ class PlayStage(ShowStage):
         s.set_mirror(source == "mocap")
         s.start(source)
 
-    def end_round(self, reason: str) -> None:
-        """Stop following: the robot goes back to its stand and waits for the next round."""
-        self.held = False
+    def end_round(self, reason: str, keep_held: bool = False) -> None:
+        """Stop following: the robot goes back to its stand and waits for the next round (``keep_held``: the last
+        wall's cut stays until the robot is reset, the page's hint with it)."""
+        if not keep_held:
+            self.held = False
         s = self.session
         if s is not None and s.round == "running":
             s.stop(reason)
@@ -330,6 +333,18 @@ class PlayStage(ShowStage):
 
     # ------------------------------------------------------------------ steps
 
+    def _game_tick(self, dt: float) -> None:
+        """The game's step; whatever it raises ends the round (as a stop) and never the server's loop."""
+        try:
+            self.game.tick(dt)
+        except Exception as error:  # noqa: BLE001 (a broken wall must not take the page down)
+            message = repr(error)
+            if self.game.state == "running":
+                self.game.abort(error)
+            elif message != self._game_error:
+                self.log(f"game step failed: {message}", "error")
+            self._game_error = message
+
     def step(self) -> None:
         with self.lock:
             if self.knocked and self.agent is not None:
@@ -341,7 +356,7 @@ class PlayStage(ShowStage):
             if a is None or self.silhouette is None or a.error:
                 return
             self.capture.tick()
-            self.game.tick(a.control_dt)
+            self._game_tick(a.control_dt)
             if self.mocap_state == "running":
                 self.mocap_left -= a.control_dt
                 self.mocap_elapsed += a.control_dt

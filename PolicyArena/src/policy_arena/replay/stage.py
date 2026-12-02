@@ -35,6 +35,11 @@ class ReplayStage(Stage):
     def _describe(self, actor: Puppet) -> str:
         return f"robot '{actor.name}'" + (f" ({actor.robot.spec.mjcf})" if actor.robot.spec.mjcf else "")
 
+    def _joined(self, actor: Puppet) -> None:
+        """A robot added mid-clip shows the frame at the stage's time (no restart: replay has no metrics)."""
+        if actor.ref is not None and actor.error is None:
+            actor.seek(round(min(self.time, actor.ref.last * actor.control_dt) / actor.control_dt))
+
     def add_robot(self, ref: str | Path, name: str | None = None) -> Puppet:
         """A robot path (directory with robot.yaml, robot.yaml, or MJCF), optionally ``PATH:VARIANT``."""
         path, variant = resolve_robot_path(ref)

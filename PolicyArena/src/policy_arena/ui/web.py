@@ -16,7 +16,7 @@ class WebUI(WebApp):
     log_tag = 'arena'
     banner = 'diagnostic dashboard'
 
-    def __init__(self, arena: Arena, host: str = '0.0.0.0', port: int = 8080, lang: str = 'zh',
+    def __init__(self, arena: Arena, host: str = '127.0.0.1', port: int = 8080, lang: str = 'zh',
                  file_dialog: str = 'auto'):
         self.arena = arena
         self.controller = ArenaController(arena, lang, file_dialog)

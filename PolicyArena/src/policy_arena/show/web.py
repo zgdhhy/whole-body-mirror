@@ -47,8 +47,10 @@ STATIC = {name: PAGE / name for name in ('show.js', 'show.css')}
 ASSETS = Path(__file__).resolve().parents[3] / 'assets'
 VIDEO_SUFFIXES = ('.mp4', '.avi', '.mov', '.mkv', '.webm', '.m4v')
 PERCEPTIONS = ('mediapipe', 'pear')
-MAX_EXTRA_BUFFER = 25
-MAX_LOOKAHEAD = 100
+# The settings command's ranges are the control panel's (livecfg): a value it takes is one the panel can save. The
+# lookahead is clamped to the policy's window anyway (ShowSession.K_policy), and 46 is the largest (SuperMimic's).
+MAX_EXTRA_BUFFER = int(livecfg.BY_KEY['extra_buffer'].max)
+MAX_LOOKAHEAD = int(livecfg.BY_KEY['lookahead'].max)
 HISTORY_POINTS = 160
 # "Reset view" for the show's one robot: close, nearly level and low (the shared framing is 3.2 m from 18 deg above,
 # and its 0.8 m margin alone keeps a single robot ~2 m away), looking at the pelvis.

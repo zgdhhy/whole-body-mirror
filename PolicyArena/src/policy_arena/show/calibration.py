@@ -61,7 +61,7 @@ class CalibrationService:
 
     def _start(self, show_port: int, options: dict, remote: bool) -> None:
         if not self.python.is_file():
-            raise OSError(f'x2ultra Python not found at {self.python}. Check --x2u-python or X2U_PYTHON.')
+            raise OSError(f'x2motion Python not found at {self.python}. Check --x2u-python or X2U_PYTHON.')
 
         source = options.get('source') or 'ros'
         # The split ROS2 launch supplies x2u_msgs via the sourced workspace's PYTHONPATH.

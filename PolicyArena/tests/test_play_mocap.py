@@ -2,7 +2,7 @@
 out), taken over by a game or a capture; the view from behind or from in front of the robot, and the camera move
 between them going round the robot.
 
-Runs on the tiny hopper robot of test_core with the show tests' fake bridge (no camera, no x2ultra)."""
+Runs on the tiny hopper robot of test_core with the show tests' fake bridge (no camera, no x2motion)."""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def test_knock_back(play_stage):
 
 
 def test_warmup_auto_start(play_stage):
-    """The auto start: a person locked in the standing zone on both feet AUTO_STAND_S in all starts a warm-up (x2ultra
+    """The auto start: a person locked in the standing zone on both feet AUTO_STAND_S in all starts a warm-up (x2motion
     told to recalibrate when they step in); a short break keeps the count, a long one restarts it; the same person
     does not start another by standing on; off, nothing starts."""
     from policy_arena.play.stage import AUTO_GAP_S, AUTO_GRACE_S, AUTO_STAND_S, MOCAP_S

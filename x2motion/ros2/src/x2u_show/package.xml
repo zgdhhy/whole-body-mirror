@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>x2u_show</name>
+  <version>0.1.0</version>
+  <description>The live show split in two ROS2 nodes: the compute end (perception, session, policy) and the sim end
+    (MuJoCo physics, a stand-in for the robot). The algorithms are policy_arena's, installed in the Python 3.10
+    environment the nodes run in (PolicyArena/.venv-ros).</description>
+  <maintainer email="noreply@example.com">x2motion</maintainer>
+  <license>Proprietary</license>
+
+  <depend>rclpy</depend>
+  <depend>std_msgs</depend>
+  <depend>x2u_msgs</depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

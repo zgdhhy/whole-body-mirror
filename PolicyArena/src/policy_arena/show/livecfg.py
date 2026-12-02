@@ -11,7 +11,7 @@ it, command-line options override it for one run, and the page's save button wri
 built-in defaults below; an unknown key or a bad value is ignored with a warning (the default is used).
 
 Values are in the ``arena show`` command line's terms (``Show`` fields); ``bridge_kwargs`` / ``show_kwargs`` map
-them onto ``BridgeOptions`` (x2ultra's process) and ``ShowCfg`` (the session).
+them onto ``BridgeOptions`` (x2motion's process) and ``ShowCfg`` (the session).
 """
 
 from __future__ import annotations
@@ -124,9 +124,9 @@ def updown(up_zh, up_en, down_zh, down_en, zero_zh=None, zero_en=None) -> dict:
 ITEMS = (
     # ------------------------------------------------------------------------------------------------ view correction
     Item("camera_calib", "view", "camera", "choice", "auto", "bridge", T("相机标定", "Camera calibration"),
-         T("用现场标定文件（x2ultra/config/camera/camera.yaml）把画面换算到真实世界：重力方向、地面、焦距和畸变。"
+         T("用现场标定文件（x2motion/calibration/camera/camera.yaml）把画面换算到真实世界：重力方向、地面、焦距和畸变。"
            "只对现场摄像头生效，播放视频文件时不加载。",
-           "Uses the site's calibration (x2ultra/config/camera/camera.yaml) to put the image in the world: gravity, "
+           "Uses the site's calibration (x2motion/calibration/camera/camera.yaml) to put the image in the world: gravity, "
            "floor, focal length and distortion. Live cameras only; video files are never calibrated."),
          {"auto": T("加载标定：人被摆正，PEAR 对偏离画面中心的人产生的倾斜也会被修正；有标定时重力校准自动关闭。",
                     "Calibrated: the person stands upright and PEAR's lean towards the image centre is undone; "
@@ -291,7 +291,7 @@ ITEMS = (
 BY_KEY = {item.key: item for item in ITEMS}
 KEYS = tuple(BY_KEY)
 
-# Where each value goes: BridgeOptions field (x2ultra's process) or ShowCfg field (the session).
+# Where each value goes: BridgeOptions field (x2motion's process) or ShowCfg field (the session).
 BRIDGE_FIELDS = {"camera_calib": "camera_calib", "level": "level", "floor": "floor", "heading": "heading",
                  "root_translation": "root_translation", "zone": "zone", "perception": "perception"}
 SESSION_FIELDS = {"foot_lock": "foot_lock", "min_knee_deg": "foot_min_knee_deg", "symmetric": "symmetric", "foot_swing_gain": "foot_swing_gain",
@@ -421,7 +421,7 @@ def save(values: dict, path: Path | None = None) -> Path:
 
 
 def bridge_kwargs(values: dict) -> dict:
-    """BridgeOptions fields of the values (x2ultra's process)."""
+    """BridgeOptions fields of the values (x2motion's process)."""
     return {f: values[k] for k, f in BRIDGE_FIELDS.items() if k in values}
 
 

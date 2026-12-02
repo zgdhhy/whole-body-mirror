@@ -1,0 +1,30 @@
+version: 1
+name: default
+created: '2026-11-24T10:33:06'
+heights_m:
+  hip: 0.8714
+  shoulder: 1.3851
+  ear: 1.5906
+spread_m:
+  hip: 0.0119
+  shoulder: 0.0125
+  ear: 0.0296
+measured:
+  snap_dir: /home/user/x2u_calib/f2-rec003803/snap150
+  source: video:/mnt/data/whole_body/rec_20261124_003803.mp4
+  calib: ../../eval/calib/rec_20261124_003803_board_camera.yaml
+  calib_scale: board
+  camera_height_m: 1.2025
+  photos_used: 109
+  dropped:
+  - snap_027.jpg
+  - snap_099.jpg
+  - snap_100.jpg
+  - snap_113.jpg
+  - snap_114.jpg
+  - snap_125.jpg
+  - snap_147.jpg
+  rms_px: 6.118
+  posture: rec24c spread 模式：在场地里走动换站位，自然站姿，不是立正
+  shoes: 未记录（录 rec24c 时那双）
+note: 棋盘格地面下量的（rec_20261124_003803），F2 2026-11-24；校准时穿同一双鞋、站直平视

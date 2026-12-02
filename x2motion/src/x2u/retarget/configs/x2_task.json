@@ -1,0 +1,262 @@
+{
+  "_doc": "X2 task definition (ADR 0003, 0006): robot links tracked per canonical keypoint, IK weights per GMR stage (soma-retargeter's X2 weights x10 with measured deviations), posture/collision/rate limits, operating joint limits. Human-side offsets live in adapters/*.json.",
+  "robot_root_link": "pelvis",
+  "root_keypoint": "pelvis",
+  "links": {
+    "pelvis": "pelvis",
+    "torso_link": "spine3",
+    "left_shoulder_roll_link": "left_shoulder",
+    "left_elbow_link": "left_elbow",
+    "left_wrist_roll_link": "left_wrist",
+    "left_hip_roll_link": "left_hip",
+    "left_knee_link": "left_knee",
+    "left_ankle_roll_link": "left_ankle",
+    "right_shoulder_roll_link": "right_shoulder",
+    "right_elbow_link": "right_elbow",
+    "right_wrist_roll_link": "right_wrist",
+    "right_hip_roll_link": "right_hip",
+    "right_knee_link": "right_knee",
+    "right_ankle_roll_link": "right_ankle"
+  },
+  "stage1": {
+    "pelvis": [
+      600.0,
+      100.0
+    ],
+    "torso_link": [
+      30.0,
+      100.0
+    ],
+    "left_shoulder_roll_link": [
+      15.0,
+      0.0
+    ],
+    "left_elbow_link": [
+      10.0,
+      3.0
+    ],
+    "left_wrist_roll_link": [
+      20.0,
+      12.0
+    ],
+    "left_hip_roll_link": [
+      15.0,
+      1.5
+    ],
+    "left_knee_link": [
+      10.0,
+      10.0
+    ],
+    "left_ankle_roll_link": [
+      300.0,
+      20.0
+    ],
+    "right_shoulder_roll_link": [
+      15.0,
+      0.0
+    ],
+    "right_elbow_link": [
+      10.0,
+      3.0
+    ],
+    "right_wrist_roll_link": [
+      20.0,
+      12.0
+    ],
+    "right_hip_roll_link": [
+      15.0,
+      1.5
+    ],
+    "right_knee_link": [
+      10.0,
+      10.0
+    ],
+    "right_ankle_roll_link": [
+      300.0,
+      20.0
+    ]
+  },
+  "stage2": {
+    "pelvis": [
+      600.0,
+      100.0
+    ],
+    "torso_link": [
+      30.0,
+      100.0
+    ],
+    "left_shoulder_roll_link": [
+      15.0,
+      0.0
+    ],
+    "left_elbow_link": [
+      10.0,
+      3.0
+    ],
+    "left_wrist_roll_link": [
+      20.0,
+      12.0
+    ],
+    "left_hip_roll_link": [
+      15.0,
+      1.5
+    ],
+    "left_knee_link": [
+      10.0,
+      10.0
+    ],
+    "left_ankle_roll_link": [
+      300.0,
+      20.0
+    ],
+    "right_shoulder_roll_link": [
+      15.0,
+      0.0
+    ],
+    "right_elbow_link": [
+      10.0,
+      3.0
+    ],
+    "right_wrist_roll_link": [
+      20.0,
+      12.0
+    ],
+    "right_hip_roll_link": [
+      15.0,
+      1.5
+    ],
+    "right_knee_link": [
+      10.0,
+      10.0
+    ],
+    "right_ankle_roll_link": [
+      300.0,
+      20.0
+    ]
+  },
+  "posture": {
+    "default": 0.05,
+    "match": [
+      [
+        "waist_pitch_joint",
+        0.0
+      ]
+    ]
+  },
+  "collision": {
+    "margin": 0.005,
+    "pairs": [
+      [
+        [
+          "left_elbow_link",
+          "left_wrist_yaw_link",
+          "left_wrist_pitch_link",
+          "left_wrist_roll_link",
+          "right_elbow_link",
+          "right_wrist_yaw_link",
+          "right_wrist_pitch_link",
+          "right_wrist_roll_link"
+        ],
+        [
+          "pelvis",
+          "torso_link",
+          "left_hip_pitch_link",
+          "left_hip_roll_link",
+          "left_hip_yaw_link",
+          "left_knee_link",
+          "right_hip_pitch_link",
+          "right_hip_roll_link",
+          "right_hip_yaw_link",
+          "right_knee_link"
+        ]
+      ],
+      [
+        [
+          "left_elbow_link",
+          "left_wrist_yaw_link",
+          "left_wrist_pitch_link",
+          "left_wrist_roll_link"
+        ],
+        [
+          "right_elbow_link",
+          "right_wrist_yaw_link",
+          "right_wrist_pitch_link",
+          "right_wrist_roll_link"
+        ]
+      ]
+    ]
+  },
+  "joint_velocity_limit": 12.0,
+  "warm_start_iterations": 20,
+  "limb_rebuild": {
+    "enabled": true,
+    "elbow_rest_bend_deg": 20.0
+  },
+  "smooth_limit_filter": {
+    "_doc": "soma's smooth joint filter: inside offset rad of a limit, pull toward the range centre (x2u.retarget.task.SmoothLimitTask). joint: [mask, offset lower, offset upper].",
+    "weight": 55.0,
+    "joints": {
+      "left_shoulder_pitch_joint": [
+        0.1,
+        1.02,
+        1.02
+      ],
+      "left_shoulder_yaw_joint": [
+        0.3,
+        1.02,
+        1.02
+      ],
+      "right_shoulder_pitch_joint": [
+        0.1,
+        1.02,
+        1.02
+      ],
+      "right_shoulder_yaw_joint": [
+        0.3,
+        1.02,
+        1.02
+      ]
+    }
+  },
+  "joint_limits": {
+    "_doc": "Operating limits (rad) tighter than the training MJCF, from soma-retargeter agibot_x2ultra.urdf @1733b82 (hip_yaw/ankle_roll also match the AgiBot deploy model). Effective range = these limits intersected with the training MJCF; a bound wider than the training model is an error (ADR 0005). soma's waist_pitch +/-0.4887 comes from v1.4.0 and is not used: X2 Ultra (v1.3.0) is +/-0.314.",
+    "rad": {
+      "left_hip_yaw_joint": [
+        -1.684243,
+        3.429572
+      ],
+      "right_hip_yaw_joint": [
+        -3.429572,
+        1.684243
+      ],
+      "left_ankle_roll_joint": [
+        -0.261799,
+        0.261799
+      ],
+      "right_ankle_roll_joint": [
+        -0.261799,
+        0.261799
+      ],
+      "waist_yaw_joint": [
+        -3.43,
+        2.111848
+      ],
+      "left_shoulder_pitch_joint": [
+        -3.08,
+        2.033309
+      ],
+      "right_shoulder_pitch_joint": [
+        -3.08,
+        2.033309
+      ],
+      "left_shoulder_roll_joint": [
+        -0.061,
+        2.984513
+      ],
+      "right_shoulder_roll_joint": [
+        -2.984513,
+        0.061
+      ]
+    }
+  }
+}

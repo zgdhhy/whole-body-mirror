@@ -1,0 +1,220 @@
+{
+  "_doc": "MediaPipe Pose world landmarks -> canonical keypoints. x2u.live.mediapipe_pose builds orientations directly in X2 link convention (x forward, y left, z up; limbs hang along -z), so offsets are identity. Limb and torso positions come from LimbRebuild, so scales only need to agree within a chain. Two landmarks per bone carry no twist, so forearm and hand orientations are not tracked (rotation: false, ADR 0006).",
+  "human_height_assumption": 1.0,
+  "keypoints": {
+    "pelvis": {
+      "bone": "pelvis",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "left_hip": {
+      "bone": "left_hip",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "left_knee": {
+      "bone": "left_knee",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "left_ankle": {
+      "bone": "left_ankle",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "right_hip": {
+      "bone": "right_hip",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "right_knee": {
+      "bone": "right_knee",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "right_ankle": {
+      "bone": "right_ankle",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "spine3": {
+      "bone": "spine3",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "left_shoulder": {
+      "bone": "left_shoulder",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "left_elbow": {
+      "bone": "left_elbow",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0,
+      "rotation": false
+    },
+    "left_wrist": {
+      "bone": "left_wrist",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0,
+      "rotation": false
+    },
+    "right_shoulder": {
+      "bone": "right_shoulder",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    "right_elbow": {
+      "bone": "right_elbow",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0,
+      "rotation": false
+    },
+    "right_wrist": {
+      "bone": "right_wrist",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 1.0,
+      "rotation": false
+    }
+  }
+}

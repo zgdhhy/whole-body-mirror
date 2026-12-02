@@ -1,10 +1,10 @@
-"""The x2ultra bridge of ``arena show``: camera / video -> x2ultra's real-time line -> reference frames and camera
+"""The x2motion bridge of ``arena show``: camera / video -> x2motion's real-time line -> reference frames and camera
 images over separate local sockets.
 
-It runs in x2ultra's own environment (``.venv-live``: Python 3.10, x2u, MediaPipe, OpenCV, onnxruntime-gpu), which
+It runs in x2motion's own environment (``.venv-live``: Python 3.10, x2u, MediaPipe, OpenCV, onnxruntime-gpu), which
 the arena's must not take on, as a child process of the arena (``show/link.py``)::
 
-    <x2ultra>/.venv-live/bin/python -I bridge.py --fd N --camera-fd M --source webcam:0 --perception mediapipe
+    <x2motion>/.venv-live/bin/python -I bridge.py --fd N --camera-fd M --source webcam:0 --perception mediapipe
 
 so this module imports only the standard library and numpy at the top: cv2 and x2u are imported by the x2u source
 when it starts, and the arena imports this same file for the protocol. Never import policy_arena here.
@@ -12,10 +12,10 @@ when it starts, and the arena imports this same file for the protocol. Never imp
 The bridge mirrors ``x2u.live.run.run_live``: a capture loop runs perception + IK on every image
 (``LivePipeline.process``) and a 50 Hz thread sends the newest pose (``LivePipeline.reference_frame``). Sources:
 
-* ``webcam:N`` / ``ros[:TOPIC]`` / ``video:PATH`` (x2ultra; a camera's full view scaled to 640 wide, ``--camera-capture``;
+* ``webcam:N`` / ``ros[:TOPIC]`` / ``video:PATH`` (x2motion; a camera's full view scaled to 640 wide, ``--camera-capture``;
   ``ros`` subscribes to ``x2u.camera.node``, started here when nobody publishes it; a video plays at its own rate, like
   a camera, and loops with ``--loop``);
-* ``replay:NPZ`` (numpy only): an x2ultra clip (``docs/contracts/clip_npz.md``) played at 50 Hz, for tests and demos
+* ``replay:NPZ`` (numpy only): an x2motion clip (``docs/contracts/clip_npz.md``) played at 50 Hz, for tests and demos
   without a camera.
 
 Wire protocol (both directions): a header ``<4sHHI`` (magic, version, type, payload length) and the payload.
@@ -32,8 +32,10 @@ bridge -> arena:
           video_frame, video_frames and video_pid for a video with a known length
 * STATS   JSON, every second (also the heartbeat): camera_fps, accepted_ratio, ik_ms, capture_to_pose_ms, frames, and
           from the live pipeline: still, level (M1 levelling state and angles), floor (floor calibration state);
-          video_frame (one-based) and video_frames for a video with a known length
-* EOS     JSON: reason, looping (a video ended)
+          video_frame (one-based) and video_frames for a video with a known length; camera: "ok" | "waiting" (a live
+          camera gives no images: the bridge keeps waiting for it, see below) and, waiting, camera_wait_s
+* EOS     JSON: reason, looping (a video ended; a live camera never ends the bridge: a gap, e.g. the camera node
+          restarting after a USB replug, is waited out with STATS camera "waiting" while the frames turn invalid)
 * ERROR   JSON: message, fatal
 * ZONE    JSON (with --zone-file): the standing zone (x2u.zone.tracker.ZoneTracker.snapshot: calibrated, error, state,
           actor_id, present, bbox, crop_x, quad, ... normalised to the image) when it changes, at least once a second
@@ -128,7 +130,7 @@ class Reader:
 
 @dataclass
 class WireFrame:
-    """One reference frame as it arrives (x2ultra's ReferenceFrame plus the bridge's bookkeeping)."""
+    """One reference frame as it arrives (x2motion's ReferenceFrame plus the bridge's bookkeeping)."""
 
     stamp_ns: int
     seq: int
@@ -295,7 +297,7 @@ class Stats:
 
 
 def run_replay(args, link: Link) -> None:
-    """``replay:NPZ``: an x2ultra clip at 50 Hz (numpy only)."""
+    """``replay:NPZ``: an x2motion clip at 50 Hz (numpy only)."""
     clip = np.load(Path(args.source[len("replay:"):]).expanduser(), allow_pickle=False)
     names = [str(n) for n in clip["joint_names"]]
     fps = float(np.asarray(clip["fps"]).reshape(-1)[0])
@@ -375,6 +377,18 @@ class Overlay:
         return [x0 / width, y0 / height, x1 / width, y1 / height]
 
 
+def reference_message(pipe, now: float, stamp_ns: int) -> bytes | None:
+    """The FRAME of a 50 Hz tick: x2u's reference frame with its own heading epoch (the pose and its epoch are read
+    together, so a pose in the new heading never goes out with the old epoch), None before the first pose."""
+    f = pipe.reference_frame(now, stamp_ns)
+    if f is None:
+        return None
+    latest = pipe.state.latest
+    age = (now - latest.stamp_s) * 1000 if latest is not None else 0.0
+    return pack_frame(f.stamp_ns, f.seq, f.valid, f.heading_epoch, age, f.joint_pos, f.joint_vel, f.root_pos_w,
+                      f.root_quat_w, f.root_lin_vel_w, f.root_ang_vel_w, f.contact)
+
+
 def run_x2u(args, link: Link) -> None:
     import cv2
 
@@ -408,26 +422,21 @@ def run_x2u(args, link: Link) -> None:
             percep.attach_zone(actors)
         else:
             link.send(pack_json(ZONE, {"calibrated": False, "error": "the standing zone needs PEAR"}))
-    src = parse_source(args.source, realtime=True, capture=args.camera_capture)
     is_video = args.source.startswith("video:")
+    src = parse_source(args.source, realtime=True, capture=args.camera_capture, persist=not is_video)
     frame_count = src.cap.get(cv2.CAP_PROP_FRAME_COUNT) if is_video else 0
     video_frames = int(frame_count) if np.isfinite(frame_count) and frame_count > 0 else 0
     pid = os.getpid()
     link.send(pack_json(HELLO, {"joint_names": list(robot.joint_names), "source": args.source, "perception": args.perception,
                                 "root_translation": args.root_translation, "heading": args.heading, "pid": pid}))
-    state = {"epoch": 0, "rezeroed": False}
     stats = Stats()
 
     def output() -> None:
         period, next_t = 1.0 / OUTPUT_HZ, time.monotonic()
         while not link.stop.is_set():
-            now = time.monotonic()
-            f = pipe.reference_frame(now, time.time_ns())
-            if f is not None:
-                latest = pipe.state.latest
-                age = (now - latest.stamp_s) * 1000 if latest is not None else 0.0
-                link.send(pack_frame(f.stamp_ns, f.seq, f.valid, state["epoch"], age, f.joint_pos, f.joint_vel,
-                                     f.root_pos_w, f.root_quat_w, f.root_lin_vel_w, f.root_ang_vel_w, f.contact))
+            data = reference_message(pipe, time.monotonic(), time.time_ns())
+            if data is not None:
+                link.send(data)
                 stats.frames += 1
             next_t += period
             link.stop.wait(max(0.0, next_t - time.monotonic()))
@@ -436,21 +445,26 @@ def run_x2u(args, link: Link) -> None:
     clock.start()
     stats_at = camera_at = zone_at = 0.0
     zone_sent = None
+    image_at = time.monotonic()  # the newest camera image (a gap: STATS camera "waiting")
     try:
         while not link.stop.is_set():
             for vf in src.frames():
                 if link.stop.is_set():
                     break
+                if vf is None:  # a live camera's gap (the source keeps waiting / reopening): keep the heartbeat
+                    now = time.monotonic()
+                    if now - stats_at >= 1.0:
+                        stats_at = now
+                        link.send(pack_json(STATS, stats.report({
+                            "ik_ms": None, "capture_to_pose_ms": None, "valid": False, **pipe.status(),
+                            "camera": "waiting", "camera_wait_s": round(now - image_at, 1)})))
+                    continue
                 if link.rezero.is_set():
                     link.rezero.clear()
-                    pipe.rezero_heading()
-                    state["rezeroed"] = True
-                started = time.monotonic()
-                ok = pipe.process(vf.image_bgr, vf.stamp_s, wall_start=vf.stamp_s)
+                    pipe.rezero_heading()  # the poses after it carry the new heading_epoch (reference_message)
+                started = image_at = time.monotonic()
+                ok = pipe.process(vf.image_bgr, vf.stamp_s, wall_start=vf.stamp_s, framing=getattr(vf, "framing", None))
                 process_ms = (time.monotonic() - started) * 1000
-                if ok and state["rezeroed"]:  # the first pose in the new heading
-                    state["rezeroed"] = False
-                    state["epoch"] += 1
                 stats.camera += 1
                 stats.accepted += int(ok)
                 now = time.monotonic()
@@ -487,7 +501,7 @@ def run_x2u(args, link: Link) -> None:
                         st.latency_ms[:] = st.latency_ms[-200:]
                         ik = float(np.median(st.ik_ms[-50:])) if st.ik_ms else None
                         lat = float(np.median(st.latency_ms[-50:])) if st.latency_ms else None
-                    extra = {"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid), **pipe.status()}
+                    extra = {"ik_ms": ik, "capture_to_pose_ms": lat, "valid": bool(valid), **pipe.status(), "camera": "ok"}
                     if video_frames:
                         extra.update(video_frame=vf.index + 1, video_frames=video_frames)
                     link.send(pack_json(STATS, stats.report(extra)))
@@ -509,7 +523,7 @@ def run_x2u(args, link: Link) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="x2ultra bridge of arena show (run by the arena)")
+    parser = argparse.ArgumentParser(description="x2motion bridge of arena show (run by the arena)")
     parser.add_argument("--fd", type=int, required=True, help="file descriptor of the socket to the arena")
     parser.add_argument("--camera-fd", type=int, help="file descriptor of the preview socket to the arena")
     parser.add_argument("--source", default="webcam:0", help="webcam:N | ros[:TOPIC] | video:PATH | replay:NPZ")
@@ -527,9 +541,10 @@ def main(argv=None) -> int:
                         help="M1: calibrate the levelling only while the person stands still")
     parser.add_argument("--floor", default="ankle", choices=["ankle", "calib"],
                         help="M1: pelvis height from the lowest ankle every frame, or from a floor calibrated at the start")
-    parser.add_argument("--zone-file", default="", help="the standing zone, actor_zone.yaml ('default': x2ultra's "
-                        "config/actor_zone; '': none; PEAR only)")
-    parser.add_argument("--zone-tuning", default="default", help="its actor_tuning.yaml ('': 1113's defaults)")
+    parser.add_argument("--zone-file", default="", help="the standing zone, actor_zone.yaml ('default': x2motion's "
+                        "calibration/actor_zone; '': none; PEAR only)")
+    parser.add_argument("--zone-tuning", default="default",
+                        help="its actor_tuning.yaml ('': 1113's defaults with x2u's association gates and gap_hold_s)")
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
     parser.add_argument("--camera-roll-deg", type=float, default=0.0, help="camera turned about its axis, + = right side down")
     parser.add_argument("--level-track-s", type=float, default=0.0,
@@ -537,7 +552,7 @@ def main(argv=None) -> int:
     parser.add_argument("--level-max-deg", type=float, default=None,
                         help="M1: bound of the levelling correction (default: 8 with a camera calibration, 30 without)")
     parser.add_argument("--camera-hfov-deg", type=float, default=70.0)
-    parser.add_argument("--camera-calib", default="auto", help="off | auto (x2ultra's config/camera/camera.yaml "
+    parser.add_argument("--camera-calib", default="auto", help="off | auto (x2motion's calibration/camera/camera.yaml "
                         "when present; not for video: sources) | camera.yaml path; replaces pitch / hfov")
     parser.add_argument("--allow-cpu", action="store_true")
     parser.add_argument("--camera-width", type=int, default=640, help="long side of the sent camera images (px)")

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# `x2u` from anywhere: picks the right venv per module (video/camera need .venv-live; the rest
+# prefer .venv and fall back to .venv-live, which setup.sh creates and which runs everything).
+# Install: ln -s "$PWD/tools/x2u" ~/.local/bin/x2u
+# Override: X2U_VENV=.venv-live x2u offline run ...   (relative to the repo, or an absolute path)
+set -euo pipefail
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+case "${1:-}" in
+  video|camera) venv=.venv-live ;;
+  *)            venv=.venv ;;
+esac
+if [[ -n "${X2U_VENV:-}" ]]; then
+  venv="$X2U_VENV"
+elif [[ "$venv" == .venv && ! -x "$repo/.venv/bin/x2u" && -x "$repo/.venv-live/bin/x2u" ]]; then
+  venv=.venv-live
+  echo "x2u: $repo/.venv not found, using .venv-live" >&2
+fi
+unset X2U_VENV  # not a config key (X2U_* env vars override config/paths.yaml)
+case "$venv" in
+  /*) exe="$venv/bin/x2u" ;;
+  *)  exe="$repo/$venv/bin/x2u" ;;
+esac
+if [[ ! -x "$exe" ]]; then
+  echo "x2u: $exe not found; create the env first (see README: 环境)" >&2
+  exit 1
+fi
+exec "$exe" "$@"

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>站位标定</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M7 7h10l4 11H3z%27 fill=%27none%27 stroke=%27%231b1f24%27 stroke-width=%272%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/calib.css">
+  <script src="/calib.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <h1 data-i18n="title">站位标定</h1>
+  <span id="camera-status" class="pill" role="status"></span>
+  <span class="grow"></span>
+  <a id="show-link" target="_blank" rel="noopener" data-i18n="open_show">实时演示</a>
+  <div class="segmented" role="group" aria-label="Language"><button data-language="zh">中</button><button data-language="en">EN</button></div>
+</header>
+<div class="app">
+  <main>
+    <div class="viewbar">
+      <div class="segmented" role="group" id="views">
+        <button data-view="live" data-i18n="view_live">实时</button>
+        <button data-view="composite" data-i18n="view_composite">叠图</button>
+        <button data-view="empty" data-i18n="view_empty">空场</button>
+        <button data-view="frozen" data-i18n="view_frozen" data-i18n-title="view_frozen_title">定格</button>
+      </div>
+      <label class="check"><input type="checkbox" id="show-zone" checked><span data-i18n="show_zone">现在的框</span></label>
+      <label class="check"><input type="checkbox" id="show-grid"><span data-i18n="show_grid">地面网格 0.5 m</span></label>
+      <label class="check" id="poles-check" data-i18n-title="show_poles_title"><input type="checkbox" id="show-poles" checked><span id="poles-label">人高杆</span></label>
+      <span id="lock" class="pill" role="status"></span>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="canvas"></canvas>
+      <div id="prompt" class="prompt" hidden>
+        <div class="prompt-text"><strong id="prompt-text"></strong><span id="prompt-count" class="numeric"></span></div>
+        <div class="floor" aria-hidden="true">
+          <i data-spot="far_left"></i><i data-spot="far_right"></i><i data-spot="centre"></i><i data-spot="near_left"></i><i data-spot="near_right"></i>
+          <span class="floor-marker" data-spot="empty">H</span><span class="floor-camera" data-i18n="camera">相机</span>
+        </div>
+        <span id="prompt-due" class="prompt-due numeric"></span>
+        <button id="snap-cancel" data-i18n="cancel">取消</button>
+      </div>
+    </div>
+    <p id="hint" class="hint"></p>
+  </main>
+  <aside>
+    <section>
+      <h2 data-i18n="s_photos">1. 拍照</h2>
+      <p class="muted" id="photos-about"></p>
+      <button id="snap-start" class="primary big" data-i18n="snap_start">开始拍照</button>
+      <p id="snap-result" class="muted"></p>
+    </section>
+    <section>
+      <h2 data-i18n="s_points">2. 在图上点</h2>
+      <ol id="steps"></ol>
+      <div class="row">
+        <button id="undo" data-i18n="undo">撤销</button>
+        <button id="reset" data-i18n="reset">重来</button>
+        <button id="skip" data-i18n="skip">跳过</button>
+        <button id="load" data-i18n="load" data-i18n-title="load_title">从现在的框改</button>
+      </div>
+      <p class="muted" data-i18n="drag_note">点好的点可以拖动。</p>
+    </section>
+    <section>
+      <h2 data-i18n="s_save">3. 保存</h2>
+      <label class="check"><input type="checkbox" id="delete-photos" checked><span data-i18n="delete_after">都成功后删除照片（有人脸）</span></label>
+      <div class="row">
+        <button id="save" class="primary big" data-i18n="save">保存</button>
+        <button id="save-ground" data-i18n="save_ground" data-i18n-title="save_ground_title">只更新地面</button>
+      </div>
+      <p id="save-result" class="result" role="status"></p>
+      <div class="row" id="deliver-row" hidden><button id="deliver-again" data-i18n="deliver_again">再发一次</button></div>
+    </section>
+    <section>
+      <h2 data-i18n="s_check">4. 核对</h2>
+      <p class="muted" data-i18n="check_note">切到实时画面，站到区域里：锁定后框变绿。不满意就退回上一个备份。</p>
+      <dl id="facts"></dl>
+      <div class="row"><select id="backup"></select><button id="rollback" data-i18n="rollback">退回站位框</button></div>
+      <div class="row"><select id="ground-backup"></select><button id="ground-rollback" data-i18n="rollback_ground">退回地面</button></div>
+    </section>
+    <section>
+      <h2 data-i18n="s_dirs">照片</h2>
+      <ul id="snaps"></ul>
+    </section>
+  </aside>
+</div>
+</body>
+</html>

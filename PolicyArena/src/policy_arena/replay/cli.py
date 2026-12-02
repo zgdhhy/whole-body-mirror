@@ -56,8 +56,9 @@ class Replay:
     spacing: float = 1.5
     on_end: Literal["loop", "next", "stop"] = "loop"
     port: int = 8080
-    host: str = "0.0.0.0"
-    """web bind address; use 127.0.0.1 for local access only"""
+    host: str = "127.0.0.1"
+    """web bind address (default: this machine only); 0.0.0.0 or a LAN address to serve other machines, which can
+    then browse and import files on this machine"""
     lang: Literal["zh", "en"] = "zh"
     """web UI language"""
     file_dialog: Literal["auto", "native", "web"] = "auto"

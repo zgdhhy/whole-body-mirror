@@ -1,7 +1,7 @@
-"""Live show: a camera (or a video) -> x2ultra's real-time retargeting -> a tracking policy controlling the
+"""Live show: a camera (or a video) -> x2motion's real-time retargeting -> a tracking policy controlling the
 simulated AgiBot X2 Ultra, in the browser, with the retargeted reference as a ghost and the camera image beside it.
 
-x2ultra runs as a child process in its own environment (default: x2ultra/.venv-live next to this checkout, or
+x2motion runs as a child process in its own environment (default: x2motion/.venv-live next to this checkout, or
 $X2U_PYTHON, or --x2u-python). The robot follows the stream with the policy's lookahead as delay (10 frames, 200 ms
 for MorphMimic) so that every future frame the policy previews is a real one.
 """
@@ -27,19 +27,19 @@ LIVE = livecfg.load()
 
 @dataclass
 class Show:
-    """Live demo: camera / video -> x2ultra real-time retargeting -> tracking policy on the simulated X2 (browser)."""
+    """Live demo: camera / video -> x2motion real-time retargeting -> tracking policy on the simulated X2 (browser)."""
 
     policy: str = LIVE["policy"] or str(DEFAULT_POLICY)
     """the tracking policy (default: SuperMimic x2_gencoord_13k; MorphMimic: assets/agibot-x2-ultra-mm/policies/x2_all_A)"""
     source: str = "ros"
     """ros[:TOPIC] (the camera's ROS2 topic, default /x2u/camera/image_raw/compressed; the camera node x2u-camera is
     started on this machine when nobody publishes it) | webcam:N or webcam:/dev/... (the camera opened directly) |
-    video:PATH (played at its own rate, looped) | replay:NPZ (an x2ultra clip)"""
+    video:PATH (played at its own rate, looped) | replay:NPZ (an x2motion clip)"""
     camera_capture: str = "1280x1024"
     """the camera mode for webcam: sources (MJPG WxH, the sensor's full view, scaled to 640 wide as the evaluation
     videos); default: the driver's mode (640x480, a crop of the middle)"""
     perception: Literal["mediapipe", "pear"] = LIVE["perception"]
-    """x2ultra's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
+    """x2motion's pose estimation: MediaPipe (CPU) or PEAR (GPU, about 3 GB of weights)"""
     root_translation: bool = LIVE["root_translation"]
     """follow the person's horizontal movement (monocular depth is noisy; default: the robot stays in place)"""
     extra_buffer: int = LIVE["extra_buffer"]
@@ -70,10 +70,11 @@ class Show:
     round_s: float = LIVE["round_s"]
     """a round's length in seconds (0: until the stop button)"""
     zone_file: str = "default"
-    """the standing zone (actor_zone.yaml, drawn with x2u-calib; default: x2ultra/config/actor_zone/actor_zone.yaml;
+    """the standing zone (actor_zone.yaml, drawn with x2u-calib; default: x2motion/calibration/actor_zone/actor_zone.yaml;
     PEAR only)"""
     zone_tuning: str = "default"
-    """the standing zone's tuning (actor_tuning.yaml, times in seconds; default: x2ultra's; '': 1113's defaults)"""
+    """the standing zone's tuning (actor_tuning.yaml, times in seconds; default: x2motion's; '': 1113's defaults with
+    x2u's association gates and gap_hold_s)"""
     lost_stand_s: float = LIVE["lost_stand_s"]
     """M6: seconds the person may be lost (out of view or of the zone) before the robot goes back to its stand
     (0: hold the last pose until they return)"""
@@ -101,7 +102,7 @@ class Show:
     """average the policy with its mirror image (symmetry.py): exactly left-right symmetric, without the lean each
     checkpoint learnt (13k: 2 deg to the left standing); one more inference per step"""
     x2u_python: str | None = None
-    """x2ultra's Python (default: $X2U_PYTHON, else x2ultra/.venv-live/bin/python next to this checkout)"""
+    """x2motion's Python (default: $X2U_PYTHON, else x2motion/.venv-live/bin/python next to this checkout)"""
     heading: Literal["start", "camera"] = LIVE["heading"]
     """start: the person's first heading is the robot's forward; camera: facing the camera is"""
     camera_pitch_deg: float = 0.0
@@ -111,7 +112,7 @@ class Show:
     camera_hfov_deg: float = 70.0
     """camera horizontal field of view (degrees): the metric scale of root translation"""
     camera_calib: str = LIVE["camera_calib"]
-    """the site's camera calibration: auto (x2ultra's config/camera/camera.yaml when present, live sources only),
+    """the site's camera calibration: auto (x2motion's calibration/camera/camera.yaml when present, live sources only),
     off, or a camera.yaml path; replaces camera_pitch_deg / camera_roll_deg / camera_hfov_deg"""
     allow_cpu: bool = False
     """let PEAR run without CUDA (slow)"""
@@ -131,15 +132,30 @@ class Show:
     split: Literal["off", "compute"] = "off"
     """F3: compute: only the compute end here (perception, session, foot lock, policy), the robot's physics and the
     page on the sim end over ROS2 (x2u_show sim_node, which serves the page: --host / --port / --lang are its
-    parameters there). Needs PolicyArena/.venv-ros and x2ultra/ros2's workspace sourced"""
+    parameters there). Needs PolicyArena/.venv-ros and x2motion/ros2's workspace sourced"""
     ros_args: str = ""
     """with --split compute: ROS arguments of the compute node (e.g. --ros-args="-r __ns:=/x2u/show2"; the sim end the same)"""
+
+    def live_values(self) -> dict:
+        """The saved defaults with this run's options, checked against the control panel's ranges (livecfg): a value
+        the panel cannot hold would make every save from the page fail."""
+        values = {}
+        for key in livecfg.KEYS:
+            item, value = livecfg.BY_KEY[key], getattr(self, key)
+            if item.kind == "path":
+                values[key] = value
+                continue
+            try:
+                values[key] = item.check(value)
+            except ValueError as e:
+                raise SystemExit(f"--{key.replace('_', '-')} {value!r}: {e}") from e
+        return values
 
     def run(self) -> None:
         from policy_arena.show.link import BridgeOptions, BridgeProcess, check_source
         from policy_arena.show.session import ShowCfg
         from policy_arena.show.stage import ShowStage, ShowStageCfg
-        from policy_arena.show.web import MAX_EXTRA_BUFFER, MAX_LOOKAHEAD, ShowWeb
+        from policy_arena.show.web import ShowWeb
 
         stage_cls = ShowStage
         if self.split == "compute":
@@ -147,18 +163,14 @@ class Show:
                 from x2u_show.compute_node import serve
             except ImportError as e:
                 raise SystemExit(f"--split compute needs ROS2 ({e}): run with PolicyArena/.venv-ros after "
-                                 "`source ~/.cache/x2u/ros2/install/setup.bash` (x2ultra/ros2/build.sh)") from e
+                                 "`source ~/.cache/x2u/ros2/install/setup.bash` (x2motion/ros2/build.sh)") from e
             from policy_arena.show.split import RemoteShowStage as stage_cls
 
-        if not 0 <= self.lookahead <= MAX_LOOKAHEAD:
-            raise SystemExit(f"--lookahead must be 0..{MAX_LOOKAHEAD}")
-        if not 0 <= self.extra_buffer <= MAX_EXTRA_BUFFER:
-            raise SystemExit(f"--extra-buffer must be 0..{MAX_EXTRA_BUFFER}")
+        values = self.live_values()
         try:
             source = check_source(self.source)
         except ValueError as e:
             raise SystemExit(str(e)) from e
-        values = {key: getattr(self, key) for key in livecfg.KEYS}  # the saved defaults with this run's options
         options = BridgeOptions(source=source, camera_capture=self.camera_capture,
                                 camera_pitch_deg=self.camera_pitch_deg, camera_roll_deg=self.camera_roll_deg,
                                 camera_hfov_deg=self.camera_hfov_deg, allow_cpu=self.allow_cpu,

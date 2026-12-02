@@ -1,8 +1,8 @@
-"""AgiBot X2 Ultra package (assets/agibot-x2-ultra): the robot x2ultra retargets to and supermimic trains on.
+"""AgiBot X2 Ultra package (assets/agibot-x2-ultra): the robot x2motion retargets to and supermimic trains on.
 
 ``scene.xml`` is exported from the mjlab training scene by supermimic's ``scripts/export_arena_robot.py``; its
 ``robot.yaml`` records the sha256 of the source ``x2_ultra.xml``. The cross-project checks run when the sibling
-projects are present and fail on drift: re-export (and re-copy into x2ultra) after the model changes."""
+projects are present and fail on drift: re-export (and re-copy into x2motion) after the model changes."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from policy_arena.replay.stage import ReplayStage
 
 X2 = Path(__file__).resolve().parents[1] / "assets" / "agibot-x2-ultra"
 DESKTOP = Path(__file__).resolve().parents[2]
-X2ULTRA = DESKTOP / "x2ultra"
+X2ULTRA = DESKTOP / "x2motion"
 X2ULTRA_MODEL = X2ULTRA / "assets" / "robot" / "x2_ultra"
 SUPERMIMIC_MODEL = DESKTOP / "supermimic_ws/mjlab_research/src/mjlab/asset_zoo/robots/agibot_x2/xmls"
 
@@ -57,8 +57,8 @@ def test_clips_match_the_joint_order_and_limits():
         assert s["joint_frames"] == 0 and s["floor_frames"] == 0, s
 
 
-@pytest.mark.skipif(not X2ULTRA_MODEL.is_dir(), reason="x2ultra not present")
-def test_same_model_as_x2ultra(cfg):
+@pytest.mark.skipif(not X2ULTRA_MODEL.is_dir(), reason="x2motion not present")
+def test_same_model_as_x2motion(cfg):
     src = cfg["source"]["sha256"]
     assert _sha256(X2ULTRA_MODEL / "x2_ultra.xml") == src
     assert yaml.safe_load((X2ULTRA / "config" / "paths.yaml").read_text())["robot"]["sha256"] == src

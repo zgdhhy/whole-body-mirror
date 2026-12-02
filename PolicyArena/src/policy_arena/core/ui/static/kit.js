@@ -73,10 +73,32 @@
     toastTimer = setTimeout(() => { toast.hidden = true; }, kind === 'error' ? 8000 : 4000);
   }
   // Single-key shortcuts never fire while typing, on focused controls, in dialogs, with modifiers or on key repeat.
+  // A button focused by the mouse (not :focus-visible) does not count: it is blurred and the key goes to the page,
+  // so Space / Enter cannot re-activate the button that was clicked last.
+  const PRESSABLE = 'button,a,summary,[role="tab"],input[type="checkbox"],input[type="radio"]';
+  function keyboardFocused(element) {
+    try { return element.matches(':focus-visible'); } catch { return true; }
+  }
   function ignoreShortcut(event) {
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return true;
-    return !!(event.target?.closest?.('input,textarea,select,button,a,summary,[role="tab"],[role="option"],[contenteditable]') || $('dialog[open]'));
+    if ($('dialog[open]')) return true;
+    const control = event.target?.closest?.('input,textarea,select,button,a,summary,[role="tab"],[role="option"],[contenteditable]');
+    if (!control) return false;
+    if (control === document.activeElement && control.matches(PRESSABLE) && !control.closest('[role="listbox"]') && !keyboardFocused(control)) {
+      control.blur();
+      return false;
+    }
+    return true;
   }
+  // A mouse / touch click (event.detail > 0) leaves no focus on the button or link it pressed; keyboard activation
+  // keeps it. Runs after the click handlers: focus they moved elsewhere (a dialog, a listbox, a report) stays.
+  document.addEventListener('click', (event) => {
+    const control = event.detail ? event.target?.closest?.(PRESSABLE) : null;
+    if (!control) return;
+    setTimeout(() => {
+      if (document.activeElement === control && !control.closest('dialog[open],[role="listbox"]')) control.blur();
+    });
+  });
 
   // --------------------------------------------------------------- i18n
   const translations = {

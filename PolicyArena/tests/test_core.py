@@ -206,3 +206,76 @@ def test_reference_below_floor_warns(workspace):
     ar.add_policy(workspace / "plugin_policy")
     ar.add_motions(workspace / "sunk.npz")
     assert any(e["kind"] == "warning" and "低于地面" in e["message"] for e in ar.events)
+
+
+def test_agent_added_mid_clip_restarts_the_clip_for_everyone(workspace):
+    ar = Arena()
+    a = ar.add_policy(workspace / "plugin_policy")
+    ar.add_motions(workspace / "stand.npz")
+    for _ in range(20):
+        ar.step()
+    assert a.steps == 20 and ar.time > 0
+    b = ar.add_policy(workspace / "plugin_policy")  # imported mid-clip: everyone starts again, together
+    assert ar.time == 0 and a.steps == 0 and b.steps == 0 and a.episode == 2
+    assert [e["reason"] for e in ar.episodes] == ["restarted"]  # the first run's score is kept
+    assert any("restarting" in m for m in ar.messages)
+    ar.step()  # one period each, no catch-up burst
+    assert a.steps == 1 and b.steps == 1
+
+
+def test_clip_names_are_unique_within_a_source(workspace):
+    from policy_arena.core.ui.control import StageController
+
+    for sub in ("a", "b", "c"):
+        (workspace / "lib" / sub).mkdir(parents=True)
+    with np.load(workspace / "stand.npz") as d:
+        data = {k: d[k] for k in d.files}
+    for rel in ("a/walk.npz", "b/walk.npz", "c/run.npz", "c/jump.npz"):
+        np.savez(workspace / "lib" / rel, **data)
+    c = load_clip(workspace / "stand.npz")
+    np.savetxt(workspace / "lib" / "c" / "jump.csv", np.concatenate([c.root_pos, c.root_quat[:, [1, 2, 3, 0]], c.joint_pos], 1),
+               delimiter=",")
+    src = MotionSource(workspace / "lib")
+    assert src.names == ["a/walk", "b/walk", "c/jump.csv", "c/jump.npz", "run"]  # plain stems where unique
+    assert src.clip(1).name == "b/walk" and src.clip(1).path == workspace / "lib" / "b" / "walk.npz"
+    ar = Arena()
+    ar.add_motions(workspace / "lib")
+    assert ar.select_name("b/walk") and ar.clip_idx == 1
+    StageController(ar, file_dialog="web").dispatch({"command": "select", "clip": "a/walk"})
+    assert ar.clip_idx == 0 and ar.clip_name == "a/walk"
+    assert MotionSource(workspace / "lib" / "a").names == ["walk"]  # unique within the source
+
+
+def test_clock_stops_at_the_end_of_the_clip(workspace):
+    ar = Arena()
+    a = ar.add_policy(workspace / "plugin_policy")
+    ar.cfg.on_end = "stop"
+    ar.add_motions(workspace / "stand.npz")
+    while not ar.all_done:
+        ar.step()
+        assert ar.time <= ar.duration + 1e-9
+    assert a.steps == a.ref.T and np.isclose(ar.time, ar.duration)
+
+
+def test_eval_records_an_agent_error_and_goes_on(workspace, monkeypatch, capsys):
+    import csv
+
+    from policy_arena.cli import Eval
+
+    step = Agent.step
+
+    def failing(self):
+        if self.name == "hold#2" and self.steps == 5:
+            raise ValueError("policy actions must be finite")
+        step(self)
+
+    monkeypatch.setattr(Agent, "step", failing)
+    out = workspace / "eval.csv"
+    pol = str(workspace / "plugin_policy")
+    Eval(policy=[pol, pol], motions=str(workspace / "stand.npz"), out=out).run()
+    with out.open() as f:
+        rows = {r["agent"]: r for r in csv.DictReader(f)}
+    assert rows["hold"]["error"] == "" and float(rows["hold"]["normalized_return"]) > 0
+    assert rows["hold#2"]["error"] == "ValueError: policy actions must be finite"
+    assert rows["hold#2"]["steps"] == "5"  # metrics up to the failure
+    assert "no successful clip" in capsys.readouterr().out

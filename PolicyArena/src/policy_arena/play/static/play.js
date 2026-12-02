@@ -317,6 +317,7 @@
     if (b.state === 'error' || (b.state === 'exited' && b.returncode)) return ['重定向出错', 'bad'];
     if (b.busy || b.state === 'starting') return ['重定向启动中', 'wait'];
     if (b.state === 'stalled') return ['重定向无响应', 'bad'];
+    if (b.state === 'running' && b.stats?.camera === 'waiting') return ['等待相机 ' + Math.round(b.stats.camera_wait_s || 0) + ' 秒', 'bad'];  // unplugged / restarting
     if (state.agent?.error) return ['策略出错', 'bad'];
     if (s.round !== 'running' && s.mode !== 'fallen') return ['待命', 'idle'];  // between rounds the robot stands still
     if (s.mode === 'live' && s.lost) return ['看不到玩家', 'wait'];
@@ -398,7 +399,10 @@
     else if (state.playback.paused) message = '画面已定格 · 按空格恢复';
     else if (state.knocked) { message = '墙被撞碎了！机器人被撞飞，马上回到中心'; level = 'bad'; }
     else if (state.held === 'graze') { message = '擦到墙了！被撞得往后退'; level = 'warn'; }
-    else if (state.held === 'shatter') { message = '墙碎了，等碎片散去就来下一面'; level = 'bad'; }
+    else if (state.held === 'shatter') {  // the last wall: no next one to promise
+      const g = state.game, more = g?.state === 'running' && (g.results?.length || 0) < g.count;
+      message = more ? '墙碎了，等碎片散去就来下一面' : '墙碎了！这一局的墙都打完了'; level = 'bad';
+    }
     else if (state.held) message = '穿过去了！';
     else if (s.mode === 'fallen') { message = '机器人摔倒了，马上复位'; level = 'bad'; }
     else if (s.round !== 'running') {  // between rounds: say what starts one
@@ -466,8 +470,12 @@
     }
     const was = ui.gameWas;
     ui.gameWas = g.state + ':' + serial;
-    if (g.state === 'done' && was === 'running:' + serial && g.report) {  // the round ended here: its report
-      setTimeout(openReport, $('#splash').hidden ? 250 : 2300);
+    // the round ended here: its report, only on the game page (a capture or a warm-up started elsewhere ends a round
+    // too; its report waits behind the 总结 button there)
+    if (g.state === 'done' && was === 'running:' + serial && g.report && ui.tab === 'play') {
+      setTimeout(() => {
+        if (ui.tab === 'play' && state.game.state === 'done' && state.game_serial === serial) openReport();
+      }, $('#splash').hidden ? 250 : 2300);
     }
   }
 
@@ -998,12 +1006,39 @@
   const camera = { socket: null, closed: false, delay: 500, image: null, meta: null, receivedAt: 0, frames: [], fps: 0, decoding: false,
     source: null, generation: null, drawn: false };
   const cameraCanvas = $('#camera');
-  const recordDot = $('#record-dot');
+  const recordDot = $('#record-dot'), recordLabel = $('#record-label');
   const recordingSupported = typeof MediaRecorder === 'function' && typeof cameraCanvas.captureStream === 'function';
-  /* Automatic recording. The dot only shows a state and arms it: yellow off, red armed. Armed, a game (from its start
-     to its end or its stop) and a capture (from its start to its stop) record the camera picture by themselves; the
-     MP4 is saved silently to the recordings folder, named by its start time. A failed save turns the dot into a retry. */
-  let recording = null;  // { recorder, key, source, generation, startedAt }
+  /* Automatic recording. The switch on the camera picture arms it (录像 关 / 录像 开) and shows it running (录像中 and the
+     time). Armed, a game (from its start to its end or its stop), a capture (from its start to its stop) and a warm-up
+     record the camera picture by themselves; the MP4 is saved silently to PolicyArena/recordings/<page>/, named by its
+     start time. A recording runs on through short stalls (retargeting, a gap in /api/live) and ends with its game /
+     capture / warm-up, a change of input, the switch turned off or the camera silent for RECORD_STALL_MS; a long one is
+     saved in pieces of RECORD_SEGMENT_MS (memory), each its own file. */
+  const RECORD_STALL_MS = 10000, RECORD_SEGMENT_MS = 15 * 60 * 1000;
+  const KEEPALIVE_MAX = 60 * 1024;  // browsers cap keepalive request bodies at 64 KB
+  let recording = null;  // { recorder, key, source, generation, startedAt, runMs, runSince, segmentMs, clip, chunks, stopping }
+  const recordFailures = new Map();  // key -> { until, delay, told }: no retry before ``until``, one toast per key
+  let pageHidden = null;  // 'cached' (bfcache) | 'gone' between pagehide and pageshow
+  const heldClips = [];  // clips finished while the page sat in the bfcache: sent on pageshow
+
+  function clipId() {  // the server's idempotency key for one clip: [A-Za-z0-9_-], at most 64 characters
+    try { if (crypto.randomUUID) return crypto.randomUUID().replaceAll('-', ''); } catch { /* insecure context */ }
+    try { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); }
+    catch { return Date.now().toString(36) + Math.random().toString(36).slice(2, 14); }
+  }
+  function recordFailed(key, message) {  // back off 10 s, 20 s, 40 s, then 60 s; tell once per key
+    const failure = recordFailures.get(key) || { delay: 5000, told: false };
+    failure.delay = Math.min(failure.delay * 2, 60000);
+    failure.until = Date.now() + failure.delay;
+    recordFailures.set(key, failure);
+    if (message) tellRecordFailure(key, message);
+  }
+  function tellRecordFailure(key, message) {
+    const failure = recordFailures.get(key);
+    if (failure?.told) return;
+    if (failure) failure.told = true;
+    notify(message, 'error');
+  }
 
   function recordProblem() {
     if (!recordingSupported) return '当前浏览器不支持录像';
@@ -1016,73 +1051,130 @@
     if (state?.mocap?.on) return 'mocap-' + state.mocap.serial;  // paused too: the recording pauses with it
     return null;
   }
-  function renderRecord() {
-    attr(recordDot, 'data-rec', ui.recordArmed ? 'on' : 'off');
-    attr(recordDot, 'aria-pressed', ui.recordArmed);
-    attr(recordDot, 'aria-label', ui.recordArmed ? '自动录像：开' : '自动录像：关');
+  function recordElapsed() {  // seconds recorded (pauses excluded)
+    if (!recording) return 0;
+    return (recording.runMs + (recording.runSince ? Date.now() - recording.runSince : 0)) / 1000;
   }
-  /* Saved silently; a failed save is tried again a few times, silently too (then left: the console says so). */
-  async function saveRecording(clip, attempt = 1) {
+  function renderRecord() {
+    const paused = recording?.recorder.state === 'paused';
+    let mode, label;
+    if (recording) {
+      const s = Math.floor(recordElapsed());
+      mode = paused ? 'paused' : 'recording';
+      label = (paused ? '录像暂停 ' : '录像中 ') + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    } else if (ui.recordArmed && recordProblem()) [mode, label] = ['unavailable', '录像 开 · 无法录'];
+    else if (ui.recordArmed) [mode, label] = ['on', '录像 开'];
+    else if (recordProblem()) [mode, label] = ['unavailable', '录像 关'];
+    else [mode, label] = ['off', '录像 关'];
+    attr(recordDot, 'data-rec', mode);
+    attr(recordDot, 'aria-pressed', ui.recordArmed);
+    attr(recordDot, 'aria-label', '自动录像：' + (ui.recordArmed ? '开' : '关') + (recording ? '，正在录像' : ''));
+    text(recordLabel, label);
+  }
+  /* Saved silently; a failed save is tried again a few times, silently too (then left: the console says so). Every
+     attempt carries the clip's id, so a retry after a lost response does not save it twice. */
+  function recordingURL(clip) {
+    return '/api/play/recordings?' + new URLSearchParams({ started: clip.started, kind: clip.kind, clip: clip.id });
+  }
+  async function saveRecording(clip, attempt = 1, busy = 0) {
     try {
-      const response = await fetch('/api/play/recordings?' + new URLSearchParams({ started: clip.started, kind: clip.kind }), { method: 'POST', body: clip.blob });
+      const response = await fetch(recordingURL(clip), { method: 'POST', body: clip.blob });
+      // 409: an earlier attempt of this clip is still being saved; ask again later without using up an attempt
+      if (response.status === 409 && busy < 30) { setTimeout(() => saveRecording(clip, attempt, busy + 1), 5000); return; }
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || response.statusText);
     } catch (error) {
-      if (attempt < 4) setTimeout(() => saveRecording(clip, attempt + 1), 8000 * attempt);
+      if (attempt < 4) setTimeout(() => saveRecording(clip, attempt + 1, busy), 8000 * attempt);
       else console.warn('recording not saved:', clip.started, error.message);
     }
   }
   function syncRecording() {
     if (!state) return;
     const bridge = state.bridge, source = bridge?.options?.source, generation = bridge?.generation, key = recordKey();
-    const want = ui.recordArmed && key && !recordProblem() && !camera.closed && bridge.state === 'running' && !bridge.busy && !live.unavailable();
-    if (recording && (!want || recording.key !== key || recording.source !== source || recording.generation !== generation)) stopRecording();
-    if (want && !recording && camera.drawn && camera.source === source && camera.generation === generation && Date.now() - camera.receivedAt < 1500) {
-      startRecording(key, source, generation);
+    for (const old of recordFailures.keys()) if (old !== key) recordFailures.delete(old);
+    const keep = ui.recordArmed && !!key && !recordProblem() && !camera.closed;
+    let carry = 0;  // a new piece of a long recording continues its time
+    if (recording) {
+      if (!keep || recording.key !== key || recording.source !== source || recording.generation !== generation ||
+          Date.now() - camera.receivedAt > RECORD_STALL_MS) stopRecording();
+      else if (recordElapsed() * 1000 - recording.segmentMs > RECORD_SEGMENT_MS) { carry = recordElapsed() * 1000; stopRecording(); }
     }
+    // a recording starts only on a healthy camera and bridge, and not while a failure backs off
+    const healthy = bridge?.state === 'running' && !bridge.busy && !live.unavailable() && camera.drawn &&
+      camera.source === source && camera.generation === generation && Date.now() - camera.receivedAt < 1500;
+    if (keep && !recording && healthy && !(Date.now() < (recordFailures.get(key)?.until || 0))) startRecording(key, source, generation, carry);
     const recorder = recording?.recorder, held = state.mocap?.state === 'paused' && key?.startsWith('mocap-');
     try {
-      if (recorder?.state === 'recording' && held) recorder.pause();
-      else if (recorder?.state === 'paused' && !held) recorder.resume();
+      if (recorder?.state === 'recording' && held) {
+        recorder.pause();
+        recording.runMs += Date.now() - recording.runSince; recording.runSince = 0;
+      } else if (recorder?.state === 'paused' && !held) {
+        recorder.resume();
+        recording.runSince = Date.now();
+      }
     } catch { /* an old recorder: it records on */ }
     renderRecord();
   }
   function stopRecording() {
-    if (!recording) return;
-    const recorder = recording.recorder;
+    if (!recording) return null;
+    const current = recording;
     recording = null;
-    if (recorder.state !== 'inactive') recorder.stop();  // its stop event saves it
+    current.stopping = true;
+    if (current.recorder.state !== 'inactive') current.recorder.stop();  // its stop event saves it
+    return current;
   }
-  function startRecording(key, source, generation) {
+  function startRecording(key, source, generation, carry = 0) {
     let stream;
     try {
       stream = cameraCanvas.captureStream(30);
       const recorder = new MediaRecorder(stream);
-      const chunks = [], started = new Date().toISOString();
+      const chunks = [], clip = { id: clipId(), started: new Date().toISOString(), kind: key.split('-')[0] };  // game | capture | mocap: its page's folder
+      const current = { recorder, key, source, generation, startedAt: Date.now(), runMs: carry, runSince: Date.now(), segmentMs: carry, clip, chunks, stopping: false };
+      let failed = false;
       recorder.addEventListener('dataavailable', (e) => { if (e.data.size) chunks.push(e.data); });
       recorder.addEventListener('stop', () => {
-        if (recording?.recorder === recorder) stopRecording();
+        const unexpected = !current.stopping;  // it stopped by itself: do not restart at once
+        if (recording === current) stopRecording();
         stream.getTracks().forEach((t) => t.stop());
-        if (camera.closed || !chunks.length) return;
-        saveRecording({ started, kind: key.split('-')[0], blob: new Blob(chunks, { type: recorder.mimeType || chunks[0].type || 'video/webm' }) });  // game | capture | mocap: its page's folder
+        if (unexpected && !failed) recordFailed(key);
+        if (failed) tellRecordFailure(key, chunks.length ? '摄像头录像出错，已保存出错前的部分' : '摄像头录像出错，这一段没有录下来');
+        if (current.flushed || !chunks.length) return;
+        const done = { ...clip, blob: new Blob(chunks, { type: recorder.mimeType || chunks[0].type || 'video/webm' }) };
+        if (pageHidden === 'cached') heldClips.push(done); else saveRecording(done);
       }, { once: true });
-      recorder.addEventListener('error', () => {
-        if (recording?.recorder === recorder) stopRecording();
-        notify('摄像头录像出错，这一段没有录下来', 'error');
+      recorder.addEventListener('error', () => {  // a stop event follows: what was recorded so far is still saved
+        failed = true;
+        recordFailed(key);
+        if (recording === current) stopRecording();
       }, { once: true });
       recorder.start(1000);
-      recording = { recorder, key, source, generation, startedAt: Date.now() };
+      recording = current;
     } catch {
       stream?.getTracks().forEach((t) => t.stop());
-      notify('摄像头录像无法开始', 'error');
+      recordFailed(key, '摄像头录像无法开始');
     }
+  }
+  /* Leaving the page: the stop event of the recording would come too late for an unloaded page, so what it has so far
+     is sent at once with a keepalive request. Browsers cap those at 64 KB, about a second of video, so in practice a
+     clip is lost when the page closes mid-recording (the beforeunload prompt warns). Into the bfcache, the clip is kept
+     and sent on pageshow. */
+  function leaveRecording(persisted) {
+    const current = stopRecording();
+    if (!current || persisted || !current.chunks.length) return;
+    const blob = new Blob(current.chunks, { type: current.recorder.mimeType || current.chunks[0].type || 'video/webm' });
+    if (blob.size > KEEPALIVE_MAX) { console.warn('recording lost on unload:', current.clip.started, blob.size, 'bytes'); return; }
+    current.flushed = true;  // a stop event that still comes does not send it again
+    try { fetch(recordingURL(current.clip), { method: 'POST', body: blob, keepalive: true }).catch(() => {}); } catch { /* gone */ }
   }
   function clickRecordDot() {
     const problem = recordProblem();
-    if (problem) { notify(problem); return; }
+    if (problem && !ui.recordArmed) { notify(problem); return; }  // it can always be turned off
+    const was = !!recording;
     ui.recordArmed = !ui.recordArmed;  // turning it off while recording ends the recording: it is saved
     store.set('record-armed', ui.recordArmed ? 'on' : 'off');
     syncRecording();
+    if (ui.recordArmed) notify(recording ? '自动录像已开启，正在录这一段' : '自动录像已开启：开始热身、开局或开始采集时自动录下摄像头画面，结束时保存');
+    else notify(was ? '自动录像已关闭，刚才这一段已保存' : '自动录像已关闭');
   }
   function connectCamera() {
     if (camera.closed || (camera.socket && camera.socket.readyState <= 1)) return;
@@ -1905,16 +1997,22 @@
       doc.addEventListener('pointerdown', () => [...layers].forEach((l) => l.hide()), true);
     } catch { /* cross-origin */ }
   });
-  window.addEventListener('pagehide', () => {
-    camera.closed = true; stopRecording(); camera.socket?.close();
+  window.addEventListener('pagehide', (e) => {
+    pageHidden = e.persisted ? 'cached' : 'gone';
+    camera.closed = true; leaveRecording(e.persisted); camera.socket?.close();
     // a closed warm-up page stops the robot following
     if (ui.tab === 'mocap' && state?.mocap?.on) navigator.sendBeacon?.('/api/command', new Blob([JSON.stringify({ command: 'mocap_stop' })], { type: 'application/json' }));
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted) { camera.closed = false; connectCamera(); } });
+  window.addEventListener('pageshow', (e) => {
+    pageHidden = null;
+    heldClips.splice(0).forEach((clip) => saveRecording(clip));
+    if (e.persisted) { camera.closed = false; connectCamera(); }
+  });
   window.addEventListener('beforeunload', (e) => {
     if (recording || (state?.capture?.state === 'review' && ui.picks.length)) { e.preventDefault(); e.returnValue = ''; }
   });
   setInterval(drawCamera, 500);
+  setInterval(() => (state ? syncRecording() : renderRecord()), 500);  // the recording time; a silent camera ends it
 
   // initial controls
   $('#dilate-default').value = String(ui.dilate);

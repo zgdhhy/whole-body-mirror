@@ -1,4 +1,4 @@
-"""The show stage: one policy agent tracking the live x2ultra stream (``ShowSession``) on the arena's machinery
+"""The show stage: one policy agent tracking the live x2motion stream (``ShowSession``) on the arena's machinery
 (agents, episodes, fall logging, the web runtime). There are no motion sources and no clips: the stage steps the
 session and the agent at the control rate, in real time."""
 

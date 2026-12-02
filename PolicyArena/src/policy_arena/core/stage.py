@@ -67,6 +67,13 @@ class Stage:
         """One period of one actor (subclasses wrap this for bookkeeping)."""
         actor.step()
 
+    def _joined(self, actor) -> None:
+        """An actor was added after the clip had started (its clip is loaded, at its first frame). Default (policy
+        arena): restart the clip for everyone, so that all start together and their metrics stay comparable. The
+        stage must not be left with an actor behind its clock: ``step`` would run the gap in one call."""
+        self.log(f"'{actor.name}' joined at {self.time:.2f} s: restarting '{self.clip_name}' for every {self.noun}")
+        self.restart()
+
     # ------------------------------------------------------------------ logging
 
     def log(self, msg: str, kind: str = "info") -> None:
@@ -79,7 +86,8 @@ class Stage:
     def add(self, actor):
         """Add an actor: give it a colour and a unique name and load the current clip into it."""
         with self.lock:
-            actor.color = PALETTE[len(self.actors) % len(PALETTE)]
+            used = {a.color for a in self.actors}
+            actor.color = next((c for c in PALETTE if c not in used), PALETTE[len(self.actors) % len(PALETTE)])
             names = {a.name for a in self.actors}
             base, k = actor.name, 2
             while actor.name in names:
@@ -90,6 +98,8 @@ class Stage:
             if self.sources:
                 self._load_clip_into(actor)
             self.log(f"added {self._describe(actor)}")
+            if self.sources and self.time > 0 and actor.ref is not None and not actor.done:
+                self._joined(actor)
             return actor
 
     def _describe(self, actor) -> str:
@@ -235,6 +245,8 @@ class Stage:
                         traceback.print_exc()
                         self.log(f"{a.name}: {a.error}")
                         self._leaving(a, "error")
+            if self.all_done:  # the clip ended: the clock stays at its end (the last frame is on screen)
+                self.time = min(self.time, self.duration)
 
     # ------------------------------------------------------------------ layout
 

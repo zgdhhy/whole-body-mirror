@@ -1,4 +1,4 @@
-"""The arena's end of the x2ultra bridge (``show/bridge.py``): spawns it in x2ultra's environment, reads reference
+"""The arena's end of the x2motion bridge (``show/bridge.py``): spawns it in x2motion's environment, reads reference
 frames, camera images and statistics from it, sends it commands and watches its health.
 
 The bridge is a child process in its own session (a terminal Ctrl-C reaches the arena, which stops it) connected
@@ -31,11 +31,11 @@ ROS_TOPIC = "/x2u/camera/image_raw/compressed"  # x2u.live.sources.ROS_TOPIC (x2
 
 
 def default_x2u_python() -> Path:
-    """$X2U_PYTHON, else x2ultra's live environment next to this checkout (``<parent>/x2ultra/.venv-live``)."""
+    """$X2U_PYTHON, else x2motion's live environment next to this checkout (``<parent>/x2motion/.venv-live``)."""
     if os.environ.get("X2U_PYTHON"):
         return Path(os.environ["X2U_PYTHON"]).expanduser()
     repo = Path(__file__).resolve().parents[3]
-    return repo.parent / "x2ultra" / ".venv-live" / "bin" / "python"
+    return repo.parent / "x2motion" / ".venv-live" / "bin" / "python"
 
 
 def check_source(source: str) -> str:
@@ -87,8 +87,8 @@ class BridgeOptions:
     camera_roll_deg: float = 0.0  # camera turned about its optical axis, + = right side down (no calibration only)
     level_track_s: float = 0.0  # M1: keep levelling on still frames after the calibration (time constant; 0: hold)
     level_max_deg: float | None = None  # M1: bound of the levelling correction (None: 8 calibrated, 30 not)
-    zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2ultra's; "": none)
-    zone_tuning: str = "default"  # its actor_tuning.yaml ("default": x2ultra's; "": 1113's defaults)
+    zone_file: str = ""  # the standing zone that starts rounds (actor_zone.yaml; "default": x2motion's; "": none)
+    zone_tuning: str = "default"  # its actor_tuning.yaml ("default": x2motion's; "": 1113's defaults)
     keypoint_smoothing: str = "auto"  # the mocap's speed-adaptive low-pass (auto: PEAR only | on | off)
     extra: tuple[str, ...] = ()  # more arguments (tests: --drop / --stall)
 
@@ -110,7 +110,8 @@ class BridgeOptions:
 
 
 class BridgeProcess:
-    """States: stopped, starting (until HELLO), running, stalled (no message for ``STALL_AFTER`` s), exited, error."""
+    """States: stopped, starting (until HELLO), running, stalled (no message for ``STALL_AFTER`` s), exited, error.
+    A live camera's gap keeps the bridge running (its heartbeat goes on) with ``stats["camera"] == "waiting"``."""
 
     def __init__(self, python: str | Path | None, options: BridgeOptions, on_log=None):
         self.python = Path(python).expanduser() if python else default_x2u_python()
@@ -179,7 +180,7 @@ class BridgeProcess:
             self._started_at = self._last_rx = time.monotonic()
             if not self.python.exists():
                 self._state = "error"
-                self.error = (f"x2ultra's Python not found: {self.python} (create x2ultra's .venv-live, or give "
+                self.error = (f"x2motion's Python not found: {self.python} (create x2motion's .venv-live, or give "
                               "--x2u-python / $X2U_PYTHON)")
                 self.on_log(f"bridge: {self.error}", "error")
                 return
@@ -317,6 +318,7 @@ class BridgeProcess:
                     break
                 now = time.monotonic()
                 for kind, payload in reader.feed(data):
+                    camera_was = camera = None
                     with self.lock:
                         if generation != self.generation:
                             return
@@ -324,7 +326,9 @@ class BridgeProcess:
                         if kind == wire.FRAME and names:
                             self._frames.append((generation, wire.unpack_frame(payload, len(names)), now))
                         elif kind == wire.STATS:
+                            camera_was = self.stats.get("camera", "ok")
                             self.stats = json.loads(payload)
+                            camera = self.stats.get("camera", "ok")
                         elif kind == wire.HELLO:
                             self.hello = json.loads(payload)
                             names = list(self.hello["joint_names"])
@@ -336,6 +340,9 @@ class BridgeProcess:
                         elif kind == wire.ERROR:
                             message = json.loads(payload)
                             self.error = message.get("message")
+                    if camera != camera_was and "waiting" in (camera, camera_was):  # a live camera's gap (bridge.py)
+                        self.on_log("bridge: waiting for the camera (no images)" if camera == "waiting" else
+                                    "bridge: camera images again", "warning" if camera == "waiting" else "info")
                     if kind == wire.ERROR:
                         self.on_log(f"bridge: {self.error}", "error")
                     elif kind == wire.HELLO:

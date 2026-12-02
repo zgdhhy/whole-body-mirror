@@ -11,9 +11,8 @@ from tempfile import TemporaryDirectory
 
 from aiohttp import web
 
-ARENA_ROOT = Path(__file__).resolve().parents[3]
-PROJECT_ROOT = ARENA_ROOT.parent if (ARENA_ROOT.parent / 'x2ultra').is_dir() else ARENA_ROOT
-RECORDINGS_DIR = (PROJECT_ROOT if (ARENA_ROOT / 'pyproject.toml').is_file() else Path.cwd()) / 'recordings'
+ARENA_ROOT = Path(__file__).resolve().parents[3]  # the PolicyArena checkout: its recordings/ and play_holes/
+RECORDINGS_DIR = (ARENA_ROOT if (ARENA_ROOT / 'pyproject.toml').is_file() else Path.cwd()) / 'recordings'
 INPUT_FORMATS = {'video/webm': 'matroska', 'video/mp4': 'mov'}
 
 

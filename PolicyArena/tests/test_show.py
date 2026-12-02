@@ -60,7 +60,7 @@ class Hold:
         "name": "hold", "robot": "../robot/robot.yaml", "format": "plugin", "plugin": "hold.py:Hold", "control_dt": 0.02,
         "default_joint_pos": [0.1, 0.2, 0.1, 0.2], "action": {"scale": 0.5, "control": "pd", "kp": 60.0, "kd": 2.0},
     }))
-    # an x2ultra-style clip (clip_npz contract) of the hopper without knee_r
+    # an x2motion-style clip (clip_npz contract) of the hopper without knee_r
     T = 150
     t = np.arange(T) / 50
     names = ["hip_l", "knee_l", "hip_r"]
@@ -110,6 +110,33 @@ def test_live_ref_track_matches_ref_track(show_workspace):
         live.joint_pos[live.last + 1]
     live.clear()
     assert live.T == 0 and live.last == -1
+
+
+def test_live_ref_track_truncate_never_reports_overwritten_frames(show_workspace):
+    r = load_robot(show_workspace / "robot" / "robot.xml")
+    live = LiveRefTrack(r, 50, capacity=4)
+    J, z = len(r.joint_names), np.zeros(3)
+
+    def add(f):
+        assert live.append(z, [1.0, 0, 0, 0], np.full(J, float(f)), np.zeros(J), z, z) == f
+
+    for f in range(10):
+        add(f)
+    live.truncate(7)  # frames 8, 9 dropped: their slots held frames 4, 5
+    assert (live.first, live.last) == (6, 7)
+    assert [live.joint_pos[f, 0] for f in (6, 7)] == [6.0, 7.0]
+    with pytest.raises(IndexError):
+        live.joint_pos[5]
+    for f in range(8, 11):
+        add(f)
+    assert (live.first, live.last) == (7, 10)
+    assert [live.joint_pos[f, 0] for f in range(7, 11)] == [7.0, 8.0, 9.0, 10.0]
+    live.truncate(3)  # before the oldest frame held: nothing is left
+    assert live.first == 4 and live.last == 3
+    add(4)
+    assert (live.first, live.last) == (4, 4) and live.joint_pos[4, 0] == 4.0
+    live.clear()
+    assert (live.first, live.last) == (0, -1)
 
 
 # ---------------------------------------------------------------------- protocol
@@ -390,7 +417,7 @@ def test_recenter_puts_the_robot_on_the_stand_at_the_origin(session_stage):
 
 def test_session_keeps_the_camera_frame(session_stage):
     """The reference is in the stream's frame (the camera's), wherever the robot is: the person's heading and position
-    as x2ultra gives them, not turned or moved onto the robot on entering; a re-zero is the stream's own; the ghost is
+    as x2motion gives them, not turned or moved onto the robot on entering; a re-zero is the stream's own; the ghost is
     drawn where the reference is."""
     stage, bridge, agent = session_stage
 
@@ -408,7 +435,7 @@ def test_session_keeps_the_camera_frame(session_stage):
     for _ in range(30):
         bridge.push([0.3, 0.4, 0.3], yaw=2.0, epoch=1, xy=(2.0, 1.0))
         stage.step()
-    assert abs(ref_yaw() - 2.0) < 0.1  # re-zeroed by x2ultra: its new frame, as it is
+    assert abs(ref_yaw() - 2.0) < 0.1  # re-zeroed by x2motion: its new frame, as it is
     assert any("re-zeroed" in m for m in stage.messages)
     stage.session.reset_to_stand("test")  # the stand is in the same frame: the origin, facing forward
     assert np.allclose(agent.ref.root_pos[agent.ref.last][:2], 0, atol=1e-6) and abs(ref_yaw()) < 1e-6
@@ -544,6 +571,67 @@ def test_a_fall_in_a_round_respawns_at_the_origin_and_the_clock_goes_on(show_wor
     s.cfg.fall_height = -1.0
     assert s.respawns == 1 and s.round == "running" and s._round_started == started and s.round_elapsed > s.cfg.fall_pause_s
     assert np.allclose(agent.robot.root_pos(agent.data)[:2], 0, atol=0.05) and agent.robot.root_pos(agent.data)[2] > 0.4
+
+
+def test_zone_trigger_forgets_the_used_actors_when_the_bridge_restarts(show_workspace):
+    """A new bridge process numbers the zone's actors from 1 again: an id used before the restart is a new person."""
+    stage, bridge, _ = round_stage(show_workspace, trigger="zone", round_s=0.0, start_confirm_s=0.2)
+    s = stage.session
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 1}
+    run(stage, bridge, 15)
+    assert s.round == "running" and stage.round_stop()
+    run(stage, bridge, 30)
+    assert s.round == "idle"  # actor 1 has had its round
+    bridge.generation += 1  # the bridge restarted (an applied setting, another source): its tracker starts at 1
+    bridge.zone = {"calibrated": True, "present": True, "actor_id": 1}
+    run(stage, bridge, 15)
+    assert s.round == "running" and s.round_source == "zone" and s.rounds == 2
+
+
+def test_lost_timer_restarts_when_following_restarts(session_stage):
+    """A person lost shortly before a respawn: on re-entry the first invalid frame does not count that old loss."""
+    stage, bridge, _ = session_stage
+    s = stage.session
+    s.cfg.extra_buffer = 3  # the entry plays a frame 3 older than the newest (valid) one
+    run(stage, bridge, 40)
+    assert s.mode == "live"
+    run(stage, bridge, 10, valid=False)  # lost for 0.2 s: not yet back to the stand
+    assert s.mode == "live" and s._lost_since is not None
+    s.respawn("fell")
+    assert s.mode == "stand" and s._lost_since is None
+    run(stage, bridge, 60, valid=False)  # still lost, on the stand, for longer than lost_stand_s
+    run(stage, bridge, 1)  # found: entered, the frame played is one of the invalid ones
+    assert s.mode == "entering" and s.lost and s._lost_since is not None
+    run(stage, bridge, 5)
+    assert s.mode in ("entering", "live") and not any("back to the stand" in m for m in stage.messages)
+    s._lost_since = 0.0
+    s._go_stand("test")
+    assert s._lost_since is None
+
+
+@pytest.mark.parametrize("blend_s, steps", [(1.0, 10), (0.1, 5)])
+def test_shorter_lookahead_keeps_the_blend_to_the_stand(session_stage, blend_s, steps):
+    """Cutting the lookahead on the stand drops frames that carried the blend to it: the blend goes on from the new
+    head (in progress, or already appended in full: (0.1, 5)), the reference does not jump to the stand."""
+    stage, bridge, agent = session_stage
+    s = stage.session
+    s.cfg.stand_blend_s = blend_s
+    run(stage, bridge, 40)
+    assert s.mode == "live" and s.K == 4
+    s._go_stand("test")
+    s._buf.clear()  # nothing to re-enter
+    for _ in range(steps):
+        stage.step()
+    assert s.mode == "stand"
+    s.set_lookahead(1)
+    cut = s.track.last
+    assert cut == agent.frame + 1 and s._blend is not None
+    for _ in range(60):
+        stage.step()
+    t = s.track
+    gaps = [np.abs(t.joint_pos[i, :3] - t.joint_pos[i - 1, :3]).max() for i in range(cut, t.last + 1)]
+    assert max(gaps) < 0.2 / round(blend_s / 0.02) + 1e-6  # live [0.3, 0.4, 0.3] to the stand [0.1, 0.2, 0.1]
+    assert np.allclose(t.joint_pos[t.last, :3], [0.1, 0.2, 0.1]) and s._blend is None
 
 
 def test_web_round_commands(show_workspace, session_stage):
@@ -928,6 +1016,41 @@ def test_web_config_command(show_workspace, tmp_path, monkeypatch):
     state = c.dispatch({"command": "config", "action": "defaults"})["state"]
     assert stage.session.cfg.foot_swing_gain == 1.3 and state["pending"] == {"trigger": "zone"}
     json.dumps(c.config_state())  # the snapshot's part is plain JSON
+
+
+def test_cli_show_checks_options_against_the_panel_ranges(show_workspace, monkeypatch):
+    """A command-line value the control panel cannot hold stops the start (every save from the page would fail)."""
+    from policy_arena.cli import main
+    from policy_arena.show import link
+
+    monkeypatch.setattr(link, "BridgeProcess", None)  # never reached
+    base = ["arena", "show", "--policy", str(show_workspace / "show_policy"), "--source", "webcam:1"]
+    for option, value, message in (("--lookahead", "60", "--lookahead 60: lookahead must be within 0..46"),
+                                   ("--round-s", "5000", "--round-s 5000.0: round_s must be within 0..1200"),
+                                   ("--min-knee-deg", "-5", "--min-knee-deg -5.0: min_knee_deg must be within 0..50"),
+                                   ("--extra-buffer", "26", "--extra-buffer 26: extra_buffer must be within 0..25")):
+        monkeypatch.setattr(sys, "argv", [*base, option, value])
+        with pytest.raises(SystemExit, match=message):
+            main()
+
+
+def test_web_settings_use_the_panel_ranges(show_workspace, tmp_path, monkeypatch):
+    """The settings command takes what the panel takes: a lookahead it accepts can be saved."""
+    from policy_arena.show.web import ShowController
+
+    monkeypatch.setattr(livecfg, "CONFIG_PATH", tmp_path / "live.yaml")
+    bridge = PanelBridge(["hip_l", "knee_l", "hip_r"])
+    stage = ShowStage(ShowStageCfg(show=ShowCfg(**livecfg.show_kwargs(livecfg.defaults()))), bridge=bridge)
+    stage.start(show_workspace / "show_policy")
+    c = ShowController(stage, bridge)
+    for bad in (47, 60, -1):
+        with pytest.raises(ValueError):
+            c.dispatch({"command": "settings", "lookahead": bad})
+    c.dispatch({"command": "settings", "lookahead": 46, "extra_buffer": 25})
+    assert stage.session.cfg.lookahead == 46 and stage.session.K == stage.session.K_policy
+    c.dispatch({"command": "config", "action": "save"})
+    saved = livecfg.load(tmp_path / "live.yaml")
+    assert (saved["lookahead"], saved["extra_buffer"]) == (46, 25)
 
 
 def test_scene_view_frames_where_following_settles():

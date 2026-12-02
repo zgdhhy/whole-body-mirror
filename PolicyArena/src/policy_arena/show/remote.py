@@ -1,5 +1,5 @@
 """The live show's page across the split (F3-b): served by the sim end, the robot drawn is the sim end's, everything
-else comes from the compute end. No transport here (the ROS nodes: x2ultra/ros2/src/x2u_show).
+else comes from the compute end. No transport here (the ROS nodes: x2motion/ros2/src/x2u_show).
 
 * ``ComputePage`` (compute end): the page without a browser. Its controller (``ShowController``) carries out the
   page's commands (``request``); ``snapshot`` (the page's state, 10 Hz), ``view`` (the reference and the root mark,

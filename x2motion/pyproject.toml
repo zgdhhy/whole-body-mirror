@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "x2u"
+version = "0.1.0"
+description = "AgiBot X2 Ultra motion data: offline training sets and real-time reference frames"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy>=1.26,<2.3",
+    "scipy",
+    "mujoco>=3.2",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+# GMR retargeting (offline line and the live retargeter).
+retarget = [
+    "mink",
+    "qpsolvers[proxqp]",
+    "loop_rate_limiters",
+    "rich",
+    "tqdm",
+]
+# Live line (env .venv-live, Python 3.10 so ROS2 Humble's rclpy can be sourced alongside).
+# PEAR needs OpenCV >=4.9,<4.13 and ONNX Runtime with CUDA.
+live = [
+    # mediapipe depends on opencv-contrib-python; pin it (and only it: two OpenCV wheels write
+    # the same cv2/ package) into PEAR's validated window. 0.10.x is the API AgibotX2 used.
+    "mediapipe>=0.10.14,<0.11",
+    "opencv-contrib-python>=4.9,<4.13",
+    "onnxruntime-gpu[cuda,cudnn]>=1.20,<1.23; python_version < '3.11'",
+    "onnxruntime-gpu[cuda,cudnn]>=1.20; python_version >= '3.11'",
+]
+# The calibration page alone, on a machine without the camera or a GPU (x2u-calib --deliver ros, F3-c): the
+# composite's feet and F2's ground fit use MediaPipe (assets/perception/mediapipe/pose_landmarker_lite.task); no PEAR,
+# no CUDA. Same pins as live.
+calib = [
+    "mediapipe>=0.10.14,<0.11",
+    "opencv-contrib-python>=4.9,<4.13",
+]
+
+[project.scripts]
+x2u = "x2u.cli:main"
+x2u-camera = "x2u.camera.node:main"  # the USB camera as a ROS2 topic (needs ROS2 Humble)
+x2u-calib = "x2u.calib.app:main"  # the standing zone and the ground: photos, clicks, files (a web page)
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+x2u = ["retarget/configs/*.json", "live/data/*", "calib/static/*"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["src/x2u/retarget/gmr", "src/x2u/live/pear"]  # vendored, keep verbatim
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# slow: ground fits of the calibration (10-40 s); skipped by default, run them with `pytest -m slow` (or `-m ""` for all)
+addopts = "-m 'not slow'"
+markers = ["slow: long calibration fits, skipped unless asked for"]

@@ -21,7 +21,7 @@ from policy_arena.show import bridge as wire
 from policy_arena.show.session import mirror_frame, mirror_map, side_partner
 
 X2 = Path(__file__).resolve().parents[1] / "assets" / "agibot-x2-ultra"
-X2ULTRA_XML = Path(__file__).resolve().parents[2] / "x2ultra" / "assets" / "robot" / "x2_ultra" / "x2_ultra.xml"
+X2ULTRA_XML = Path(__file__).resolve().parents[2] / "x2motion" / "assets" / "robot" / "x2_ultra" / "x2_ultra.xml"
 REFLECT = np.diag([1.0, -1.0, 1.0])
 ASYMMETRY_M = 0.004  # the model's own left-right asymmetry (wrist / elbow offsets): 3.3 mm at worst
 
@@ -95,9 +95,9 @@ def test_x2_mirror_is_the_reflected_body(x2):
     assert _check_fk(x2.model, names, perm, sign) < ASYMMETRY_M
 
 
-@pytest.mark.skipif(not X2ULTRA_XML.is_file(), reason="x2ultra is not next to this checkout")
-def test_x2ultra_model_agrees(x2):
-    """The stream's angles are x2ultra's: the same rule holds on its own model."""
+@pytest.mark.skipif(not X2ULTRA_XML.is_file(), reason="x2motion is not next to this checkout")
+def test_x2motion_model_agrees(x2):
+    """The stream's angles are x2motion's: the same rule holds on its own model."""
     model = mujoco.MjModel.from_xml_path(str(X2ULTRA_XML))
     names = list(x2.joint_names)
     perm, sign = mirror_map(x2, names)

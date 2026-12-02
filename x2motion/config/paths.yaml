@@ -1,0 +1,29 @@
+# Machine paths. Override any key in config/local.yaml (gitignored) or with
+# X2U_<KEY> environment variables (e.g. X2U_OUTPUT_ROOT, X2U_DATASETS__BONES_SEED, X2U_ROBOT__MJCF;
+# __ separates nesting levels).
+# Relative paths resolve against the repo root; ~ is expanded.
+# Resources live in assets/ (see assets/README.md); assets/checksums.sha256 verifies them.
+
+output_root: output   # deliverables: sets/ (training sets), live_sessions/ (recordings)
+cache_root: .cache    # regenerable intermediates: retarget/ convert/ qc/ robot/ (safe to delete)
+
+datasets:
+  bones_seed: assets/datasets/bones_seed
+
+robot:
+  # supermimic's training MJCF (ADR 0004), copied verbatim with its meshes and licence.
+  mjcf: assets/robot/x2_ultra/x2_ultra.xml
+  sha256: f5a4ae311ec42edfbf7ed4f0f3227858633dfeb190fe0c8b9bb1088aac6fb825
+  # Where supermimic trains from; tests flag drift between it and the copy above.
+  upstream_mjcf: ~/桌面/supermimic_ws/mjlab_research/src/mjlab/asset_zoo/robots/agibot_x2/xmls/x2_ultra.xml
+  # Policy Arena's package of the same model (exported from the training scene); tests flag drift too.
+  arena_robot_yaml: ~/桌面/PolicyArena/assets/agibot-x2-ultra/robot.yaml
+  welded_joints: [head_yaw_joint, head_pitch_joint]
+  foot_bodies: [left_ankle_roll_link, right_ankle_roll_link]
+
+pear:
+  # bundle root: models/onnx/{yolox_x_640_bs1.onnx, pear_parameter_network_bs1.onnx[.data]}
+  bundle: assets/perception/pear
+
+mediapipe:
+  pose_model: assets/perception/mediapipe/pose_landmarker_lite.task

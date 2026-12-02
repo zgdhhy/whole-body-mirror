@@ -1,0 +1,23 @@
+version: 1
+# The standing zone's tuning (x2u.zone.tracker). The 1113 file (IB_Robot src/robot_config/config/actor_zone/
+# actor_tuning.yaml @ 8991e40a) counts YOLOX refreshes, about 1 per second on the 310P; here the time keys are in
+# seconds and the tracker turns them into refresh counts from the measured YOLOX rate, so the zone feels the same on
+# every machine. Read at start and again when this file changes.
+acquire_s: 1.0            # 1113: 2 (the top candidate this long before the lock); 1 s: a walk-in locks in ~0.9 s
+release_s: 1.5            # 1113: 3 (bad refreshes this long before letting go); a step out and back in is new sooner
+track_keep_s: 2.0         # 1113 track_keep_updates 2: another person's track kept this long when missed
+release_hold_s: 1.0       # after a release nobody is picked for this long (camera time; 1113: 3)
+# As in 1113:
+foot_half_width: 0.12     # foot half width, x box height
+center_weight: 0.6        # pick: centred
+front_weight: 0.4         # pick: in front
+occlude_overlap: 0.3      # rule O: body cores' horizontal overlap; null = off
+occlude_dy: 0.05          # rule O: how much lower the covering person's feet are (x the covered box height)
+# Association gates (1113: off; x2u.zone.tracker.GATES when left out; null = off), in the track's box heights: how far
+# a box may be from a track (its sticky foot x, its bottom) and its height ratio. A standing box is ~1.7 m: 0.35 / 0.25
+# are ~0.6 m of foot travel across / in depth, far more than between two refreshes (0.1 s) or in a short miss, less
+# than the zone's width, so a missed target cannot take someone across the zone (its actor_id going with them).
+gate_dx: 0.35
+gate_dy: 0.25
+gate_h_ratio: 2.0         # squatting (~0.6) and raised arms (~1.3) pass
+gap_hold_s: 3.0           # x2u: a locked person keeps the lock and actor_id over a detection gap this long (s, 0..30)

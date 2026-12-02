@@ -1,0 +1,15 @@
+# The site calibration's files, from x2u-calib (wherever its page runs: x2u.calib.app --deliver ros) to the machine
+# the camera is on (x2u.calib.receiver, device.launch.py). There they are checked, backed up and written atomically:
+# all of them or none.
+string[] names              # camera (camera/camera.yaml) | zone (actor_zone/actor_zone.yaml)
+string[] texts              # each file's whole text (YAML)
+string sender               # who sent them (the receiver's log)
+---
+bool ok
+string error                # why nothing was written (shown on the page)
+string host                 # the receiver's machine
+string[] paths              # where each file is on that machine
+string[] sha256             # each file's sha256 as it is there now
+string[] backups            # the replaced file's backup name ('': none, or unchanged)
+bool[] changed              # false: the file was this already (nothing written)
+string applied              # what the running show did with them

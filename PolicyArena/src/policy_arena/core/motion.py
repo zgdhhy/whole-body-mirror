@@ -6,7 +6,7 @@ Supported clip files (one clip per file):
   body_lin_vel_w, body_ang_vel_w`` (+ optional ``joint_names, body_names``). The root is the robot's root body
   (looked up in ``body_names``) or body 0.
 * ``.npz`` generic: ``fps, root_pos, root_quat`` (wxyz) or ``root_rot`` (xyzw), ``joint_pos`` or ``dof_pos``,
-  (``root_pos_w`` / ``root_quat_w``, the mjlab MotionLoader / x2ultra clip names, are accepted too),
+  (``root_pos_w`` / ``root_quat_w``, the mjlab MotionLoader / x2motion clip names, are accepted too),
   optional ``joint_names``, ``joint_vel``, ``root_lin_vel_w``, ``root_ang_vel_w``.
 * ``.pkl`` from GMR (``fps, root_pos, root_rot`` xyzw, ``dof_pos``). Pickle files can execute code: only load your own.
 * ``.csv`` rows ``x y z qx qy qz qw q_1 .. q_J`` (Unitree / LAFAN1 retarget layout), 30 fps unless the directory
@@ -20,7 +20,7 @@ through the Python API. For csv clips an explicit ``fps`` takes precedence over 
 from __future__ import annotations
 
 import pickle
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -129,7 +129,7 @@ def load_clip(path: str | Path, root_body: str | None = None, fps: float | None 
                 return _finish(name, fps, d["body_pos_w"][:, r], d["body_quat_w"][:, r], jp, names, jv, lin, ang, p, robot)
             if "root_quat" in keys:
                 q = d["root_quat"]
-            elif "root_quat_w" in keys:  # mjlab MotionLoader / x2ultra clip
+            elif "root_quat_w" in keys:  # mjlab MotionLoader / x2motion clip
                 q = d["root_quat_w"]
             elif "root_rot" in keys:
                 q = d["root_rot"][:, [3, 0, 1, 2]]
@@ -167,8 +167,19 @@ def _looks_like_clip(f: Path) -> bool:
         return False
 
 
+def _unique_names(files: list[Path], root: Path) -> list[str]:
+    """Clip names: the file stem, or for stems found more than once the path below ``root`` without the suffix
+    ("a/walk", "b/walk"), with the suffix when that still collides ("a/walk.npz", "a/walk.csv")."""
+    names = [f.stem for f in files]
+    seen = Counter(names)
+    names = [n if seen[n] == 1 else f.relative_to(root).with_suffix("").as_posix() for n, f in zip(names, files)]
+    seen = Counter(names)
+    return [n if seen[n] == 1 else f.relative_to(root).as_posix() for n, f in zip(names, files)]
+
+
 class MotionSource:
     """A directory (searched recursively) or a single clip file; clips are loaded lazily and cached.
+    Clip names (``names``) are unique within a source: file stems, or paths below the directory for repeated stems.
 
     ``fps`` / ``joint_names`` are defaults for clips that lack them; ``name`` is the label (default: the file / directory
     name)."""
@@ -187,7 +198,7 @@ class MotionSource:
             raise FileNotFoundError(self.path)
         if not self.files:
             raise FileNotFoundError(f"no clip files ({', '.join(CLIP_SUFFIXES)}) under {self.path}")
-        self.names = [f.stem for f in self.files]
+        self.names = _unique_names(self.files, self.path if self.path.is_dir() else self.path.parent)
         self._cache: OrderedDict[tuple, Clip] = OrderedDict()
         self._cache_size = cache_size
 
@@ -207,6 +218,8 @@ class MotionSource:
             self._cache.move_to_end(key)
             return self._cache[key]
         c = load_clip(self.files[i], root_body, self.fps, self.joint_names)
+        if c.name != self.names[i]:
+            c = replace(c, name=self.names[i])
         self._cache[key] = c
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)

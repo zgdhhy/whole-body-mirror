@@ -1,5 +1,5 @@
 """The MorphMimic X2 Ultra package (assets/agibot-x2-ultra-mm): its robot against MorphMimic's deployment constants
-(x2.json), its kinematics against x2ultra's model, and the policy plugin's inputs against MorphMimic's own numpy
+(x2.json), its kinematics against x2motion's model, and the policy plugin's inputs against MorphMimic's own numpy
 implementation (deploy/sim2sim/obs.py). Parts that need the sibling checkouts are skipped without them."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ PACKAGE = ROOT / "assets" / "agibot-x2-ultra-mm"
 POLICY = PACKAGE / "policies" / "x2_all_A"
 DEPLOY = POLICY / "x2.json"
 MORPHMIMIC = ROOT.parent / "morphmimic"
-X2ULTRA_XML = ROOT.parent / "x2ultra" / "assets" / "robot" / "x2_ultra" / "x2_ultra.xml"
+X2ULTRA_XML = ROOT.parent / "x2motion" / "assets" / "robot" / "x2_ultra" / "x2_ultra.xml"
 TEST_CLIPS = ROOT / "assets" / "agibot-x2-ultra" / "motions" / "test"
 
 needs_package = pytest.mark.skipif(not DEPLOY.is_file() or not (PACKAGE / "scene.xml").is_file(),
@@ -60,9 +60,9 @@ def test_robot_matches_the_deployment_constants(robot, deploy):
 
 
 @needs_package
-@pytest.mark.skipif(not X2ULTRA_XML.is_file(), reason="x2ultra is not next to this checkout")
-def test_kinematics_equal_x2ultras_model(robot):
-    """x2ultra's references play on this robot unchanged: same joints, axes and body placements by name."""
+@pytest.mark.skipif(not X2ULTRA_XML.is_file(), reason="x2motion is not next to this checkout")
+def test_kinematics_equal_x2motions_model(robot):
+    """x2motion's references play on this robot unchanged: same joints, axes and body placements by name."""
     theirs = mujoco.MjModel.from_xml_path(str(X2ULTRA_XML))
     ours, P = robot.model, robot.prefix
     for j in range(theirs.njnt):
@@ -83,7 +83,7 @@ def test_kinematics_equal_x2ultras_model(robot):
 
 @needs_package
 @needs_model
-def test_x2ultra_clips_play_and_are_tracked():
+def test_x2motion_clips_play_and_are_tracked():
     from policy_arena.agent import Agent
     from policy_arena.core.motion import MotionSource
 

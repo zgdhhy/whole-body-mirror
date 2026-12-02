@@ -1,0 +1,220 @@
+{
+  "_doc": "SMPL-X joints (Z-up, GMR smplx convention) -> canonical keypoints.",
+  "human_height_assumption": 1.8,
+  "keypoints": {
+    "pelvis": {
+      "bone": "pelvis",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "spine3": {
+      "bone": "spine3",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "left_shoulder": {
+      "bone": "left_shoulder",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.70710678,
+        0.0,
+        -0.70710678,
+        0.0
+      ],
+      "scale": 0.75
+    },
+    "left_elbow": {
+      "bone": "left_elbow",
+      "pos_offset": [
+        0.0,
+        0.03,
+        0.0
+      ],
+      "rot_offset": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.75,
+      "rotation": false
+    },
+    "left_wrist": {
+      "bone": "left_wrist",
+      "pos_offset": [
+        0.0,
+        0.05,
+        0.0
+      ],
+      "rot_offset": [
+        0.70098917,
+        0.07545181,
+        -0.70547217,
+        0.07232023
+      ],
+      "scale": 0.75,
+      "rotation": false
+    },
+    "left_hip": {
+      "bone": "left_hip",
+      "pos_offset": [
+        0.017106,
+        0.097481,
+        0.063079
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "left_knee": {
+      "bone": "left_knee",
+      "pos_offset": [
+        0.01641,
+        0.060513,
+        0.000682
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "left_ankle": {
+      "bone": "left_ankle",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "right_shoulder": {
+      "bone": "right_shoulder",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.0,
+        0.70710678,
+        0.0,
+        0.70710678
+      ],
+      "scale": 0.75
+    },
+    "right_elbow": {
+      "bone": "right_elbow",
+      "pos_offset": [
+        0.0,
+        -0.03,
+        0.0
+      ],
+      "rot_offset": [
+        0.0,
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "scale": 0.75,
+      "rotation": false
+    },
+    "right_wrist": {
+      "bone": "right_wrist",
+      "pos_offset": [
+        0.0,
+        -0.05,
+        0.0
+      ],
+      "rot_offset": [
+        -0.07253671,
+        -0.70336602,
+        0.07533464,
+        -0.70309271
+      ],
+      "scale": 0.75,
+      "rotation": false
+    },
+    "right_hip": {
+      "bone": "right_hip",
+      "pos_offset": [
+        0.01445,
+        -0.094028,
+        0.070657
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "right_knee": {
+      "bone": "right_knee",
+      "pos_offset": [
+        0.01823,
+        -0.06419,
+        -0.002874
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    },
+    "right_ankle": {
+      "bone": "right_ankle",
+      "pos_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rot_offset": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ],
+      "scale": 0.68
+    }
+  }
+}
