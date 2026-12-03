@@ -2,8 +2,8 @@
 simulated AgiBot X2 Ultra, in the browser, with the retargeted reference as a ghost and the camera image beside it.
 
 x2motion runs as a child process in its own environment (default: x2motion/.venv-live next to this checkout, or
-$X2U_PYTHON, or --x2u-python). The robot follows the stream with the policy's lookahead as delay (10 frames, 200 ms
-for MorphMimic) so that every future frame the policy previews is a real one.
+$X2U_PYTHON, or --x2u-python). The robot follows the stream with the policy's lookahead as delay so that every future
+frame the policy previews is a real one.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class Show:
     """Live demo: camera / video -> x2motion real-time retargeting -> tracking policy on the simulated X2 (browser)."""
 
     policy: str = LIVE["policy"] or str(DEFAULT_POLICY)
-    """the tracking policy (default: SuperMimic x2_gencoord_13k; MorphMimic: assets/agibot-x2-ultra-mm/policies/x2_all_A)"""
+    """the tracking policy (default: SuperMimic x2_gencoord_13k; x2_gencoord_12k is the other checkpoint)"""
     source: str = "ros"
     """ros[:TOPIC] (the camera's ROS2 topic, default /x2u/camera/image_raw/compressed; the camera node x2u-camera is
     started on this machine when nobody publishes it) | webcam:N or webcam:/dev/... (the camera opened directly) |
@@ -46,7 +46,7 @@ class Show:
     """jitter buffer frames on top of the policy's lookahead (0-25, 20 ms each)"""
     lookahead: int = LIVE["lookahead"]
     """frames the stream is delayed for the policy's preview of the future (20 ms each; 0: the policy's whole window,
-    46 for SuperMimic, 10 for MorphMimic). Fewer: lower latency, the later preview frames repeat the newest one.
+    46 for SuperMimic). Fewer: lower latency, the later preview frames repeat the newest one.
     11 with smoothing 1: fewer steps than the handoff's 11 / 2 at 60 ms less latency; 20: fewer steps still, 180 ms
     more latency (plan doc, M5)"""
     smoothing: Literal[0, 1, 2, 3] = LIVE["smoothing"]

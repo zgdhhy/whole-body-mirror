@@ -5,7 +5,7 @@ frames to the agent's ``LiveRefTrack`` until the track holds the policy's lookah
 agent tracks next): the whole stream is delayed so that the K future frames the policy previews are real ones.
 What it appends depends on the mode:
 
-* ``waiting`` / ``stand``: the robot's neutral stand (robot.yaml ``stand:``, MorphMimic teleop's IDLE pose; the
+* ``waiting`` / ``stand``: the robot's neutral stand (robot.yaml ``stand:``; the
   default pose standing on the floor without one), its knees bent ``foot_min_knee_deg`` (what the foot lock makes
   of a person standing straight; 0: as it is), at the origin facing forward (+x);
 * ``entering``: the live stream blended in from the stand over ``entry_blend_s``;
@@ -415,7 +415,7 @@ class ShowSession:
 
     def _layout_lookahead(self) -> int:
         """Frames past the tracked one that the policy's reference windows read: frames t .. t + (frames - 1) * step;
-        one more than the last offset (frames with step 1), as for MorphMimic's t+1 .. t+K."""
+        one more than the last offset (frames with step 1)."""
         k = 0
         for g in getattr(self.agent, "groups", {}).values():
             for t in getattr(g, "terms", []):

@@ -1,7 +1,6 @@
 """M7: step follow, the robot walks after the person (and back to the ghost) on generated steps.
 
-The tracking policies do not see the reference's position (SuperMimic GenCoord: joints and root orientation; MorphMimic
-sees the anchor's path but drifts worse). On a real recording of a person walking about (eval/m4/walk_real.py) the
+The tracking policies do not see the reference's position (SuperMimic GenCoord: joints and root orientation). On a real recording of a person walking about (eval/m4/walk_real.py) the
 robot covered 5-15 % of the ghost's way whatever the foot lock did, and making the reference's strides longer did not
 make the robot's longer. What the policies do follow, in direction if not in length, is a clean, slow step: on synthetic
 quasi-static steps they cover 25-90 % of each one.

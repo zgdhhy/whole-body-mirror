@@ -6,9 +6,9 @@
 
 它不只是一个 demo：同一套代码还能离线批量重定向动捕数据、生成训练集、评估不同策略的跟踪质量，以及玩一个叫「墙来了」的体感小游戏。
 
-![两个策略并排跟踪同一段动作，蓝色半透明是参考](PolicyArena/docs/side.png)
+![两个策略并排跟踪同一段动作，半透明的是参考鬼影](PolicyArena/docs/side.png)
 
-*同一个策略的两个检查点（橙、绿）跟踪同一段动作，蓝色半透明是它们各自要追的参考。这就是 PolicyArena 的日常。*
+*两个 SuperMimic 检查点（橙、绿）并排跟踪同一段动作，半透明的是各自的参考鬼影。这就是 PolicyArena 的日常。*
 
 ---
 
@@ -37,7 +37,7 @@
 1. **看见人** —— 从一张普通 RGB 画面里估计出人体的 3D 姿态。
    `PEAR`（GPU，准，权重 2.9 GB）或 `MediaPipe`（CPU，轻，够用）。
 2. **变成机器人能做的动作** —— 人的骨骼和机器人的关节对不上，用 `GMR` 做逆运动学，解出 X2 Ultra 的 29 个关节角，输出 **50 Hz 的参考帧**。
-3. **让机器人跟住参考** —— 参考动作不等于机器人做得到。`SuperMimic`（默认）或 `MorphMimic` 策略根据当前状态和未来若干帧参考，输出关节目标，MuJoCo 负责物理。
+3. **让机器人跟住参考** —— 参考动作不等于机器人做得到。`SuperMimic` 策略根据当前状态和未来若干帧参考，输出关节目标，MuJoCo 负责物理。
 4. **让演示稳定、好看** —— 脚锁、最小屈膝、重心平衡、对称推理、跟随走动……这些是参考整形，不需要重新训练。
 
 如果你只想要一句话：
@@ -59,7 +59,7 @@ x2motion  (Python 3.10)
     │
     ▼
 PolicyArena  (Python 3.12)
-    SuperMimic / MorphMimic 策略
+    SuperMimic 策略
     →  MuJoCo 里的 X2 Ultra
     →  浏览器：摄像头 + 3D 场景 + 策略诊断
 ```
@@ -138,7 +138,7 @@ cd whole-body-mirror
 
 ### 2. 补资源（关键一步）
 
-**仓库里只有代码、配置和文档，没有模型权重、机器人网格和策略 onnx。** 这些文件被 `.gitignore` 排除，加起来约 3.76 GB，清单见[大文件去哪了](#大文件去哪了)。
+**仓库里只有代码、配置和文档，没有模型权重、机器人网格和策略 onnx。** 这些文件被 `.gitignore` 排除，加起来约 3.4 GB，清单见[大文件去哪了](#大文件去哪了)。
 
 把资源放回对应目录后再继续。没有资源时 `setup.sh` 不会报错，但 `arena show` 会在运行时报找不到模型——那不是代码坏了。
 
@@ -209,7 +209,7 @@ uv run arena show --source webcam:0 --perception mediapipe --trigger auto
 uv run arena show --source "video:$HOME/下载/dance.mp4" --trigger auto
 
 # 换策略
-uv run arena show --policy assets/agibot-x2-ultra-mm/policies/x2_all_A
+uv run arena show --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k
 ```
 
 页面分三栏：左栏是摄像头和输入设置，中间是 3D 场景（蓝色鬼影是重定向得到的参考），右栏是策略诊断。空格开始/暂停，`S` 开始或结束一轮，`C` 回中，`V` 回正视角，`M` 全屏。
@@ -270,7 +270,7 @@ ln -s "$PWD/x2motion/tools/x2u" ~/.local/bin/x2u
 |---|---|---|
 | `--source` | `ros` | 也支持 `webcam:N`、`video:PATH`、`replay:NPZ` |
 | `--perception` | `pear` | `pear`（GPU）或 `mediapipe`（CPU） |
-| `--policy` | `x2_gencoord_13k` | 也可 `x2_gencoord_12k`、MorphMimic `x2_all_A` |
+| `--policy` | `x2_gencoord_13k` | 也可 `x2_gencoord_12k` |
 | `--trigger` | `zone` | `zone` 站位触发、`button` 页面按钮、`auto` 自动 |
 | `--lookahead` | 11 帧 | 机器人等多少帧未来参考；0 = 策略完整窗口 |
 | `--root-translation` | 关 | 跟随人的水平移动（单目深度噪声大，默认关） |
@@ -304,10 +304,10 @@ x2u offline build-set --name bones_gmr   # 打包训练集
 
 - **策略**：直接给 SuperMimic 导出的 `.onnx`，接口由 `robot.yaml` 和模型输入维度自动推出；也支持 TorchScript 和 Python 插件。
 - **机器人**：任意带浮动基座的 MJCF；`robot.yaml` 可选，能定义物理变体（质量、摩擦、增益）做鲁棒性测试。
-- **参考动作**：npz / GMR pkl / Unitree csv，帧率自动重采样。
+- **参考动作**：npz / GMR pkl / csv，帧率自动重采样。
 - **指标**：跟踪奖励、归一化回报、身体误差、跌倒时刻，`arena eval` 批量出表。
 
-内置三个机器人包：`agibot-x2-ultra`（29 关节，含默认策略和 5 段测试动作）、`agibot-x2-ultra-mm`（MorphMimic 变体）、`unitree-g1`（`view` / `eval` 用）。
+内置机器人包：`agibot-x2-ultra`（29 关节，SuperMimic 的 `x2_gencoord_12k` / `x2_gencoord_13k`，5 段测试动作）。
 
 完整文档：[`PolicyArena/README.md`](PolicyArena/README.md) · 命令参考：[`PolicyArena/docs/commands.md`](PolicyArena/docs/commands.md)
 
@@ -357,12 +357,10 @@ x2motion/.venv-live/bin/x2u-calib --source webcam:0 --port 8091
 | `x2motion/assets/perception/mediapipe/pose_landmarker_lite.task` | 5.5 MB | MediaPipe 权重 | 用 MediaPipe 时必需 |
 | `x2motion/assets/robot/x2_ultra/` | 86 MB | X2 模型 + 网格 | 实时线必需 |
 | `PolicyArena/assets/agibot-x2-ultra/` | 143 MB | X2 策略、网格、测试动作 | `show` 必需 |
-| `PolicyArena/assets/agibot-x2-ultra-mm/` | 148 MB | MorphMimic 策略、网格 | 用 MorphMimic 时必需 |
-| `PolicyArena/assets/unitree-g1/` | 178 MB | G1 策略、动作 | `view` / `eval` 用 |
 | `x2motion/assets/datasets/bones_seed/` | 986 MB | BONES-SEED 数据集 | 只有离线线需要 |
 | `x2motion/output/` | 85 MB | 录制片段、训练集、渲染视频 | 可选 |
 
-合计约 **3.76 GB**。`x2motion/assets/checksums.sha256` 覆盖 532 个文件，放好资源后可以校验：
+合计约 **3.4 GB**。`x2motion/assets/checksums.sha256` 覆盖 532 个文件，放好资源后可以校验：
 
 ```bash
 cd x2motion/assets && sha256sum -c --quiet --ignore-missing checksums.sha256
@@ -427,7 +425,7 @@ cd x2motion/assets && sha256sum -c --quiet --ignore-missing checksums.sha256
 - [PEAR](https://github.com/ssunnypigg/PEAR) / `pear_anim` —— 单目 3D 人体姿态估计
 - [MediaPipe](https://developers.google.com/mediapipe) —— 轻量姿态估计
 - [Viser](https://github.com/nerfstudio-project/viser) —— 浏览器 3D
-- SuperMimic / MorphMimic —— 跟踪策略与训练环境
+- SuperMimic —— 跟踪策略与训练环境
 - BONES-SEED —— 动捕数据集
 
 x2motion 的部分代码拷贝自 `motion_redirect`（AgibotX2-Retargeter、video2x2_runtime、soma-retargeter），具体来源与许可证见 [`x2motion/README.md`](x2motion/README.md#代码来源) 和 [`x2motion/docs/adr/`](x2motion/docs/adr/)。

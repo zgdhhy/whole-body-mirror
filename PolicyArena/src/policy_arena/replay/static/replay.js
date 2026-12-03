@@ -22,7 +22,7 @@
     robots: ['机器人', 'Robots'], frame_short: ['帧', 'Frame'], issues_short: ['问题', 'Issues'], add_robot: ['添加机器人', 'Add robot'],
     remove: ['移除机器人', 'Remove robot'], remove_note: ['移除后，可以通过机器人路径重新添加。', 'You can add this robot again using its path.'],
     robot_hint: ['含 robot.yaml 的目录、robot.yaml 或 MJCF 文件', 'A folder with robot.yaml, a robot.yaml or an MJCF file'],
-    variant_hint: ['物理变体写在路径后面，例如 assets/unitree-g1:heavy', 'Append a physics variant to the path, e.g. assets/unitree-g1:heavy'],
+    variant_hint: ['物理变体写在路径后面，例如 assets/agibot-x2-ultra:heavy', 'Append a physics variant to the path, e.g. assets/agibot-x2-ultra:heavy'],
     auto_robot_hint: ['还没有机器人时，会使用动作上级目录里的 robot.yaml。', 'Without a robot yet, the robot.yaml above the motions is used.'],
     browse_robot: ['选择机器人', 'Choose a robot'],
     s_ok: ['本帧通过', 'Frame OK'], s_issue: ['本帧有问题', 'Issues in frame'], s_error: ['无法回放', 'Cannot replay'], s_idle: ['等待片段', 'Awaiting a clip'],

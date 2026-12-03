@@ -170,12 +170,3 @@ def test_root_ori_rel_rot6d_matches_supermimic():
     assert np.allclose(same, [[1, 0, 0, 1, 0, 0]])
     assert np.allclose(quat_mul(robot_q, robot_q * [1, -1, -1, -1]), [1, 0, 0, 0])
 
-
-# ---------------------------------------------------------------------- real G1 package (local data)
-
-ROOT = Path(__file__).resolve().parents[1]
-G1 = ROOT / "assets" / ("unitree-g1" if (ROOT / "assets" / "unitree-g1").exists() else "g1_mjlab")
-ONNX = next((G1 / "policies").glob("**/lafan1_8h_80k.onnx"), G1 / "policies" / "lafan1_8h_80k.onnx")
-CLIPS = G1 / "motions" / "test"
-
-

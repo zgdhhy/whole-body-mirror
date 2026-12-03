@@ -65,8 +65,8 @@ uv run arena view \
   --motions assets/agibot-x2-ultra/motions/test
 
 uv run arena view --layout overlay ...                                # 重叠在同一位置，而不是横向排开
-uv run arena view --policy "assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx@:heavy" \
-  --motions assets/unitree-g1/motions/test                            # 同一个策略换到更重的机器人变体上
+uv run arena view --policy "assets/agibot-x2-ultra/policies/x2_gencoord_13k@:heavy" \
+  --motions assets/agibot-x2-ultra/motions/test                        # 同一个策略换到更重的机器人变体上
 ```
 
 ### 3. 批量评估，输出对比表
@@ -103,7 +103,7 @@ MUJOCO_GL=egl uv run arena snapshot ...                                     # �
 ```bash
 uv run arena replay --motions assets/agibot-x2-ultra/motions/test           # 自动找到上级目录的 robot.yaml
 uv run arena replay --motions ../x2motion/output/live_sessions --robot assets/agibot-x2-ultra   # 看 x2motion 录下的片段
-uv run arena replay --robot assets/unitree-g1 path/to/other.xml --motions my_clips/            # 多个机器人并排
+uv run arena replay --robot assets/agibot-x2-ultra path/to/other.xml --motions my_clips/       # 多个机器人并排
 uv run arena replay --ui web --motions ... --fps 50                        # 网页；所有片段重采样到 50 fps
 ```
 
@@ -113,7 +113,7 @@ uv run arena replay --ui web --motions ... --fps 50                        # 网
 uv run arena show                                                           # ROS2 相机、PEAR、站位触发，打开 http://localhost:8080
 uv run arena show --source webcam:0 --perception mediapipe --trigger auto   # 直连摄像头，CPU 感知，不分回合
 uv run arena show --source "video:$HOME/下载/dance.mp4" --trigger auto     # 视频按自身帧率循环
-uv run arena show --policy assets/agibot-x2-ultra-mm/policies/x2_all_A      # 换成 MorphMimic
+uv run arena show --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k  # 换一个检查点
 uv run arena show --host 0.0.0.0 --port 8090                                # 局域网其他机器也能访问 / 换端口
 ```
 
@@ -156,7 +156,7 @@ ros2 launch x2u_show show.launch.py compute_args:="--source webcam:0"   # 或者
 ### 11. 开发相关
 
 ```bash
-uv run pytest -q                       # 测试（缺少 morphmimic / supermimic_ws 原仓库的一致性检查会跳过）
+uv run pytest -q                       # 测试（缺少 supermimic 原仓库的一致性检查会跳过）
 uv run ruff check src                  # 代码检查
 node tests/show_client.test.cjs        # 前端测试（另有 replay_client、web_client），需要先装 jsdom
 uv run python tests/native_smoke.py    # 原生窗口冒烟测试：开几秒窗口，需要显示器
@@ -164,7 +164,6 @@ uv run python tests/native_smoke.py    # 原生窗口冒烟测试：开几秒窗
 # 重新导出策略或场景（需要对应的原仓库，详见 README）
 ~/桌面/supermimic_ws/supermimic/.venv/bin/python -I tools/export_supermimic_x2.py RUN_DIR/actor.pt \
   --out assets/agibot-x2-ultra/policies/NAME --note "说明"
-python tools/export_x2_mm_scene.py --out assets/agibot-x2-ultra-mm   # 在 MorphMimic 的 .venv-export 里运行
 ```
 
 ---
@@ -178,7 +177,7 @@ python tools/export_x2_mm_scene.py --out assets/agibot-x2-ultra-mm   # 在 Morph
 | 参数 | 默认 | 作用 |
 |---|---|---|
 | `--policy` | — | 一个或多个策略（写法见开头），网页模式可以不给、在页面里添加 |
-| `--motions` | — | 一个或多个动作目录（递归）/ 文件：npz、GMR pkl、Unitree csv |
+| `--motions` | — | 一个或多个动作目录（递归）/ 文件：npz、GMR pkl、csv |
 | `--clip` | 第一段 | 开始时播放的片段名：文件名（不含扩展名）；不同子目录有同名文件时写相对路径，如 `a/walk` |
 | `--ui` | `auto` | `native` 原生窗口；`web` 网页；`auto` 有显示器时用原生窗口 |
 | `--layout` | `side` | `side` 横向排开；`overlay` 重叠 |
@@ -264,7 +263,7 @@ python tools/export_x2_mm_scene.py --out assets/agibot-x2-ultra-mm   # 在 Morph
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `--policy` | live.yaml（`x2_gencoord_13k`） | 跟踪策略；MorphMimic 是 `assets/agibot-x2-ultra-mm/policies/x2_all_A` |
+| `--policy` | live.yaml（`x2_gencoord_13k`） | 跟踪策略：`x2_gencoord_12k` / `x2_gencoord_13k` |
 | `--symmetric` | live.yaml（开） | 对称推理：策略和它的镜像取平均，左右严格对称，每步多一次推理 |
 
 **视角校正**
@@ -293,7 +292,7 @@ python tools/export_x2_mm_scene.py --out assets/agibot-x2-ultra-mm   # 在 Morph
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `--lookahead` | live.yaml（`11`） | 前瞻帧数（每帧 20 ms），0 表示策略的完整窗口（SuperMimic 46，MorphMimic 10） |
+| `--lookahead` | live.yaml（`11`） | 前瞻帧数（每帧 20 ms），0 表示策略的完整窗口（SuperMimic 46） |
 | `--smoothing` | live.yaml（`1`） | 参考平滑的高斯 σ（帧），`0`–`3` |
 | `--latency-mode` | live.yaml（`preview`） | `legacy` 等齐未来帧再平滑（多 3σ+1 帧时延）；`preview` 用已到的帧平滑，不加时延 |
 | `--extra-buffer` | live.yaml（`0`） | 抗抖缓冲，0–25 帧 |

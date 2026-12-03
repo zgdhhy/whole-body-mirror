@@ -1,8 +1,7 @@
 """The live show without a camera: the reference ring (LiveRefTrack), the bridge protocol and process (its replay
 source), the session (jitter buffer, lookahead, stand, entry, smoothing, falls) with a fake bridge, and the web API.
 
-Runs on the tiny hopper robot of test_core (no external data); the MorphMimic X2 package is tested in
-test_morphmimic_x2.py."""
+Runs on the tiny hopper robot of test_core (no external data)."""
 
 from __future__ import annotations
 

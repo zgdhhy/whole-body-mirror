@@ -6,9 +6,9 @@ from policy_arena.arena import Arena
 from policy_arena.ui import native as N
 
 ar = Arena()
-for name in ("lafan1_8h_80k", "lafan1_8h_20k"):
-    ar.add_policy(f"assets/unitree-g1/policies/{name}/{name}.onnx")
-ar.add_motions("assets/unitree-g1/motions/test")
+for name in ("x2_gencoord_12k", "x2_gencoord_13k"):
+    ar.add_policy(f"assets/agibot-x2-ultra/policies/{name}/{name}.onnx")
+ar.add_motions("assets/agibot-x2-ultra/motions/test")
 ui = N.NativeUI(ar)
 def inject():
     for t, k in [(2.0, N.KEY_RIGHT), (3.0, N.KEY_P), (4.0, N.KEY_O), (5.0, N.KEY_EQUAL), (5.5, N.KEY_V), (6.0, N.KEY_PAGE_DOWN)]:

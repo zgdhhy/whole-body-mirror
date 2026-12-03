@@ -4,16 +4,16 @@
 
 ![并排对比](docs/side.png)
 
-*同一段 LAFAN1 动作上的两个 SuperMimic 检查点（橙：8 万次迭代，绿：2 万次迭代），蓝色半透明是各自的参考动作。*
+*两个 SuperMimic 检查点（橙、绿）并排跟踪同一段动作，蓝色半透明是各自的参考。*
 
 - **策略**：直接指定 SuperMimic 导出的 `.onnx` 路径，接口（关节顺序、默认姿态、action scale、观测布局）由 `robot.yaml` 和模型输入维度推出来；也支持 TorchScript 和 Python 插件，需要时用 yaml 覆盖任意一项。
 - **机器人**：任意 MJCF（带自由关节的浮动基座）；`robot.yaml` 可选，可以定义物理变体（质量、摩擦、执行器增益……）做鲁棒性测试。
-- **参考动作**：一个目录（递归）或单个文件，支持 npz（BeyondMimic / SuperMimic 布局或通用布局）、GMR 的 pkl、Unitree 风格 csv；帧率不同会自动重采样到策略的控制频率。片段名是文件名（不含扩展名）；不同子目录里有同名文件时，这些片段改用相对目录的路径区分（如 `a/walk`、`b/walk`）。
+- **参考动作**：一个目录（递归）或单个文件，支持 npz（SuperMimic / BeyondMimic 布局或通用布局）、GMR 的 pkl、`x y z qx qy qz qw q...` 的 csv；帧率不同会自动重采样到策略的控制频率。片段名是文件名（不含扩展名）；不同子目录里有同名文件时，这些片段改用相对目录的路径区分（如 `a/walk`、`b/walk`）。
 - **物理**：纯 MuJoCo（CPU），每个 agent 一个独立的物理世界，机器人之间不会相撞，不同机器人可以同场。
 - **前端**：原生 MuJoCo 窗口（键盘）或浏览器（viser，可在运行时通过文件或目录路径导入）。
 - **指标**：SuperMimic / BeyondMimic 的跟踪奖励项、Appendix F 归一化回报、身体位置误差、跌倒时刻；`arena eval` 批量出对比表。
 - **动作回放**：`arena replay` 只要机器人和动作、不要策略，逐帧摆出参考动作，检查超关节限位、穿地和自碰撞（见[动作回放](#动作回放不需要策略)）。
-- **实时演示**：`arena show` 把摄像头（或视频）经 x2motion 实时重定向到 X2 Ultra，由 SuperMimic 或 MorphMimic 在仿真里跟踪，网页里同时显示摄像头画面和重定向鬼影（见[实时演示](#实时演示arena-show)）。
+- **实时演示**：`arena show` 把摄像头（或视频）经 x2motion 实时重定向到 X2 Ultra，由 SuperMimic 在仿真里跟踪，网页里同时显示摄像头画面和重定向鬼影（见[实时演示](#实时演示arena-show)）。
 
 ## 安装
 
@@ -32,36 +32,36 @@ pypi.org 连不上时临时指定镜像：`UV_DEFAULT_INDEX=https://mirrors.aliy
 使用 `--policy` 指定策略文件或目录，使用 `--motions` 指定动作文件或目录。相对路径以运行命令的目录为基准，`~` 可以展开为用户目录。
 
 ```bash
-# 两个策略，原生窗口
+# 两个检查点并排，原生窗口
 uv run arena view \
-  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
-           assets/unitree-g1/policies/lafan1_8h_20k/lafan1_8h_20k.onnx \
-  --motions assets/unitree-g1/motions/test
+  --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k \
+           assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --motions assets/agibot-x2-ultra/motions/test
 
 # 网页诊断
 uv run arena view --ui web \
-  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
-  --motions assets/unitree-g1/motions/test/lafan1.npz
+  --policy assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --motions assets/agibot-x2-ultra/motions/test/jog_backward_loop_001__A040_M.npz
 
-# 同一个策略运行在更重的机器人上
+# 同一个策略运行在更重的机器人变体上
 uv run arena view \
-  --policy "assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx@:heavy" \
-  --motions assets/unitree-g1/motions/test
+  --policy "assets/agibot-x2-ultra/policies/x2_gencoord_13k@:heavy" \
+  --motions assets/agibot-x2-ultra/motions/test
 
 # 批量评估
 uv run arena eval \
-  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
-  --motions assets/unitree-g1/motions/test --workers 8 --reset-on-fall --out cmp.csv
+  --policy assets/agibot-x2-ultra/policies/x2_gencoord_12k assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --motions assets/agibot-x2-ultra/motions/test --workers 2 --reset-on-fall --out cmp.csv
 
 # 检查模型接口
 uv run arena info \
-  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
-  --robot assets/unitree-g1 --motions assets/unitree-g1/motions/test
+  --policy assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --robot assets/agibot-x2-ultra --motions assets/agibot-x2-ultra/motions/test
 
 # 离屏截图，无显示器时可加 MUJOCO_GL=egl
 uv run arena snapshot \
-  --policy assets/unitree-g1/policies/lafan1_8h_80k/lafan1_8h_80k.onnx \
-  --motions assets/unitree-g1/motions/test --at 2 5 --out shot.png
+  --policy assets/agibot-x2-ultra/policies/x2_gencoord_13k \
+  --motions assets/agibot-x2-ultra/motions/test --at 2 5 --out shot.png
 ```
 
 ### AgiBot X2 Ultra
@@ -70,6 +70,7 @@ uv run arena snapshot \
 `scene.xml` 由 `supermimic_ws/supermimic/src/supermimic/scripts/export_arena_robot.py` 从 mjlab 训练场景导出（执行器 kp、仿真参数与训练一致，逐字段校验到 1e-9），
 `robot.yaml` 的 `source.sha256` 记录源模型哈希，网格与 x2motion 的副本逐字节相同；`tests/test_x2_ultra.py` 在三个项目同时存在时检查三者一致。
 `motions/test/` 是从 x2motion 训练集 `bones_gmr-v1` 原样切出的 5 段片段。
+x2motion 的参考只有 29 个关节，头部两个关节在 `robot.yaml` 的 `untracked_joints` 里，参考缺省时保持默认姿态。
 
 ```bash
 uv run arena replay --motions assets/agibot-x2-ultra/motions/test                  # 自动找到上级的 robot.yaml
@@ -95,19 +96,19 @@ uv run src/supermimic/scripts/export_arena_robot.py \
 
 ```bash
 # 动作在 assets/<机器人>/motions 下时可以不写 --robot，自动使用上级目录的 robot.yaml
-uv run arena replay --motions assets/unitree-g1/motions/test
+uv run arena replay --motions assets/agibot-x2-ultra/motions/test
 
 # 指定机器人（目录 / robot.yaml / MJCF，变体写成 路径:变体），可以给多个并排比较
-uv run arena replay --robot assets/unitree-g1 path/to/other_robot.xml --motions my_clips/
+uv run arena replay --robot assets/agibot-x2-ultra path/to/other_robot.xml --motions my_clips/
 
 # 网页（viser），可在页面里添加机器人和动作；--fps 把所有 clip 重采样到同一频率（默认按各自的帧率）
-uv run arena replay --ui web --motions assets/unitree-g1/motions/test --fps 50
+uv run arena replay --ui web --motions assets/agibot-x2-ultra/motions/test --fps 50
 ```
 
 也可以 `uv run python -m policy_arena.replay ...`。
 
 - **逐帧检查**：当前帧超出 MJCF 关节范围的关节数和最严重的关节（角度按度显示）、机器人穿入地面的深度、自碰撞的几何体对数；关节值按动作文件原样显示，不夹到关节范围内。只有 MJCF 允许碰撞的几何体对才会被检测到。
-- **整段检查**：加载 clip 时对每一帧做一次运动学 + 碰撞检测（G1 上 8000 帧约 0.06 s），给出超限位、穿地、自碰撞的帧数和最大值，以及根高度范围。
+- **整段检查**：加载 clip 时对每一帧做一次运动学 + 碰撞检测，给出超限位、穿地、自碰撞的帧数和最大值，以及根高度范围。
 - **原生窗口**按键和 `view` 相同，另外 ↓ / ↑ 是前进 / 后退一帧（会暂停）；右上角是当前帧的检查，右下角是整段检查。
 - **网页**：和 `view` 的诊断页面同一套布局和组件（共用 `core/ui/static`）。左侧是片段库；中间是场景，底部浮动控制条带可拖动的时间轴，轴上用三种颜色标出超限位、穿地、自碰撞的区间，旁边有逐帧按钮。场景下方的抽屉有四页：
   - 「检查时间线」：每个机器人一条泳道，三种检查各占一行，点击或拖动即可定位；
@@ -147,7 +148,7 @@ MuJoCo 自带查看器已经占用了所有字母和数字键，所以主要用�
 
 ## 实时演示（arena show）
 
-`arena show` 将摄像头或视频送入 **x2motion**，经 PEAR 或 MediaPipe 感知和 GMR 逆解，形成 50 Hz 的 X2 参考帧。**SuperMimic**（默认 `x2_gencoord_13k`）或 **MorphMimic** 跟踪参考，驱动 MuJoCo 中的机器人。左栏显示摄像头画面、输入设置和会话状态，中间的半透明鬼影显示参考，右栏显示策略诊断。
+`arena show` 将摄像头或视频送入 **x2motion**，经 PEAR 或 MediaPipe 感知和 GMR 逆解，形成 50 Hz 的 X2 参考帧。**SuperMimic**（默认 `x2_gencoord_13k`）跟踪参考，驱动 MuJoCo 中的机器人。左栏显示摄像头画面、输入设置和会话状态，中间的半透明鬼影显示参考，右栏显示策略诊断。
 
 ```bash
 uv run arena show   # ROS2 Humble 相机输入、PEAR、站位触发，打开 http://localhost:8080
@@ -168,25 +169,6 @@ uv run arena show --source replay:assets/agibot-x2-ultra/motions/test/jog_backwa
 - **重置到中心**（播放栏按钮或 C）：先把机器人放回场景中心的站姿、朝向前方，场景跟随偏移也清零（和刚启动时一样），再在这个位置上回正视角，然后重新入场。开启根平移时，人此刻的位置就成为新的中心。
 - **运行时切换**：页面左栏可切换摄像头（列出 `/dev/video*`）、打开视频文件、切换 MediaPipe / PEAR，这些会重启 x2motion 子进程。子进程出错时，左栏显示错误和重新启动按钮。右栏「切换策略」列出 `assets/*/policies/` 下机器人能播放这路流的策略。新策略在后台加载，换上后机器人回到站姿重新入场，平滑和抗抖缓冲保持不变。
 - **播放栏**：空格开始、暂停或继续，S 开始或结束一轮，V 回正视角，M 全屏。视频输入显示播放进度。场景右上角可切换鬼影（G）和相机跟随（F）。
-
-**机器人与策略**：`assets/agibot-x2-ultra-mm/` 是 MorphMimic 训练用的 X2 Ultra（模型 x2t2.5：29 个身体关节 + 头部两个关节，AgiBot 的 RL 执行器，物理步长 5 ms），关节名、轴和身体偏移与 x2motion 的 `x2_ultra.xml` 相同，质量、力矩上限和部分限位不同，所以单独成包；`tests/test_morphmimic_x2.py` 检查这些。x2motion 的参考只有 29 个关节，头部关节在 `robot.yaml` 的 `untracked_joints` 里，参考缺省时保持默认姿态。策略是 MorphMimic `deploy/export_onnx.py` 导出的 `policies/x2_all_A/{policy.onnx, x2.json}`（`logs/latest.pt`，6 万次迭代），由插件 `policies/morphmimic_policy.py` 构造观测（移植自 MorphMimic `deploy/sim2sim/obs.py`，测试逐项比对到 1e-5）；它也能在 `view` / `eval` 里跑普通动作片段：
-
-```bash
-uv run arena view --policy assets/agibot-x2-ultra-mm/policies/x2_all_A --motions assets/agibot-x2-ultra/motions/test
-```
-
-重新导出（MorphMimic 的模型或检查点变了）：
-
-```bash
-cd ~/桌面/morphmimic
-UV_PROJECT_ENVIRONMENT=.venv-export uv sync --frozen --group export
-UV_PROJECT_ENVIRONMENT=.venv-export uv run --frozen --group export python -m deploy.export_onnx logs/latest.pt /tmp/x2_all_A
-cp /tmp/x2_all_A/* ~/桌面/PolicyArena/assets/agibot-x2-ultra-mm/policies/x2_all_A/
-UV_PROJECT_ENVIRONMENT=.venv-export uv run --frozen --group export python \
-  ~/桌面/PolicyArena/tools/export_x2_mm_scene.py --out ~/桌面/PolicyArena/assets/agibot-x2-ultra-mm
-```
-
-场景导出只构建 MorphMimic 环境的场景（CPU，不需要训练数据），并用它自己的 `check_same_model` / `check_fk` 确认与训练模型一致。
 
 **SuperMimic 策略**：`assets/agibot-x2-ultra/policies/` 下是 supermimic_ws 训练的 `SuperMimic-GenCoord-X2` 两个检查点（8192 环境）：`x2_gencoord_12k`（运行 `2026-11-20_02-18-27`，约 1.2 万次迭代）和 `x2_gencoord_13k`（`2026-11-20_10-46-29/final`，从前者续训 1000 次迭代）。actor 看的是 gencoord 状态（`rep_state`：骨盆高度、重力、机体系线 / 角速度、q、qd）和 10 帧、间隔 5 帧的参考（`goal`：每帧 [q, qd]，再加 10 个相对机器人根部的参考根朝向 rot6d），`supermimic` 布局按输入名 `rep_state` / `goal` 认出来。参考窗口看到 t+45 帧，设置 `--lookahead 0` 时使用完整的 46 帧前瞻（920 ms）。
 
@@ -231,17 +213,19 @@ uv run arena play --source replay:assets/agibot-x2-ultra/motions/test/dance_hiph
 模型路径上级目录中的 `robot.yaml` 提供机器人模型、策略默认接口、指标阈值和物理变体。也可以在策略 YAML 中用 `robot:` 显式指定机器人路径。
 
 ```text
-assets/unitree-g1/
+assets/agibot-x2-ultra/
   robot.yaml
   scene.xml
   policies/
-    lafan1_8h_80k/
-      lafan1_8h_80k.onnx
-      lafan1_8h_80k.yaml
-      lafan1_8h_80k_ts.pt
+    x2_gencoord_12k/
+      x2_gencoord_12k.onnx
+    x2_gencoord_13k/
+      x2_gencoord_13k.onnx
   motions/
     test/
-      lafan1.npz
+      jog_backward_loop_001__A040_M.npz
+      dance_hiphop_james_brown_R_002__A313_M.npz
+      ...
 ```
 
 ### `robot.yaml`
@@ -249,10 +233,10 @@ assets/unitree-g1/
 除 `mjcf` 外都可以省略；只给 MJCF 文件或目录（找 `scene.xml` 或第一个 xml）也能用，其余全部推断。
 
 ```yaml
-name: unitree_g1
+name: agibot_x2_ultra
 mjcf: scene.xml
 root_body: pelvis               # 默认：带自由关节的 body
-anchor_body: torso_link         # 锚点观测 / 指标的参考 body（默认 root）
+anchor_body: pelvis         # 锚点观测 / 指标的参考 body（默认 root）
 tracked_bodies: [pelvis, ...]   # 指标用的 body（默认整棵树）
 default_joint_pos: {".*_knee_joint": 0.3}   # 正则 -> 值，或按关节顺序的列表；默认 keyframe "home" / qpos0
 soft_joint_limit_factor: 0.9    # 复位时关节角夹到该比例的关节范围内
@@ -295,7 +279,7 @@ variants:                       # 物理变体，用 机器人路径:VARIANT 或
 
 `supermimic` 布局：`obs_hist` 是 H 帧的 `[q-q0, qd, 基座角速度, 重力投影, 上一动作]`（每帧 3J+6，term-major），`goal` 是 K 个未来参考帧的 `[q-q0, qd, 重力投影, 角速度, 航向系线速度, 高度]`（每帧 2J+10），训练时开了 anchor 观测再加 9 维。J 是策略关节数，H、K 和 anchor 由维度唯一确定，除不尽就报错（说明换了机器人或改了观测设计）。别的框架可以用 `policy.register_layout` 加自己的布局。
 
-> G1 的 `robot.yaml` 显式写了训练时的 action scale：导出的 MJCF 里 kp 只保留了 6 位有效数字（`gainprm="40.1792"`），`auto` 推出的值有 ~1.6e-6 的相对误差，150 步后轨迹差 ~1e-5。写上精确值后，裸 ONNX 和 SuperMimic 导出的完整 policy.yaml 逐位一致（`tests/test_policy.py` 检查）。新机器人导出时把 kp 写全精度，或者在 `robot.yaml` 里给出 scale。
+> MJCF 里的执行器增益只保留有限位有效数字时，`auto` 推出的 action scale 会有微小误差。需要和训练环境严格对齐时，把精确值写进 `robot.yaml` 的 `policy.action.scale`；X2 Ultra 的 `robot.yaml` 已经写全。
 
 需要时在策略 yaml 里写任意一项覆盖（完整列表见 `src/policy_arena/policy.py` 开头）：
 
@@ -356,17 +340,11 @@ SuperMimic 现有的 `scripts/export_arena.py` 还按旧的目录布局输出（
 
 ## 和训练环境对得上吗
 
-`SuperMimic/scripts/check_arena_parity.py` 拿同一个检查点比较练武场（MuJoCo C）和 mjlab（MuJoCo Warp，Appendix F 确定性设置）：
-
-| 检查 | walk1_subject1，1000 步 | fallAndGetUp1_subject1，1500 步 |
-|---|---|---|
-| 观测（每步用 mjlab 的状态和动作喂练武场） | obs_hist 最大差 5e-7，goal 2e-7 | 3e-6 / 8e-7 |
-| 同一状态同一动作走一个控制步 | 关节角差中位数 1.7e-7 rad | 1.8e-7 rad（接触瞬间最大 1e-2） |
-| 闭环各跑各的 | 20 s 后根位置相差 < 1 mm；平均奖励 0.936 vs 0.935 | 30 s 后相差 12 cm；0.729 vs 0.727 |
-
-整套 LAFAN1（40 段完整 clip，跌倒即结束）：mjlab 平均归一化回报 0.6070，练武场 0.6089；逐 clip 相差平均 0.003、最大 0.012，相关系数 0.998，步数逐 clip 相同。
+`SuperMimic/scripts/check_arena_parity.py` 用同一个检查点比较练武场（MuJoCo C）和 mjlab（MuJoCo Warp，Appendix F 确定性设置）：同一状态同一动作走一个控制步，关节角差在 1e-7 rad 量级；观测逐项对齐，闭环奖励也一致。
 
 对齐时踩到的语义细节（练武场按 mjlab 的做法实现）：复位到第 f 帧后，第一步的跟踪目标和 goal 窗口从 f+1 开始；clip 最后一帧会被跟踪两次，一段 T 帧的 clip 正好 T 步；奖励在物理步之后、目标帧推进之前计算。
+
+X2 Ultra 的模型、网格与哈希和训练侧一致，由 `tests/test_x2_ultra.py` 在三个仓库同时存在时检查。
 
 ## 代码结构
 
@@ -434,7 +412,7 @@ src/policy_arena/
 
 `policy_arena.robot`、`motion`、`reference`、`math_utils` 是指向 `policy_arena.core.*` 的兼容别名（同一个模块对象），旧脚本（如 `SuperMimic/scripts/check_arena_parity.py`）不用改；新代码直接用 `policy_arena.core.*`。
 
-测试使用 `uv run pytest`。物理、诊断和 HTTP / WebSocket 测试使用内置小机器人，真实 G1 对齐测试和完整 LAFAN1 导入测试在对应本地资源存在时运行。`tests/native_smoke.py` 会开一个原生窗口几秒钟、注入按键。
+测试使用 `uv run pytest`。物理、诊断和 HTTP / WebSocket 测试使用内置小机器人，真实机器人包的对齐测试和完整动作导入测试在对应本地资源存在时运行。`tests/native_smoke.py` 会开一个原生窗口几秒钟、注入按键。
 
 浏览器客户端交互回归使用 Node.js 和 `jsdom@26`，运行 `node tests/web_client.test.cjs`（策略诊断页）、`node tests/replay_client.test.cjs`（回放页）和 `node tests/show_client.test.cjs`（实时演示页）。也可以将 jsdom 装在临时目录，并通过 `NODE_PATH` 指定其 `node_modules`。覆盖播放状态、快捷键、资源导入入口、语言与字号、移除确认、搜索反馈、单位和错误转义。完整的视觉效果仍需在浏览器中检查。
 

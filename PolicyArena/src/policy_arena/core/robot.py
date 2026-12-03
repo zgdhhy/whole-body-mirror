@@ -9,7 +9,7 @@ A model file may inherit the robot configuration from a parent directory contain
 
 robot.yaml (all keys but ``mjcf`` optional)::
 
-    name: unitree_g1
+    name: agibot_x2_ultra
     mjcf: scene.xml                 # relative to the yaml
     root_body: pelvis               # default: the body that owns the free joint
     anchor_body: torso_link         # reference frame for anchor observations / metrics (default: root)
