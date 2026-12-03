@@ -26,4 +26,7 @@ PolicyArena/assets/*/motions/**/*.csv
 # 「墙来了」的空隙快照很小，需要随仓库分发
 !PolicyArena/play_holes/**/*.npz
 
+# PEAR 默认姿态后端（neutral_fk）需要的 SMPL-X 中性骨架，2.6 KB
+!x2motion/src/x2u/live/pear/data/*.npz
+
 # 各子项目还有自己的 .gitignore，这里只兜底
