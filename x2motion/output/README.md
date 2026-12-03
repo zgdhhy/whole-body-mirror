@@ -6,4 +6,4 @@
     samples/<name>/{pass,rejected}/<clip_id>.npz   抽样导出的单个片段，附 index.json/csv（x2u offline export），用 x2u clip view 播放
 
 不要删除：训练依赖 sets/。可重新生成的中间结果在 `.cache/`（retarget/ convert/ qc/ robot/），可随时整体删除，
-下次 `x2u offline run` 重新生成（全量约 1 分钟）。清单在仓库的 `manifests/`（进 git）。
+下次 `x2u offline run` 重新生成（全量约 1 分钟）。清单由 `x2u offline` / 录制命令在 `manifests/` 下自动生成。

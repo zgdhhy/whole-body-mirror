@@ -208,10 +208,10 @@ x2u clip validate output/live_sessions/*.npz        # 全部通过时退出码�
 ### `x2u offline build-set`
 
 把通过质检的片段打包成带版本号的训练集，输出到 `output/sets/<name>-vN/{packed/, manifest.json}`。
-这些文件是只读的。清单副本保存在 `manifests/sets/<name>-vN.json`（进 git）。
+这些文件是只读的。清单副本保存在 `manifests/sets/<name>-vN.json`（由命令生成）。
 
 - 版本号 N 取 `output/sets/` 和 `manifests/sets/` 里同名训练集的最大版本号再加 1，所以换了 `X2U_OUTPUT_ROOT`
-  或在新克隆里 `output/` 为空时，也不会重新发出已进 git 的版本。版本目录和已入库的清单副本都不会被重复使用或覆盖，
+  或在新克隆里 `output/` 为空时，也不会重新发出已存在的版本。版本目录和已有的清单副本都不会被重复使用或覆盖，
   目标已存在时直接报错。
 - 写任何文件之前先加载并校验每个入选片段的 npz；有文件缺失或损坏时报错并列出这些片段（`--dry-run` 也一样），
   什么都不写，版本号也不会被占用。打包先写到 `output/sets/` 下的隐藏临时目录，全部完成后再改名为 `<name>-vN/`，
@@ -325,7 +325,7 @@ x2u clip validate output/live_sessions/*.npz        # 全部通过时退出码�
 | `manifests/sources/<source>.jsonl` | 数据集清单 | `offline ingest` |
 | `manifests/clips/<collection>.jsonl` | 每个片段的处理状态和质检指标 | `offline run` |
 | `manifests/clips/live_sessions.jsonl` | 录制会话的清单 | `video` / `camera retarget --record` |
-| `manifests/sets/<name>-vN.json` | 训练集清单副本（进 git） | `offline build-set` |
+| `manifests/sets/<name>-vN.json` | 训练集清单副本 | `offline build-set` |
 | `.cache/{retarget,convert,qc}/` | 中间结果缓存，可以删除 | `offline run` |
 | `.cache/robot/*.mjb` | 编译好的机器人碰撞模型缓存，可以删除 | 第一次加载机器人模型的任何命令 |
 | `output/sets/<name>-vN/` | 训练集（只读） | `offline build-set` |
