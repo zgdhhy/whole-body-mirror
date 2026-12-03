@@ -9,7 +9,7 @@ Supported clip files (one clip per file):
   (``root_pos_w`` / ``root_quat_w``, the mjlab MotionLoader / x2motion clip names, are accepted too),
   optional ``joint_names``, ``joint_vel``, ``root_lin_vel_w``, ``root_ang_vel_w``.
 * ``.pkl`` from GMR (``fps, root_pos, root_rot`` xyzw, ``dof_pos``). Pickle files can execute code: only load your own.
-* ``.csv`` rows ``x y z qx qy qz qw q_1 .. q_J`` (Unitree / LAFAN1 retarget layout), 30 fps unless the directory
+* ``.csv`` rows ``x y z qx qy qz qw q_1 .. q_J`` (LAFAN1 retarget layout), 30 fps unless the directory
   holds a ``fps.txt``.
 
 Without ``joint_names`` the joint columns are assumed to be in the robot's joint order. Missing velocities are

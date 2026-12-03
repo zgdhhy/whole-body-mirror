@@ -14,7 +14,7 @@ const page = fs.readFileSync(path.join(root, 'show/static/show.html'), 'utf8');
 
 function agent(patch = {}) {
   return {
-    id: 'a1', name: 'morphmimic_x2_all_A', robot: 'agibot_x2_ultra_morphmimic', kind: 'plugin', color: '#d97333', visible: true,
+    id: 'a1', name: 'x2_gencoord_13k', robot: 'agibot_x2_ultra', kind: 'plugin', color: '#d97333', visible: true,
     state: 'tracking', error: null, episode: 2, steps: 300, frame: 301, frames: 312, duration: 6.24, control_dt: .02, physics_dt: .005,
     decimation: 4, fall_at: null, scores: { recent: .72, mean: .7, return: .7, instant: .69 },
     errors: { body_pos_err: .057, anchor_ori_err: .1, joint_pos_err: .14 }, stability: { height_error: .011, height_threshold: .25, tilt_error: .01, tilt_threshold: .8, height_ratio: .04, tilt_ratio: .01 },
@@ -217,7 +217,7 @@ test('the session, mode and latency are shown', async () => {
     assert.equal(t.get('#dock-title').textContent, 'Camera 0');
     assert.equal(t.get('[data-perception="mediapipe"]').getAttribute('aria-pressed'), 'true');
     assert.match(t.get('#key-metrics').textContent, /1-second reward72 %/);
-    assert.equal(t.get('#selected-name').textContent, 'morphmimic_x2_all_A');
+    assert.equal(t.get('#selected-name').textContent, 'x2_gencoord_13k');
   } finally { await tick(); t.dom.window.close(); }
 });
 

@@ -110,7 +110,7 @@ def test_resample_and_formats(workspace):
     assert r.length == 101 and np.allclose(r.duration, c.duration)
     assert np.allclose(r.joint_pos[0], c.joint_pos[0]) and np.allclose(r.joint_pos[-1], c.joint_pos[-1])
     assert np.allclose(r.joint_pos[5], c.joint_pos[3])  # t = 0.1 s exists in both
-    # csv (Unitree layout, xyzw) and GMR pkl give the same clip
+    # csv (LAFAN1 layout, xyzw) and GMR pkl give the same clip
     a = np.concatenate([c.root_pos, c.root_quat[:, [1, 2, 3, 0]], c.joint_pos], 1)
     (workspace / "csv").mkdir()
     np.savetxt(workspace / "csv" / "stand.csv", a, delimiter=",")

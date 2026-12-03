@@ -1,5 +1,5 @@
-"""Local robot configuration, interface inference, observation layouts and variants. The first tests use a tiny self-contained robot; the last one checks the real G1
-package against the explicit interface SuperMimic exported (skipped without local data)."""
+"""Local robot configuration, interface inference, observation layouts and variants.
+Runs on a tiny self-contained robot; real-robot checks live in their own tests."""
 
 from __future__ import annotations
 
