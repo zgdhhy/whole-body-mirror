@@ -162,7 +162,7 @@ node tests/show_client.test.cjs        # 前端测试（另有 replay_client、w
 uv run python tests/native_smoke.py    # 原生窗口冒烟测试：开几秒窗口，需要显示器
 
 # 重新导出策略或场景（需要对应的原仓库，详见 README）
-~/桌面/supermimic_ws/supermimic/.venv/bin/python -I tools/export_supermimic_x2.py RUN_DIR/actor.pt \
+supermimic_ws/supermimic/.venv/bin/python -I tools/export_supermimic_x2.py RUN_DIR/actor.pt \
   --out assets/agibot-x2-ultra/policies/NAME --note "说明"
 ```
 

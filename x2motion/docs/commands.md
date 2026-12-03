@@ -159,7 +159,7 @@ x2u clip validate output/live_sessions/*.npz        # 全部通过时退出码�
 .venv/bin/python -m pytest -q          # 测试
 .venv/bin/ruff check src               # 代码检查
 .venv/bin/python tools/gen_retarget_configs.py \
-  ~/桌面/motion_redirect/AgibotX2-Retargeter/gmr_x2_overlay/ik_configs ~/桌面/motion_redirect/soma-retargeter
+  <motion_redirect>/AgibotX2-Retargeter/gmr_x2_overlay/ik_configs <motion_redirect>/soma-retargeter
                                        # 重新生成重定向任务定义（ADR 0006）
 ```
 
