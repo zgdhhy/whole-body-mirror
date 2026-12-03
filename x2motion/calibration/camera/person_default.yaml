@@ -12,7 +12,7 @@ spread_m:
 measured:
   snap_dir: /home/user/x2u_calib/f2-rec003803/snap150
   source: video:/mnt/data/whole_body/rec_20261124_003803.mp4
-  calib: ../../eval/calib/rec_20261124_003803_board_camera.yaml
+  calib: rec_20261124_003803_board_camera.yaml
   calib_scale: board
   camera_height_m: 1.2025
   photos_used: 109

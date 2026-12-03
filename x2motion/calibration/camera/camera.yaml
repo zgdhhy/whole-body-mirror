@@ -41,7 +41,7 @@ origin: marker
 scale:
   source: person
   person: default
-  person_file: /home/user/Desktop/whole_body_miirror/arena_show_handoff/x2ultra/config/camera/person_default.yaml
+  person_file: x2motion/calibration/camera/person_default.yaml
   levels:
   - hip
   - shoulder
@@ -67,7 +67,7 @@ fit:
   snap_dir: /home/user/x2u_calib/snap-1127-133448
   source: webcam:/dev/v4l/by-id/usb-Generic_USB_Camera_YHTek-video-index0
   intrinsics:
-    path: /home/user/Desktop/whole_body_miirror/arena_show_handoff/x2ultra/config/camera/intrinsics.yaml
+    path: x2motion/calibration/camera/intrinsics.yaml
     created: '2026-11-23T21:11:50'
     rms_px: 0.20801544492347285
   photos_used: 18

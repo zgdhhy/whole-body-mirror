@@ -1,0 +1,29 @@
+# 大文件不进仓库：模型权重、机器人网格、策略 onnx、动作文件、录制产物。
+# 清单和获取方式见 README.md 的「大文件去哪了」。
+
+*.mp4
+*.avi
+*.mkv
+__pycache__/
+*.pyc
+.venv*/
+.pytest_cache/
+.ruff_cache/
+MUJOCO_LOG.TXT
+
+# 二进制资源
+*.STL
+*.stl
+*.obj
+*.onnx
+*.pt
+*.pth
+*.npz
+*.pkl
+*.task
+PolicyArena/assets/*/motions/**/*.csv
+
+# 「墙来了」的空隙快照很小，需要随仓库分发
+!PolicyArena/play_holes/**/*.npz
+
+# 各子项目还有自己的 .gitignore，这里只兜底

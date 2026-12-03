@@ -48,7 +48,7 @@ x2u offline build-set --name bones_gmr # -> output/sets/bones_gmr-vN/{packed,man
 转换、质检 = 上一阶段的键 + `robot.foot_bodies`；每个阶段再加上它依赖的源码文件的哈希（清单见 `stages.py` 的 `STAGE_CODE`）
 和一个手动版本号。改了代码或配置不用手动清缓存。源文件原地替换但没重新 `ingest` 时，`run` 发现大小或修改时间变了会重新计算哈希。
 
-supermimic 训练：`--motion-file <仓库>/arena_show_handoff/x2motion/output/sets/bones_gmr-vN/packed`。
+supermimic 训练：`--motion-file <仓库>/x2motion/output/sets/bones_gmr-vN/packed`。
 
 ## 实时线
 

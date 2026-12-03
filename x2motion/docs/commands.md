@@ -18,7 +18,7 @@ x2u <模块> <命令> [参数]
 **安装短命令**：只需要做一次。安装后在任意目录都能用 `x2u`，并且会按模块自动选择环境：
 
 ```bash
-ln -s "$PWD/tools/x2u" ~/.local/bin/x2u     # 在仓库根目录 <仓库>/arena_show_handoff/x2motion 下执行
+ln -s "$PWD/tools/x2u" ~/.local/bin/x2u     # 在仓库根目录 <仓库>/x2motion 下执行
 ```
 
 如果没有安装短命令，可以用完整路径：离线和片段命令用 `.venv/bin/x2u`，视频和摄像头命令用 `.venv-live/bin/x2u`。
@@ -41,7 +41,7 @@ x2u offline build-set --dry-run          # 预览：会打包多少片段
 x2u offline build-set                    # 正式发布 → output/sets/bones_gmr-vN/
 ```
 
-supermimic 训练时读取：`--motion-file <仓库>/arena_show_handoff/x2motion/output/sets/bones_gmr-vN/packed`
+supermimic 训练时读取：`--motion-file <仓库>/x2motion/output/sets/bones_gmr-vN/packed`
 
 ### 2. 改了代码或配置后重跑
 
